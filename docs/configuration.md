@@ -1,0 +1,106 @@
+# Configuration
+
+`.local-ci.yml` at the project root, schema version 1. `local-ci init` generates it; every field can be edited. Editors validate it through the `yaml-language-server` comment `init` writes, against [`docs/schema/local-ci.schema.json`](schema/local-ci.schema.json).
+
+## Top level
+
+| Field | Default | Meaning |
+|---|---|---|
+| `version` | required, `1` | schema version |
+| `project` | directory name | name in records and statuses |
+| `runner` | see below | isolation defaults |
+| `tiers` | 30s / 10m / 2h | wall-clock budget per tier |
+| `images` | from detection | image keys to references pinned by digest |
+| `jobs` | required | the checks |
+| `services` | from detection | backing containers for integration tests |
+| `secrets` | none | where each secret comes from |
+| `guardrails` | see below | anti-weakening rules |
+| `coverage` | none | threshold for the `coverage` builtin |
+| `ai` | offline | paid-API protection |
+| `vms` | none | VM targets |
+| `matrix` | none | full-tier platform entries |
+| `remote` | see below | the trimmed GitHub workflow |
+
+## `runner`
+
+| Field | Default | Values |
+|---|---|---|
+| `isolation` | `container` | `container`, `host`, `vm` |
+| `runtime` | `auto` | `auto` (docker, then podman, then nerdctl), `docker`, `podman`, `nerdctl` |
+| `cpus`, `memory` | `2`, `4g` | per container |
+| `timeout` | `15m` | default per job |
+| `parallel` | `2` | concurrent jobs |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
+
+## `jobs[]`
+
+| Field | Meaning |
+|---|---|
+| `name` | unique; used by `--job`, `explain`, `failures` |
+| `kind` | `format`, `lint`, `typecheck`, `secrets`, `test`, `integration`, `build`, `audit`, `license`, `image-scan`, `sbom`, `coverage`, `guardrail`, `e2e`, `perf`, `migration`, `eval`, `golden`, `install`, `custom` |
+| `tiers` | any of `pre-commit`, `pre-push`, `full` |
+| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`) |
+| `dir` | package directory |
+| `install` | dependency install, run once per package per run with registry network |
+| `image` | image key or digest-pinned reference |
+| `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
+| `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory |
+| `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
+| `timeout` | duration, e.g. `90s` |
+| `retries` | 0 or 1; a pass on retry is reported as flaky |
+| `secrets` | names declared under `secrets` |
+| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`) |
+| `network` | `none` (default), `registry` (allowlist proxy), `open` |
+| `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
+| `tool` | executable that must exist; missing is an environment error, never a skip |
+| `env`, `explain` | extra variables; a note shown by `explain` |
+
+## `secrets`
+
+```yaml
+secrets:
+  STRIPE_TEST_KEY: {from: env}                                  # an environment variable of the same name
+  DB_URL:          {from: dotenv, ref: DATABASE_URL, file: .env}
+  NPM_TOKEN:       {from: keychain, ref: npm-token}             # security find-generic-password -s npm-token -w
+  OPENAI_KEY:      {from: 1password, ref: op://CI/OpenAI/key}   # op read
+  SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
+```
+
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, reports and the record.
+
+## `guardrails`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `protected` | always includes the defaults (`.local-ci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
+| `approvals_file` | `.local-ci/approvals.yml` | human approvals |
+| `agent_identities` | none | git author names/emails whose commits cannot approve |
+| `base_branch` | `main` | diff base |
+| `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
+| `require_signed_approvals` | `false` | approvals must be in a signed commit |
+| `extra_skip_markers`, `extra_lint_disables` | none | project-specific markers |
+
+## `coverage`
+
+`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`.
+
+## `ai`
+
+See [AI and paid APIs](ai.md). `mode` (`offline`, `local`, `live`), `egress` (`fail`, `block`, `warn`), `paid_hosts`, `recordings`, `record`, `local_model`, `eval`, `goldens`.
+
+## `vms`
+
+```yaml
+vms:
+  win11: {provider: parallels, name: "Windows 11 CI", snapshot: "{a1b2c3d4-...}", os: windows, ssh: ci@10.211.55.5}
+  linux: {provider: vmware, name: /vms/ubuntu.vmx, snapshot: clean, os: linux}
+  box:   {provider: vagrant, name: default, snapshot: clean, os: linux, dir: vm}
+```
+
+## `remote`
+
+`status_context` (default `local-ci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
+
+---
+
+[← Docs index](../README.md#documentation)

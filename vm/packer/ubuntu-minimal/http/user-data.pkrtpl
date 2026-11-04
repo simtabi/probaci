@@ -1,0 +1,12 @@
+#cloud-config
+# Ubuntu autoinstall: minimal server, OpenSSH, one "ci" user. Rendered by Packer's
+# templatefile(); the hash comes from PKR_VAR_password_hash and the provisioner
+# locks the password afterwards, so only key-based SSH remains.
+autoinstall:
+  version: 1
+  source: {id: ubuntu-server-minimal}
+  identity: {hostname: local-ci, username: ci, password: "${password_hash}"}
+  ssh: {install-server: true, allow-pw: true, authorized-keys: ["${ci_public_key}"]}
+  storage: {layout: {name: direct}}
+  late-commands:
+    - "echo 'ci ALL=(ALL) NOPASSWD:ALL' > /target/etc/sudoers.d/ci"

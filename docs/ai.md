@@ -1,0 +1,68 @@
+# AI and paid APIs
+
+Normal runs never spend money on model or API calls.
+
+## Offline by default
+
+When a project declares `ai:` (init does this when it detects an LLM SDK), local-ci starts a replay server per run and gives every job `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `MISTRAL_BASE_URL`, `GROQ_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` pointing at it. Official SDKs read these variables.
+
+- A request whose recording exists (keyed by provider, method, path and canonical JSON body) is answered from `.local-ci/recordings/<provider>/<key>.json`.
+- A request with no recording fails with HTTP 501 and a `missing-recording` failure naming the key. It never reaches the real API.
+- Recordings are protected; editing one trips `recording-edited`.
+
+To record, a person sets `ai.record: true` (a protected change), runs once with the real key provided as a declared secret, commits the recordings and turns `record` off.
+
+## Local model
+
+```yaml
+ai:
+  mode: local
+  local_model: {backend: ollama, model: llama3.2:3b}   # url defaults to http://127.0.0.1:11434/v1
+```
+
+OpenAI-compatible requests are forwarded to the local server with the model name replaced. A small local model can check that the plumbing works (requests are well-formed, responses parse, tool calls round-trip), not that answers are as good as the production model's: quality, safety behaviour, long-context recall and exact formatting differ. Other providers' APIs are not translated; record them instead.
+
+## The eval job
+
+```yaml
+ai:
+  eval:
+    enabled: false            # only a person turns this on
+    run: python -m evals.run
+    max_usd: 5
+    max_requests: 200
+    timeout: 10m
+    price_per_mtok_in: 3
+    price_per_mtok_out: 15
+    secrets: [OPENAI_KEY]
+jobs:
+  - {name: eval, kind: eval, tiers: [full], builtin: eval}
+```
+
+The eval job forwards to the real API through a meter: requests beyond `max_requests`, or after estimated spend (from each response's `usage` tokens and the configured prices) reaches `max_usd`, get HTTP 429 and fail the job. `enabled` is in the protected config, so an agent cannot switch it on; no flag or variable can.
+
+## Goldens
+
+```yaml
+ai:
+  goldens: {outputs: out, expect: goldens, schema: schema/answer.schema.json, rubric: goldens/rubric.yml}
+jobs:
+  - {name: golden, kind: golden, tiers: [pre-push], builtin: golden}
+```
+
+Tests write model outputs to `outputs/`; the `golden` builtin compares each with `expect/` (JSON compared structurally), validates JSON outputs against the schema, and, with a rubric, scores free text by weighted regular expressions:
+
+```yaml
+min: 0.8
+criteria:
+  - {name: mentions refund policy, pattern: "(?i)refund", weight: 2}
+  - {name: no apology loop, pattern: "(?i)sorry.*sorry", absent: true}
+```
+
+## Egress guard
+
+Paid hosts (`ai.paid_hosts`, defaulting to OpenAI, Anthropic, Google AI, Cohere, Mistral, Groq, Together, Fireworks, DeepSeek, xAI, OpenRouter, Perplexity, Replicate, Hugging Face Inference, Azure OpenAI, Bedrock, ElevenLabs, Stripe, Twilio and SendGrid) are refused and recorded by the egress proxy. With `ai.egress: fail` (default) any attempt fails the run with `paid-api-egress`; `block` refuses silently; `warn` only records.
+
+---
+
+[← Docs index](../README.md#documentation)

@@ -1,0 +1,116 @@
+// Package cli is the command tree. Every command is non-interactive: nothing
+// prompts, nothing pages, and --json prints exactly one JSON document on stdout.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/output"
+	"github.com/simtabi/local-ci/src/internal/version"
+)
+
+type globals struct {
+	json bool
+}
+
+// codeErr lets a command finish normally (its output already printed) while still
+// setting a non-zero exit status.
+type codeErr struct{ code exitcode.Code }
+
+func (c codeErr) Error() string { return c.code.Name() }
+
+func exitWith(c exitcode.Code) error {
+	if c == exitcode.Pass {
+		return nil
+	}
+	return codeErr{c}
+}
+
+// Execute runs the CLI and returns the process exit code.
+func Execute() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	g := &globals{}
+	root := newRoot(g)
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return 0
+	}
+	var ce codeErr
+	if errors.As(err, &ce) {
+		return int(ce.code)
+	}
+	code := exitcode.Of(err)
+	if code == exitcode.Internal && isUsage(err) {
+		code = exitcode.Usage
+	}
+	if g.json {
+		b, _ := json.Marshal(map[string]any{"error": err.Error(), "exit_code": int(code), "exit_name": code.Name()})
+		fmt.Fprintln(os.Stdout, string(b))
+	} else {
+		fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
+	}
+	return int(code)
+}
+
+// isUsage recognises cobra's own argument and flag errors.
+func isUsage(err error) bool {
+	msg := err.Error()
+	for _, p := range []string{"unknown flag", "unknown command", "unknown shorthand", "accepts ", "requires at least", "requires exactly", "invalid argument", "flag needs an argument", "required flag"} {
+		if len(msg) >= len(p) && contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func newRoot(g *globals) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "local-ci",
+		Short: "Run a project's full CI locally, in clean containers and VMs, before anything is pushed",
+		Long: `local-ci detects a project's stack, runs its CI pipeline locally in fresh containers
+(and Parallels/VMware/Vagrant VMs when needed), and reports failures in a compact form
+built for AI coding agents. Guardrails fail the run when checks are weakened.
+
+Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
+5 guardrail violation, 6 timeout, 7 cancelled, 70 internal.`,
+		Version:       version.Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on stdout")
+	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return exitcode.New(exitcode.Usage, "%v", err) })
+	root.CompletionOptions.HiddenDefaultCmd = true
+	root.AddCommand(
+		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
+		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdSchema(g), cmdRemote(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g),
+	)
+	return root
+}
+
+func printer(g *globals) *output.Printer { return output.New(g.json) }
+
+func pathArg(args []string) string {
+	if len(args) > 0 {
+		return args[0]
+	}
+	return "."
+}

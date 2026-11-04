@@ -1,0 +1,44 @@
+# Commands and exit codes
+
+Sixteen commands, each with `--help`, examples and `--json`.
+
+| Command | Does |
+|---|---|
+| `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
+| `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force`, `--no-agent-docs` |
+| `run [path]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--max-report-bytes`, `--quiet` |
+| `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
+| `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
+| `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
+| `status [path]` | configuration and last run |
+| `status post [path]` | GitHub commit status for HEAD; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
+| `verify <record.json>` | check a record's hash and signature |
+| `vm build <template>` | `packer init` and `packer build` on `vm/packer/<template>`; `--only` |
+| `vm start\|reset\|stop <name>` | lifecycle of a VM declared in the config |
+| `vm list` | VMs known to installed providers and declared in the config |
+| `mcp` | the MCP server on stdio |
+| `agent-docs [path]` | the marked section in AGENTS.md and CLAUDE.md |
+| `doctor [path]` | environment checks with fixes |
+| `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
+| `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
+| `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
+
+## <a name="exit-codes"></a>Exit codes
+
+| Code | Name | Meaning | Agent action |
+|---:|---|---|---|
+| 0 | `pass` | every selected check passed | done |
+| 1 | `check_failed` | at least one check failed | `failures`, fix, `run --only-failed` |
+| 2 | `usage` | bad flags or arguments | fix the call |
+| 3 | `config_invalid` | `.local-ci.yml` missing or invalid | report to a human (the file is protected) |
+| 4 | `environment` | runtime, tool, VM, network or disk problem | `doctor`, report |
+| 5 | `guardrail_violation` | checks weakened or protected files changed without approval | undo the weakening |
+| 6 | `timeout` | a job or the tier exceeded its budget | find the hang |
+| 7 | `cancelled` | interrupted | re-run |
+| 70 | `internal` | a local-ci bug | report it |
+
+When several apply, the most serious wins: guardrail, then internal, cancelled, config, environment, timeout, check failed.
+
+---
+
+[← Docs index](../../README.md#documentation)

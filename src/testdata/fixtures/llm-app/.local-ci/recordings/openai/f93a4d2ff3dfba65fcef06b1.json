@@ -1,0 +1,9 @@
+{
+  "provider": "openai",
+  "method": "POST",
+  "path": "/openai/v1/chat/completions",
+  "status": 200,
+  "content_type": "application/json",
+  "body": "{\"id\":\"chatcmpl-rec1\",\"object\":\"chat.completion\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"summary\\\": \\\"Local CI saves money.\\\", \\\"confidence\\\": 0.9}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":14}}",
+  "recorded": "2026-11-04T09:00:00Z"
+}

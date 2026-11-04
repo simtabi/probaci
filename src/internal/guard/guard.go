@@ -1,0 +1,635 @@
+// Package guard detects changes that weaken checks. It compares the working tree
+// with the merge base of the configured base branch and reports a Violation for
+// each weakening. A violation is lifted only by an entry in the approvals file,
+// pinned to the exact content it approves, in a commit made by someone who is not
+// a configured agent identity (and, optionally, signed).
+package guard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/report"
+)
+
+// Rule IDs. Documented in docs/guardrails.md and `local-ci explain guardrails`.
+const (
+	RuleConfigWeakened  = "config-weakened"
+	RuleTestDeleted     = "test-file-deleted"
+	RuleTestsRemoved    = "tests-removed"
+	RuleSkipAdded       = "skip-marker-added"
+	RuleFocusAdded      = "focus-marker-added"
+	RuleLintDisable     = "lint-disable-added"
+	RuleThreshold       = "threshold-lowered"
+	RuleIgnoreWidened   = "ignore-widened"
+	RuleSnapshotDeleted = "snapshot-deleted"
+	RuleRecordingEdited = "recording-edited"
+	RuleTestCountDrop   = "test-count-dropped"
+	RuleTestsMissing    = "tests-not-executed"
+	RulePaidEgress      = "paid-api-egress"
+	RuleApprovalInvalid = "approval-invalid"
+)
+
+// Input is what a guardrail check needs.
+type Input struct {
+	Root   string
+	Config *config.Config
+	// Base is the commit to compare with. Empty means "compare with HEAD" (only
+	// uncommitted changes); a repo with no commits has nothing to compare.
+	Base string
+}
+
+// Result lists violations and what was compared.
+type Result struct {
+	Base       string             `json:"base"`
+	Files      int                `json:"files_compared"`
+	Violations []report.Violation `json:"violations"`
+	Approvals  int                `json:"approvals_applied"`
+}
+
+type matcher struct {
+	text string
+	re   *regexp.Regexp
+}
+
+func compile(list []string) []matcher {
+	var out []matcher
+	for _, m := range list {
+		pat := regexp.QuoteMeta(m)
+		if c := m[0]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			pat = `(?:^|[^A-Za-z0-9_.$])` + pat
+		}
+		out = append(out, matcher{m, regexp.MustCompile(pat)})
+	}
+	return out
+}
+
+var (
+	skipM  = compile(skipMarkers)
+	focusM = compile(focusMarkers)
+	lintM  = compile(lintDisables)
+)
+
+// Check runs every diff-based rule.
+func Check(in Input) (*Result, error) {
+	res := &Result{Base: in.Base}
+	if !gitx.IsRepo(in.Root) || gitx.HEAD(in.Root) == "" {
+		return res, nil
+	}
+	base := in.Base
+	if base == "" {
+		base = "HEAD"
+	}
+	res.Base = base
+	status, err := gitx.NameStatus(in.Root, base)
+	if err != nil {
+		return nil, err
+	}
+	protected := in.Config.Guardrails.Protected
+	extraSkip := compile(in.Config.Guardrails.ExtraSkipMarkers)
+	extraLint := compile(in.Config.Guardrails.ExtraLintDisables)
+	files := make([]string, 0, len(status))
+	for f := range status {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	res.Files = len(files)
+	var v []report.Violation
+	for _, f := range files {
+		st := status[f]
+		if strings.HasPrefix(f, ".local-ci/runs/") || f == ".local-ci/last" {
+			continue
+		}
+		isTest := IsTestFile(f)
+		prot := Protected(f, protected)
+		if st == "D" {
+			switch {
+			case isTest:
+				v = append(v, report.Violation{Rule: RuleTestDeleted, File: f, Message: "test file deleted"})
+			case isSnapshot(f):
+				v = append(v, report.Violation{Rule: RuleSnapshotDeleted, File: f, Message: "snapshot deleted"})
+			case prot:
+				v = append(v, report.Violation{Rule: RuleConfigWeakened, File: f, Message: "protected file deleted"})
+			}
+			continue
+		}
+		if f == config.FileName {
+			v = append(v, configWeakening(in.Root, base, f)...)
+			continue
+		}
+		if strings.HasPrefix(f, ".local-ci/recordings/") && st == "M" {
+			v = append(v, report.Violation{Rule: RuleRecordingEdited, File: f, Message: "a recorded API response was edited; recordings are evidence and must be re-recorded, not changed"})
+			continue
+		}
+		if skipScan(f) {
+			continue
+		}
+		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
+			continue // fixtures, not test code; Go never runs them as tests
+		}
+		added, removed := diffLines(in.Root, base, f, st)
+		for _, a := range added {
+			if m := find(a.text, skipM, extraSkip); m != "" && (isTest || looksLikeTest(a.text)) {
+				v = append(v, report.Violation{Rule: RuleSkipAdded, File: f, Line: a.n, Message: "added " + m + " (a skipped test still counts as passing)"})
+			}
+			if m := find(a.text, focusM); m != "" && isTest {
+				v = append(v, report.Violation{Rule: RuleFocusAdded, File: f, Line: a.n, Message: "added " + m + " (focus silently drops every other test)"})
+			}
+			if m := find(a.text, lintM, extraLint); m != "" {
+				v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + m})
+			}
+		}
+		if isTest {
+			if dropped := countDecl(removed) - countDecl(added); dropped > 0 {
+				v = append(v, report.Violation{Rule: RuleTestsRemoved, File: f, Message: fmt.Sprintf("%d test declaration(s) removed", dropped)})
+			}
+		}
+		if prot && !isTest {
+			v = append(v, thresholds(f, added, removed)...)
+			v = append(v, ignores(f, added)...)
+		}
+		if isSnapshot(f) && countPrefix(removed, "exports[") > countPrefix(added, "exports[") {
+			v = append(v, report.Violation{Rule: RuleSnapshotDeleted, File: f, Message: "snapshot entries removed"})
+		}
+	}
+	res.Violations = v
+	n, err := ApplyApprovals(in.Root, in.Config, base, res.Violations)
+	res.Approvals = n
+	if err != nil {
+		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: in.Config.Guardrails.ApprovalsFile, Message: err.Error()})
+	}
+	return res, nil
+}
+
+// CompareTests flags a drop in executed tests versus the last passing run of the
+// same tier on the base branch. Only full-tier-selection runs are compared: a
+// --job or --changed-only run legitimately executes fewer tests.
+func CompareTests(prev, cur *report.Record, maxDrop int) []report.Violation {
+	if prev == nil || cur == nil || cur.Selection.Partial || prev.Selection.Partial {
+		return nil
+	}
+	var v []report.Violation
+	if cur.TestCount+maxDrop < prev.TestCount {
+		v = append(v, report.Violation{Rule: RuleTestCountDrop, Message: fmt.Sprintf("%d tests ran, %d ran in the last passing %s run %s (max drop %d)", cur.TestCount, prev.TestCount, prev.Tier, prev.ID, maxDrop)})
+	}
+	now := map[string]bool{}
+	for _, t := range cur.TestsExecuted {
+		now[t] = true
+	}
+	var missing []string
+	for _, t := range prev.TestsExecuted {
+		if !now[t] {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > maxDrop {
+		show := missing
+		if len(show) > 5 {
+			show = show[:5]
+		}
+		v = append(v, report.Violation{Rule: RuleTestsMissing, Message: fmt.Sprintf("%d test(s) from the last passing run did not run: %s", len(missing), strings.Join(show, ", "))})
+	}
+	return v
+}
+
+type line struct {
+	n    int
+	text string
+}
+
+var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// diffLines returns added and removed lines for one file versus base.
+func diffLines(root, base, file, status string) (added, removed []line) {
+	if status == "A" {
+		if _, tracked := gitx.Show(root, base, file); !tracked {
+			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+			if err != nil || len(b) > 2<<20 {
+				return nil, nil
+			}
+			for i, l := range strings.Split(string(b), "\n") {
+				added = append(added, line{i + 1, l})
+			}
+			return added, nil
+		}
+	}
+	out, err := gitx.Run(root, "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", file)
+	if err != nil {
+		return nil, nil
+	}
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		if m := hunkRe.FindStringSubmatch(l); m != nil {
+			n, _ = strconv.Atoi(m[1])
+			continue
+		}
+		switch {
+		case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+		case strings.HasPrefix(l, "+"):
+			added = append(added, line{n, l[1:]})
+			n++
+		case strings.HasPrefix(l, "-"):
+			removed = append(removed, line{0, l[1:]})
+		}
+	}
+	return added, removed
+}
+
+func find(s string, lists ...[]matcher) string {
+	for _, l := range lists {
+		for _, m := range l {
+			if m.re.MatchString(s) {
+				return m.text
+			}
+		}
+	}
+	return ""
+}
+
+func countDecl(ls []line) int {
+	n := 0
+	for _, l := range ls {
+		if testDecl.MatchString(l.text) {
+			n++
+		}
+	}
+	return n
+}
+
+func countPrefix(ls []line, p string) int {
+	n := 0
+	for _, l := range ls {
+		if strings.HasPrefix(strings.TrimSpace(l.text), p) {
+			n++
+		}
+	}
+	return n
+}
+
+// looksLikeTest lets a skip marker in a non-test-named file still count when the
+// line itself is clearly test code (Rust inline #[cfg(test)] modules, for one).
+func looksLikeTest(s string) bool {
+	return strings.Contains(s, "#[") || strings.Contains(s, "@pytest") || strings.Contains(s, "XCT")
+}
+
+func thresholds(f string, added, removed []line) []report.Violation {
+	old := map[string]float64{}
+	for _, r := range removed {
+		if m := thresholdKey.FindStringSubmatch(r.text); m != nil {
+			val, _ := strconv.ParseFloat(m[2], 64)
+			old[strings.ToLower(m[1])] = val
+		}
+	}
+	var v []report.Violation
+	for _, a := range added {
+		m := thresholdKey.FindStringSubmatch(a.text)
+		if m == nil {
+			continue
+		}
+		key := strings.ToLower(m[1])
+		nv, _ := strconv.ParseFloat(m[2], 64)
+		ov, ok := old[key]
+		if !ok {
+			continue
+		}
+		lowered := nv < ov
+		// For max-* keys a higher number is the weaker setting; for phpstan "level" a lower one.
+		if strings.HasPrefix(key, "max") {
+			lowered = nv > ov
+		}
+		if lowered {
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: a.n, Message: fmt.Sprintf("%s changed from %g to %g", m[1], ov, nv)})
+		}
+	}
+	return v
+}
+
+func ignores(f string, added []line) []report.Violation {
+	base := path.Base(f)
+	ignoreFile := strings.HasSuffix(base, "ignore") || strings.HasSuffix(base, "ignore.yml") || strings.HasSuffix(base, "-baseline.neon") || base == "phpstan-baseline.neon"
+	var v []report.Violation
+	for _, a := range added {
+		t := strings.TrimSpace(a.text)
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
+			continue
+		}
+		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) {
+			v = append(v, report.Violation{Rule: RuleIgnoreWidened, File: f, Line: a.n, Message: "exclusion added: " + clip(t, 80)})
+		}
+	}
+	return v
+}
+
+// insideIgnoreList is a weak signal: a bare list item added to a protected config
+// is usually a new exclusion (an extra path under exclude:). It is only applied
+// to protected files, which are lint and coverage configs.
+func insideIgnoreList(t string) bool {
+	return strings.HasPrefix(t, "- ") && (strings.Contains(t, "/") || strings.Contains(t, "*"))
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+func skipScan(f string) bool {
+	ext := strings.ToLower(path.Ext(f))
+	switch ext {
+	case ".md", ".txt", ".rst", ".adoc", ".png", ".jpg", ".gif", ".svg", ".pdf", ".lock", ".sum":
+		return true
+	}
+	return false
+}
+
+func isSnapshot(f string) bool {
+	return strings.HasSuffix(f, ".snap") || strings.Contains(f, "__snapshots__/")
+}
+
+var testNameRe = regexp.MustCompile(`(^|/)(test_[^/]+\.py|[^/]+_test\.(go|py|exs|dart)|[^/]+\.(test|spec)\.[jt]sx?|[^/]+(Test|Tests|Spec)\.(php|java|kt|cs|swift|rb)|[^/]+_spec\.rb)$|(^|/)(tests?|spec|__tests__)/`)
+
+// IsTestFile reports whether a path is test code by name or location.
+func IsTestFile(f string) bool { return testNameRe.MatchString(f) }
+
+// Protected reports whether f matches a protected glob. "**" matches any number
+// of directories.
+func Protected(f string, globs []string) bool {
+	for _, g := range globs {
+		if globMatch(g, f) {
+			return true
+		}
+	}
+	return false
+}
+
+func globMatch(pattern, name string) bool {
+	re := globToRegexp(pattern)
+	return re.MatchString(name)
+}
+
+var globCache = map[string]*regexp.Regexp{}
+
+func globToRegexp(g string) *regexp.Regexp {
+	if re, ok := globCache[g]; ok {
+		return re
+	}
+	var b strings.Builder
+	b.WriteString("^")
+	if !strings.Contains(g, "/") {
+		b.WriteString("(?:.*/)?") // a bare name matches at any depth, like .gitignore
+	}
+	for i := 0; i < len(g); i++ {
+		switch {
+		case strings.HasPrefix(g[i:], "**/"):
+			b.WriteString("(?:.*/)?")
+			i += 2
+		case strings.HasPrefix(g[i:], "/**") && i+3 == len(g):
+			b.WriteString("(?:/.*)?")
+			i += 2
+		case strings.HasPrefix(g[i:], "**"):
+			b.WriteString(".*")
+			i++
+		case g[i] == '*':
+			b.WriteString("[^/]*")
+		case g[i] == '?':
+			b.WriteString("[^/]")
+		default:
+			b.WriteString(regexp.QuoteMeta(string(g[i])))
+		}
+	}
+	b.WriteString("$")
+	re := regexp.MustCompile(b.String())
+	globCache[g] = re
+	return re
+}
+
+// GlobMatch is exported for --changed-only path filters.
+func GlobMatch(pattern, name string) bool { return globMatch(pattern, name) }
+
+// ---------- .local-ci.yml semantics ----------
+
+func lenient(raw string) *config.Config {
+	var c config.Config
+	if yaml.Unmarshal([]byte(raw), &c) != nil {
+		return nil
+	}
+	return &c
+}
+
+func configWeakening(root, base, f string) []report.Violation {
+	oldRaw, existed := gitx.Show(root, base, f)
+	if !existed {
+		return nil // a new config cannot weaken an older one
+	}
+	b, err := os.ReadFile(filepath.Join(root, f))
+	if err != nil {
+		return nil
+	}
+	o, n := lenient(oldRaw), lenient(string(b))
+	if o == nil || n == nil {
+		return []report.Violation{{Rule: RuleConfigWeakened, File: f, Message: "config no longer parses"}}
+	}
+	return DiffConfig(o, n)
+}
+
+// DiffConfig lists every way n is weaker than o.
+func DiffConfig(o, n *config.Config) []report.Violation {
+	var v []report.Violation
+	add := func(format string, a ...any) {
+		v = append(v, report.Violation{Rule: RuleConfigWeakened, File: config.FileName, Message: fmt.Sprintf(format, a...)})
+	}
+	nj := map[string]config.Job{}
+	for _, j := range n.Jobs {
+		nj[j.Name] = j
+	}
+	netRank := map[string]int{"": 0, "none": 0, "registry": 1, "open": 2}
+	for _, oj := range o.Jobs {
+		j, ok := nj[oj.Name]
+		if !ok {
+			add("job %s removed", oj.Name)
+			continue
+		}
+		for _, t := range oj.Tiers {
+			if !contains(j.Tiers, t) {
+				add("job %s no longer runs in %s", oj.Name, t)
+			}
+		}
+		if j.Run != oj.Run || j.Builtin != oj.Builtin {
+			add("job %s command changed", oj.Name)
+		}
+		if j.Retries > oj.Retries {
+			add("job %s retries raised to %d", oj.Name, j.Retries)
+		}
+		if netRank[j.Network] > netRank[oj.Network] {
+			add("job %s network widened from %q to %q", oj.Name, oj.Network, j.Network)
+		}
+		if len(j.Paths) > 0 && len(oj.Paths) == 0 {
+			add("job %s now only runs when some files change", oj.Name)
+		}
+	}
+	if o.Coverage != nil && (n.Coverage == nil || n.Coverage.Min < o.Coverage.Min) {
+		add("coverage threshold lowered")
+	}
+	og, ng := o.Guardrails, n.Guardrails
+	for _, p := range og.Protected {
+		if !contains(ng.Protected, p) {
+			add("protected path %s removed", p)
+		}
+	}
+	for _, a := range og.AgentIdentities {
+		if !contains(ng.AgentIdentities, a) {
+			add("agent identity %s removed", a)
+		}
+	}
+	if ng.MaxTestDrop > og.MaxTestDrop {
+		add("max_test_drop raised from %d to %d", og.MaxTestDrop, ng.MaxTestDrop)
+	}
+	if og.RequireSignedApprovals && !ng.RequireSignedApprovals {
+		add("signed approvals no longer required")
+	}
+	if ng.ApprovalsFile != og.ApprovalsFile && og.ApprovalsFile != "" {
+		add("approvals file moved")
+	}
+	if og.BaseBranch != "" && ng.BaseBranch != og.BaseBranch {
+		add("base branch changed")
+	}
+	egRank := map[string]int{"": 0, "fail": 0, "block": 1, "warn": 2}
+	if egRank[n.AI.Egress] > egRank[o.AI.Egress] {
+		add("ai.egress relaxed to %s", n.AI.Egress)
+	}
+	if n.AI.Mode == "live" && o.AI.Mode != "live" {
+		add("ai.mode set to live")
+	}
+	if n.AI.Record && !o.AI.Record {
+		add("ai.record turned on")
+	}
+	for _, h := range o.AI.PaidHosts {
+		if len(n.AI.PaidHosts) > 0 && !contains(n.AI.PaidHosts, h) {
+			add("paid host %s removed", h)
+		}
+	}
+	if n.AI.Eval != nil {
+		if o.AI.Eval == nil || n.AI.Eval.Enabled && !o.AI.Eval.Enabled {
+			if n.AI.Eval.Enabled {
+				add("eval job enabled")
+			}
+		} else if n.AI.Eval.MaxUSD > o.AI.Eval.MaxUSD || n.AI.Eval.MaxRequests > o.AI.Eval.MaxRequests {
+			add("eval caps raised")
+		}
+	}
+	if o.Runner.Isolation != "host" && n.Runner.Isolation == "host" {
+		add("runner isolation changed to host")
+	}
+	return v
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- approvals ----------
+
+// Approvals is the human approval file.
+type Approvals struct {
+	Approvals []Approval `yaml:"approvals"`
+}
+
+// Approval lifts violations matching Rule (or "*") on Path, pinned to the
+// file's current content hash (or "deleted").
+type Approval struct {
+	Path   string `yaml:"path"`
+	Rule   string `yaml:"rule"`
+	SHA256 string `yaml:"sha256"`
+	Base   string `yaml:"base,omitempty"`
+	Reason string `yaml:"reason"`
+	By     string `yaml:"by"`
+}
+
+// FileHash is the value an approval pins: sha256 of the file, or "deleted".
+func FileHash(root, f string) string {
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+	if err != nil {
+		return "deleted"
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// ApplyApprovals marks approved violations. The approvals file counts only when
+// it is committed unchanged, its last commit is by a non-agent identity, and (if
+// required) that commit is signed.
+func ApplyApprovals(root string, cfg *config.Config, base string, vs []report.Violation) (int, error) {
+	af := cfg.Guardrails.ApprovalsFile
+	abs := filepath.Join(root, filepath.FromSlash(af))
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return 0, nil
+	}
+	if out, _ := gitx.Run(root, "status", "--porcelain", "--", af); out != "" {
+		return 0, fmt.Errorf("%s has uncommitted changes; approvals count only once a person commits them", af)
+	}
+	author, sha := gitx.LastCommitAuthor(root, af)
+	if sha == "" {
+		return 0, fmt.Errorf("%s is not committed", af)
+	}
+	for _, id := range cfg.Guardrails.AgentIdentities {
+		if id != "" && strings.Contains(strings.ToLower(author), strings.ToLower(id)) {
+			return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, author)
+		}
+	}
+	if cfg.Guardrails.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
+		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
+	}
+	var a Approvals
+	if err := yaml.Unmarshal(raw, &a); err != nil {
+		return 0, fmt.Errorf("%s: %w", af, err)
+	}
+	n := 0
+	for i := range vs {
+		for _, ap := range a.Approvals {
+			if ap.Rule != "*" && ap.Rule != vs[i].Rule {
+				continue
+			}
+			if vs[i].File != "" {
+				if !globMatch(ap.Path, vs[i].File) || ap.SHA256 != FileHash(root, vs[i].File) {
+					continue
+				}
+			} else if ap.Base == "" || ap.Base != base {
+				continue
+			}
+			vs[i].Approved = true
+			n++
+			break
+		}
+	}
+	return n, nil
+}
+
+// Unapproved filters approved violations out.
+func Unapproved(vs []report.Violation) []report.Violation {
+	var out []report.Violation
+	for _, v := range vs {
+		if !v.Approved {
+			out = append(out, v)
+		}
+	}
+	return out
+}

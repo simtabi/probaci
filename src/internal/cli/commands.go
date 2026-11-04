@@ -1,0 +1,625 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/simtabi/local-ci/src/internal/agentdocs"
+	"github.com/simtabi/local-ci/src/internal/app"
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/ghimport"
+	"github.com/simtabi/local-ci/src/internal/hooks"
+	"github.com/simtabi/local-ci/src/internal/mcpserver"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/local-ci/src/internal/store"
+)
+
+func cmdDetect(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "detect [path]",
+		Short: "Detect languages, tools, services and monorepo layout",
+		Example: `  local-ci detect
+  local-ci detect ../api --json`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			out, err := app.Detect(app.DetectInput{Path: pathArg(args)})
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(out, func(w io.Writer) {
+				fmt.Fprintf(w, "%s: %d package(s), ecosystems %s", out.Root, len(out.Packages), strings.Join(out.Ecosystems, ", "))
+				if out.Monorepo {
+					fmt.Fprint(w, " (monorepo)")
+				}
+				fmt.Fprintln(w)
+				for _, ws := range out.Workspaces {
+					fmt.Fprintf(w, "  workspace %s at %s\n", ws.Tool, ws.Dir)
+				}
+				for _, p := range out.Packages {
+					fmt.Fprintf(w, "  %-28s %-7s %s; tests: %s; %d checks\n", p.Dir, p.Ecosystem, strings.Join(append(p.PackageManagers, p.Frameworks...), " "), strings.Join(p.TestFrameworks, ","), len(p.Checks))
+					for _, warn := range p.Warnings {
+						fmt.Fprintf(w, "      warning: %s\n", warn)
+					}
+				}
+				if len(out.AIProviders) > 0 {
+					fmt.Fprintf(w, "  LLM SDKs: %s (tests run offline by default)\n", strings.Join(out.AIProviders, ", "))
+				}
+				if out.Workflows != nil {
+					fmt.Fprintf(w, "  GitHub workflows: %d job(s) importable, %d item(s) unmapped\n", len(out.Workflows.Jobs), len(out.Workflows.Unmapped))
+				}
+			})
+		},
+	}
+}
+
+// InitResult is init's JSON output.
+type InitResult struct {
+	Root     string              `json:"root"`
+	Written  []string            `json:"written"`
+	Skipped  []string            `json:"skipped,omitempty"`
+	Jobs     int                 `json:"jobs"`
+	Unmapped []ghimport.Unmapped `json:"unmapped_workflow_items,omitempty"`
+	Next     []string            `json:"next"`
+}
+
+func cmdInit(g *globals) *cobra.Command {
+	var force, noDocs, withHooks, withAgentHooks, remote bool
+	c := &cobra.Command{
+		Use:   "init [path]",
+		Short: "Write .local-ci.yml, a devcontainer, a pinned CI Dockerfile and agent docs",
+		Long: `init detects the project and writes, only where missing:
+  .local-ci.yml                    jobs per tier, from detection and any GitHub workflows
+  .devcontainer/devcontainer.json  an agent session inside the local-ci image
+  .local-ci/Dockerfile             a digest-pinned toolchain image for this project
+  AGENTS.md, CLAUDE.md             a marked local-ci section (content outside it is kept)
+  .gitignore                       entries for run artifacts
+Existing files are never overwritten unless --force is given (and .local-ci.yml is
+protected, so a forced rewrite that weakens checks still trips the guardrails).`,
+		Example: `  local-ci init
+  local-ci init ../shop --hooks --agent-hooks --remote-workflow --json`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			det, err := app.Detect(app.DetectInput{Path: pathArg(args)})
+			if err != nil {
+				return err
+			}
+			root := det.Root
+			res := &InitResult{Root: root}
+			cfg := config.Generate(det.Result)
+			if det.Workflows != nil {
+				cfg.Jobs = append(cfg.Jobs, det.Workflows.Jobs...)
+				for name, s := range det.Workflows.Services {
+					if cfg.Services == nil {
+						cfg.Services = map[string]config.Service{}
+					}
+					cfg.Services[name] = s
+				}
+				for _, s := range det.Workflows.Secrets {
+					if cfg.Secrets == nil {
+						cfg.Secrets = map[string]config.Secret{}
+					}
+					cfg.Secrets[s] = config.Secret{From: "env"}
+				}
+				res.Unmapped = det.Workflows.Unmapped
+			}
+			res.Jobs = len(cfg.Jobs)
+			raw, err := config.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+			if _, err := config.Parse(raw, config.FileName); err != nil {
+				return exitcode.New(exitcode.Internal, "generated config does not validate (a bug): %v", err)
+			}
+			write := func(rel string, data []byte, mode os.FileMode) error {
+				p := filepath.Join(root, rel)
+				if _, err := os.Stat(p); err == nil && !force {
+					res.Skipped = append(res.Skipped, rel)
+					return nil
+				}
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(p, data, mode); err != nil {
+					return err
+				}
+				res.Written = append(res.Written, rel)
+				return nil
+			}
+			if err := write(config.FileName, raw, 0o644); err != nil {
+				return err
+			}
+			if err := write(".devcontainer/devcontainer.json", devcontainer(det.Result), 0o644); err != nil {
+				return err
+			}
+			if err := write(".local-ci/Dockerfile", projectDockerfile(det.Result), 0o644); err != nil {
+				return err
+			}
+			if changed, err := ensureGitignore(root); err != nil {
+				return err
+			} else if changed {
+				res.Written = append(res.Written, ".gitignore")
+			}
+			if !noDocs {
+				ch, err := agentdocs.Write(root)
+				if err != nil {
+					return err
+				}
+				for _, f := range sortedKeys(ch) {
+					if ch[f] {
+						res.Written = append(res.Written, f)
+					}
+				}
+			}
+			if withAgentHooks {
+				for _, fn := range []func(string) (string, bool, error){agentdocs.ClaudeSettings, agentdocs.CodexHooks, agentdocs.CursorHooks, agentdocs.CursorRule} {
+					p, ch, err := fn(root)
+					if err != nil {
+						return err
+					}
+					if ch {
+						rel, _ := filepath.Rel(root, p)
+						res.Written = append(res.Written, rel)
+					}
+				}
+			}
+			if remote {
+				if err := write(".github/workflows/local-ci-verify.yml", []byte(remoteWorkflow(cfg)), 0o644); err != nil {
+					return err
+				}
+			}
+			if withHooks {
+				hr, err := hooks.Install(root, "auto")
+				if err != nil {
+					return err
+				}
+				res.Written = append(res.Written, hr.Written...)
+			}
+			res.Next = []string{"review .local-ci.yml", "local-ci doctor", "local-ci run --tier pre-commit", "local-ci run --tier pre-push"}
+			return printer(g).Emit(res, func(w io.Writer) {
+				fmt.Fprintf(w, "initialised %s with %d jobs\n", root, res.Jobs)
+				for _, f := range res.Written {
+					fmt.Fprintf(w, "  wrote   %s\n", f)
+				}
+				for _, f := range res.Skipped {
+					fmt.Fprintf(w, "  kept    %s (exists; --force to overwrite)\n", f)
+				}
+				for _, u := range res.Unmapped {
+					fmt.Fprintf(w, "  unmapped %s/%s %s: %s\n", u.Workflow, u.Job, u.Step, u.Reason)
+				}
+				fmt.Fprintln(w, "next: "+strings.Join(res.Next, "; "))
+			})
+		},
+	}
+	c.Flags().BoolVar(&force, "force", false, "overwrite files that already exist")
+	c.Flags().BoolVar(&noDocs, "no-agent-docs", false, "do not touch AGENTS.md or CLAUDE.md")
+	c.Flags().BoolVar(&withHooks, "hooks", false, "also install git hooks (local-ci hooks install)")
+	c.Flags().BoolVar(&withAgentHooks, "agent-hooks", false, "also write Claude Code, Codex and Cursor hook configs")
+	c.Flags().BoolVar(&remote, "remote-workflow", false, "also write the trimmed .github/workflows/local-ci-verify.yml")
+	return c
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func ensureGitignore(root string) (bool, error) {
+	p := filepath.Join(root, ".gitignore")
+	b, _ := os.ReadFile(p)
+	if strings.Contains(string(b), "# local-ci run state") {
+		return false, nil
+	}
+	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
+	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
+		block = "\n" + block
+	}
+	return true, os.WriteFile(p, append(b, []byte(block)...), 0o644)
+}
+
+func cmdRun(g *globals) *cobra.Command {
+	in := app.RunInput{}
+	var quiet bool
+	c := &cobra.Command{
+		Use:   "run [path]",
+		Short: "Run a tier: pre-commit, pre-push or full",
+		Long: `run executes every job of a tier in a fresh environment and writes a run record,
+JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
+
+Tiers and guardrails cannot be changed from the command line; only .local-ci.yml,
+which is protected, can change them. --job, --changed-only and --only-failed
+narrow a run, and a narrowed run is marked partial: it never counts as the last
+passing run and can never be posted as a commit status.`,
+		Example: `  local-ci run --tier pre-commit
+  local-ci run --tier pre-push --json
+  local-ci run --only-failed --json
+  local-ci run --job go:test --job vet`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			in.Path = pathArg(args)
+			p := printer(g)
+			var progress func(runner.Progress)
+			if !g.json && !quiet {
+				progress = func(pr runner.Progress) {
+					fmt.Fprintf(os.Stderr, "[%d/%d] %s %s\n", pr.Done, pr.Total, pr.Status, pr.Job)
+				}
+			}
+			rep, code, err := app.Run(c.Context(), in, progress)
+			if err != nil {
+				return err
+			}
+			if err := p.Emit(rep, func(w io.Writer) {
+				var rec report.Record
+				if store.ReadJSON(rep.Record, &rec) == nil {
+					report.Human(w, &rec, p.Paint)
+				} else {
+					fmt.Fprintln(w, rep.Summary)
+				}
+			}); err != nil {
+				return err
+			}
+			return exitWith(code)
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&in.Tier, "tier", "pre-push", "pre-commit, pre-push or full")
+	f.BoolVar(&in.ChangedOnly, "changed-only", false, "run only jobs affected by files changed since the base branch")
+	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
+	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable); guardrails always run")
+	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
+	f.IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact --json report")
+	f.BoolVar(&quiet, "quiet", false, "no per-job progress on stderr")
+	return c
+}
+
+func cmdFailures(g *globals) *cobra.Command {
+	in := app.FailuresInput{}
+	c := &cobra.Command{
+		Use:     "failures [path]",
+		Short:   "Re-print the last run's failures without re-running",
+		Example: "  local-ci failures --json\n  local-ci failures --run 20261104T101500Z-a1b2c3",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			in.Path = pathArg(args)
+			rep, code, err := app.Failures(in)
+			if err != nil {
+				return err
+			}
+			if err := printer(g).Emit(rep, func(w io.Writer) {
+				fmt.Fprintf(w, "run %s (%s): %s\n", rep.RunID, rep.Tier, rep.Summary)
+				for _, f := range rep.Failures {
+					loc := f.File
+					if f.Line > 0 {
+						loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+					}
+					what := f.Message
+					if f.Test != "" {
+						what = f.Test + ": " + what
+					}
+					if f.Rule != "" {
+						what += " [" + f.Rule + "]"
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\n", f.Job, loc, what)
+					for _, l := range f.Log {
+						fmt.Fprintf(w, "\t\t%s\n", l)
+					}
+				}
+				if rep.Omitted > 0 {
+					fmt.Fprintf(w, "... %d more in %s\n", rep.Omitted, rep.Record)
+				}
+				for _, l := range rep.Logs {
+					fmt.Fprintf(w, "log: %s\n", l)
+				}
+			}); err != nil {
+				return err
+			}
+			return exitWith(code)
+		},
+	}
+	c.Flags().StringVar(&in.RunID, "run", "", "a run ID (default: the last run)")
+	c.Flags().IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact report")
+	return c
+}
+
+func cmdExplain(g *globals) *cobra.Command {
+	var path string
+	c := &cobra.Command{
+		Use:     "explain <check>",
+		Short:   "Explain a job, check kind or guardrail rule and how to satisfy it",
+		Example: "  local-ci explain go:test\n  local-ci explain skip-marker-added --json\n  local-ci explain exit-codes",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			out := app.Explain(app.ExplainInput{Path: path, Topic: args[0]})
+			if err := printer(g).Emit(out, func(w io.Writer) {
+				if !out.Found {
+					fmt.Fprintf(w, "unknown topic %q; known: %s\n", args[0], strings.Join(out.Topics, ", "))
+					return
+				}
+				e := out.Entry
+				fmt.Fprintf(w, "%s\n  what: %s\n  why:  %s\n", e.Topic, e.What, e.Why)
+				for _, f := range e.Fix {
+					fmt.Fprintf(w, "  fix:  %s\n", f)
+				}
+				for _, n := range e.Never {
+					fmt.Fprintf(w, "  never: %s\n", n)
+				}
+				if e.Job != nil {
+					fmt.Fprintf(w, "  runs: %s%s (tiers %s)\n", e.Job.Run, e.Job.Builtin, strings.Join(e.Job.Tiers, ", "))
+				}
+				for _, r := range e.Related {
+					fmt.Fprintf(w, "  see:  %s\n", r)
+				}
+			}); err != nil {
+				return err
+			}
+			if !out.Found {
+				return exitWith(exitcode.Usage)
+			}
+			return nil
+		},
+	}
+	c.Flags().StringVar(&path, "path", ".", "project directory, to resolve job names")
+	return c
+}
+
+func cmdHooks(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run local-ci"}
+	var manager string
+	install := &cobra.Command{
+		Use:   "install [path]",
+		Short: "Install pre-commit and pre-push hooks (plain git hooks, or lefthook)",
+		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier,
+then status post when configured) hooks. An existing hook is kept as
+<hook>.pre-local-ci and still runs first.`,
+		Example: "  local-ci hooks install\n  local-ci hooks install --manager lefthook",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			res, err := hooks.Install(absPath(pathArg(args)), manager)
+			if err != nil {
+				return exitcode.New(exitcode.Environment, "%v", err)
+			}
+			return printer(g).Emit(res, func(w io.Writer) {
+				for _, f := range res.Written {
+					fmt.Fprintln(w, "wrote "+f)
+				}
+				for _, f := range res.Kept {
+					fmt.Fprintln(w, "kept  "+f)
+				}
+				for _, n := range res.Notes {
+					fmt.Fprintln(w, "note: "+n)
+				}
+			})
+		},
+	}
+	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (lefthook when lefthook.yml exists)")
+	uninstall := &cobra.Command{
+		Use: "uninstall [path]", Short: "Remove hooks local-ci installed, restoring any it moved aside",
+		Example: "  local-ci hooks uninstall",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			res, err := hooks.Uninstall(absPath(pathArg(args)))
+			if err != nil {
+				return exitcode.New(exitcode.Environment, "%v", err)
+			}
+			return printer(g).Emit(res, func(w io.Writer) {
+				for _, f := range append(res.Written, res.Kept...) {
+					fmt.Fprintln(w, f)
+				}
+			})
+		},
+	}
+	c.AddCommand(install, uninstall)
+	return c
+}
+
+func absPath(p string) string {
+	a, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	return a
+}
+
+func cmdMCP(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "Serve local-ci over MCP on stdio (tools: detect, run, failures, explain, status, doctor)",
+		Long: `mcp speaks the Model Context Protocol on stdin/stdout. Register it with your agent:
+  claude mcp add local-ci -- local-ci mcp
+Long runs send progress notifications; cancelling the request stops the run and
+its containers.`,
+		Example: "  local-ci mcp",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			return mcpserver.Serve(c.Context())
+		},
+	}
+}
+
+func cmdAgentDocs(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "agent-docs [path]",
+		Short:   "Write or update the marked local-ci section in AGENTS.md and CLAUDE.md",
+		Long:    "Only text between the <!-- local-ci:begin --> and <!-- local-ci:end --> markers is replaced; everything else is preserved.",
+		Example: "  local-ci agent-docs\n  local-ci agent-docs ../api --json",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			ch, err := agentdocs.Write(absPath(pathArg(args)))
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(map[string]any{"changed": ch}, func(w io.Writer) {
+				for _, f := range sortedKeys(ch) {
+					fmt.Fprintf(w, "%s: %s\n", f, map[bool]string{true: "updated", false: "already current"}[ch[f]])
+				}
+			})
+		},
+	}
+}
+
+func cmdDoctor(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "doctor [path]",
+		Short:   "Check runtime, virtualization, disk, licensing and tools, and say how to fix each",
+		Example: "  local-ci doctor\n  local-ci doctor --json",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			rep := app.Doctor(app.DoctorInput{Path: pathArg(args)})
+			p := printer(g)
+			if err := p.Emit(rep, func(w io.Writer) {
+				for _, ch := range rep.Checks {
+					mark := map[string]string{"ok": p.Paint("32", "ok  "), "warn": p.Paint("33", "warn"), "fail": p.Paint("31", "FAIL")}[ch.Status]
+					line := fmt.Sprintf("%s %-26s %s", mark, ch.Name, ch.Detail)
+					if ch.Fix != "" && ch.Status != "ok" {
+						line += "\n       fix: " + ch.Fix
+					}
+					fmt.Fprintln(w, line)
+				}
+			}); err != nil {
+				return err
+			}
+			if !rep.OK {
+				return exitWith(exitcode.Environment)
+			}
+			return nil
+		},
+	}
+}
+
+// CleanResult is clean's JSON output.
+type CleanResult struct {
+	RemovedRuns []string `json:"removed_runs"`
+	FreedBytes  int64    `json:"freed_bytes"`
+	Containers  int      `json:"containers_removed"`
+	Caches      bool     `json:"caches_removed"`
+	DryRun      bool     `json:"dry_run"`
+	Notes       []string `json:"notes,omitempty"`
+}
+
+func cmdClean(g *globals) *cobra.Command {
+	var keep int
+	var older time.Duration
+	var dry, caches, containers bool
+	c := &cobra.Command{
+		Use:   "clean [path]",
+		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
+		Long: `clean removes local-ci's own state only: run directories beyond --keep and older
+than --older-than, containers and networks labelled local-ci.run (left by a killed
+run), and with --caches the shared dependency cache. It never deletes images you
+pulled yourself and never deletes VM snapshots: local-ci only ever resets to your
+clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
+		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			root := absPath(pathArg(args))
+			if _, r, err := config.Find(root); err == nil {
+				root = r
+			}
+			st := store.New(root)
+			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
+			runs := st.Runs()
+			last, _ := st.Last()
+			cut := time.Now().Add(-older)
+			for i, id := range runs {
+				if len(runs)-i <= keep || id == last {
+					continue
+				}
+				d := st.RunDir(id)
+				fi, err := os.Stat(d)
+				if err != nil || fi.ModTime().After(cut) {
+					continue
+				}
+				res.FreedBytes += dirSize(d)
+				res.RemovedRuns = append(res.RemovedRuns, id)
+				if !dry {
+					_ = os.RemoveAll(d)
+				}
+			}
+			if containers {
+				n, note := pruneContainers(c, dry)
+				res.Containers = n
+				if note != "" {
+					res.Notes = append(res.Notes, note)
+				}
+			}
+			if caches {
+				if d, err := os.UserCacheDir(); err == nil {
+					res.FreedBytes += dirSize(filepath.Join(d, "local-ci"))
+					if !dry {
+						_ = os.RemoveAll(filepath.Join(d, "local-ci"))
+					}
+					res.Caches = true
+				}
+			}
+			return printer(g).Emit(res, func(w io.Writer) {
+				verb := "removed"
+				if dry {
+					verb = "would remove"
+				}
+				fmt.Fprintf(w, "%s %d run(s), %.1f MiB; %d container(s)\n", verb, len(res.RemovedRuns), float64(res.FreedBytes)/(1<<20), res.Containers)
+				for _, n := range res.Notes {
+					fmt.Fprintln(w, "note: "+n)
+				}
+			})
+		},
+	}
+	c.Flags().IntVar(&keep, "keep", 20, "always keep this many most recent runs")
+	c.Flags().DurationVar(&older, "older-than", 7*24*time.Hour, "only remove runs older than this")
+	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
+	c.Flags().BoolVar(&caches, "caches", false, "also remove the shared dependency cache")
+	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled local-ci.run")
+	return c
+}
+
+func dirSize(d string) int64 {
+	var n int64
+	_ = filepath.Walk(d, func(_ string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() {
+			n += fi.Size()
+		}
+		return nil
+	})
+	return n
+}
+
+func cmdSchema(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:       "schema <config|agent-report|run-record>",
+		Short:     "Print a published JSON Schema",
+		Example:   "  local-ci schema config > local-ci.schema.json",
+		Args:      cobra.ExactArgs(1),
+		ValidArgs: []string{"config", "agent-report", "run-record"},
+		RunE: func(c *cobra.Command, args []string) error {
+			switch args[0] {
+			case "config":
+				_, err := os.Stdout.Write(config.SchemaJSON)
+				return err
+			case "agent-report":
+				_, err := os.Stdout.Write(report.AgentReportSchema)
+				return err
+			case "run-record":
+				_, err := os.Stdout.Write(report.RecordSchema)
+				return err
+			}
+			return exitcode.New(exitcode.Usage, "unknown schema %q (config, agent-report, run-record)", args[0])
+		},
+	}
+}
+
+func mustJSON(v any) string {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	return string(b)
+}

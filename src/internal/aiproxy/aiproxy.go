@@ -1,0 +1,336 @@
+// Package aiproxy keeps paid model calls out of normal test runs.
+//
+// Jobs get base-URL variables (OPENAI_BASE_URL, ANTHROPIC_BASE_URL, ...) pointing
+// at this server, which every major SDK honours. What happens next depends on
+// ai.mode in the protected config:
+//
+//	offline  serve recorded responses; an unrecorded request fails loudly
+//	local    forward OpenAI-compatible requests to a local model (Ollama, llama.cpp)
+//	live     forward to the real API under a hard request and dollar cap (eval job only)
+//
+// With ai.record: true (a human edit), unrecorded requests are forwarded once and
+// saved, which is how recordings are made.
+package aiproxy
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Provider maps a path prefix to an upstream and the env var SDKs read.
+type Provider struct {
+	Name     string
+	Upstream string // https://api.openai.com
+	EnvVar   string
+	Suffix   string // appended to the base URL in EnvVar, e.g. /v1
+}
+
+// Providers are the SDK base-URL conventions local-ci knows. An SDK that reads none
+// of these still cannot reach a paid host: the egress guard blocks and records it.
+var Providers = []Provider{
+	{Name: "openai", Upstream: "https://api.openai.com", EnvVar: "OPENAI_BASE_URL", Suffix: "/v1"},
+	{Name: "anthropic", Upstream: "https://api.anthropic.com", EnvVar: "ANTHROPIC_BASE_URL"},
+	{Name: "mistral", Upstream: "https://api.mistral.ai", EnvVar: "MISTRAL_BASE_URL"},
+	{Name: "groq", Upstream: "https://api.groq.com", EnvVar: "GROQ_BASE_URL"},
+	{Name: "gemini", Upstream: "https://generativelanguage.googleapis.com", EnvVar: "GOOGLE_GEMINI_BASE_URL"},
+}
+
+// Options configure the server.
+type Options struct {
+	Mode         string // offline | local | live
+	Record       bool
+	Dir          string // recordings directory
+	LocalURL     string // OpenAI-compatible local endpoint, e.g. http://127.0.0.1:11434/v1
+	LocalModel   string
+	MaxRequests  int
+	MaxUSD       float64
+	PriceInPerM  float64
+	PriceOutPerM float64
+	Client       *http.Client
+}
+
+// Stats summarises what the server did; it goes into the run record.
+type Stats struct {
+	Replayed  int      `json:"replayed"`
+	Recorded  int      `json:"recorded"`
+	Forwarded int      `json:"forwarded"`
+	Missing   []string `json:"missing,omitempty"`
+	Refused   int      `json:"refused"`
+	SpendUSD  float64  `json:"spend_usd"`
+	CapHit    string   `json:"cap_hit,omitempty"`
+}
+
+// Server is the replay/record/meter server.
+type Server struct {
+	opt   Options
+	mu    sync.Mutex
+	stats Stats
+	ln    net.Listener
+	srv   *http.Server
+}
+
+// Start listens on addr.
+func Start(addr string, opt Options) (*Server, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if opt.Client == nil {
+		opt.Client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	s := &Server{opt: opt, ln: ln}
+	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = s.srv.Serve(ln) }()
+	return s, nil
+}
+
+// Close stops the server.
+func (s *Server) Close() error { return s.srv.Close() }
+
+// Env returns the variables a job needs, for a server reachable at host.
+func (s *Server) Env(host string) map[string]string {
+	_, port, _ := net.SplitHostPort(s.ln.Addr().String())
+	env := map[string]string{"LOCAL_CI_AI_MODE": s.opt.Mode}
+	for _, p := range Providers {
+		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + "/" + p.Name + p.Suffix
+	}
+	return env
+}
+
+// Stats returns a copy of the counters.
+func (s *Server) Stats() Stats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.stats
+	st.Missing = append([]string(nil), s.stats.Missing...)
+	return st
+}
+
+// Cassette is one recorded exchange.
+type Cassette struct {
+	Provider string          `json:"provider"`
+	Method   string          `json:"method"`
+	Path     string          `json:"path"`
+	Request  json.RawMessage `json:"request,omitempty"`
+	Status   int             `json:"status"`
+	Type     string          `json:"content_type"`
+	Body     string          `json:"body"`
+	Recorded string          `json:"recorded"`
+}
+
+// Key identifies a request independent of JSON key order and auth headers.
+func Key(provider, method, path string, body []byte) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\n%s\n%s\n", provider, method, path)
+	h.Write(canonical(body))
+	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+func canonical(body []byte) []byte {
+	var v any
+	if json.Unmarshal(body, &v) != nil {
+		return body
+	}
+	b, _ := json.Marshal(v) // encoding/json sorts map keys
+	return b
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
+	var prov *Provider
+	for i := range Providers {
+		if Providers[i].Name == parts[0] {
+			prov = &Providers[i]
+		}
+	}
+	if prov == nil {
+		fail(w, http.StatusNotFound, "local-ci ai proxy: unknown provider prefix "+parts[0])
+		return
+	}
+	rest := "/"
+	if len(parts) == 2 {
+		rest += parts[1]
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	key := Key(prov.Name, r.Method, rest, body)
+	path := filepath.Join(s.opt.Dir, prov.Name, key+".json")
+
+	switch s.opt.Mode {
+	case "local":
+		if prov.Name != "openai" {
+			fail(w, http.StatusNotImplemented, "local-ci ai proxy: local mode serves the OpenAI-compatible API only; record "+prov.Name+" responses instead")
+			return
+		}
+		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest, rewriteModel(body, s.opt.LocalModel), "", false)
+		return
+	case "live":
+		if msg := s.checkCap(); msg != "" {
+			fail(w, http.StatusTooManyRequests, msg)
+			return
+		}
+		s.forward(w, r, prov.Upstream+rest, body, path, true)
+		return
+	}
+	// offline
+	if c, err := load(path); err == nil {
+		s.mu.Lock()
+		s.stats.Replayed++
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", c.Type)
+		w.Header().Set("X-Local-Ci-Replay", key)
+		w.WriteHeader(c.Status)
+		_, _ = io.WriteString(w, c.Body)
+		return
+	}
+	if s.opt.Record {
+		s.forward(w, r, prov.Upstream+rest, body, path, false)
+		return
+	}
+	s.mu.Lock()
+	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+rest+" key="+key)
+	s.mu.Unlock()
+	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, rest, key))
+}
+
+func (s *Server) checkCap() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opt.MaxRequests > 0 && s.stats.Forwarded >= s.opt.MaxRequests {
+		s.stats.Refused++
+		s.stats.CapHit = fmt.Sprintf("request cap %d reached", s.opt.MaxRequests)
+		return "local-ci: eval " + s.stats.CapHit
+	}
+	if s.opt.MaxUSD > 0 && s.stats.SpendUSD >= s.opt.MaxUSD {
+		s.stats.Refused++
+		s.stats.CapHit = fmt.Sprintf("spend cap $%.2f reached", s.opt.MaxUSD)
+		return "local-ci: eval " + s.stats.CapHit
+	}
+	return ""
+}
+
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, body []byte, save string, meter bool) {
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, bytes.NewReader(body))
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	for k, v := range r.Header {
+		if !strings.EqualFold(k, "Host") && !strings.EqualFold(k, "Content-Length") {
+			req.Header[k] = v
+		}
+	}
+	resp, err := s.opt.Client.Do(req)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "local-ci ai proxy: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	s.mu.Lock()
+	s.stats.Forwarded++
+	if meter {
+		s.stats.SpendUSD += cost(rb, s.opt.PriceInPerM, s.opt.PriceOutPerM)
+	}
+	s.mu.Unlock()
+	if save != "" && resp.StatusCode < 500 {
+		c := Cassette{Provider: strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], Method: r.Method, Path: r.URL.Path, Request: json.RawMessage(canonical(body)), Status: resp.StatusCode, Type: resp.Header.Get("Content-Type"), Body: string(rb), Recorded: time.Now().UTC().Format(time.RFC3339)}
+		if !json.Valid(c.Request) {
+			c.Request = nil
+		}
+		if err := os.MkdirAll(filepath.Dir(save), 0o755); err == nil {
+			b, _ := json.MarshalIndent(c, "", "  ")
+			if os.WriteFile(save, b, 0o644) == nil {
+				s.mu.Lock()
+				s.stats.Recorded++
+				s.mu.Unlock()
+			}
+		}
+	}
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(rb)
+}
+
+func load(path string) (*Cassette, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Cassette
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+	if c.Status == 0 {
+		c.Status = 200
+	}
+	return &c, nil
+}
+
+// cost estimates spend from a response's usage block. OpenAI chat uses
+// prompt/completion_tokens; Anthropic and the OpenAI Responses API use
+// input/output_tokens.
+func cost(body []byte, inPerM, outPerM float64) float64 {
+	var v struct {
+		Usage map[string]any `json:"usage"`
+	}
+	if json.Unmarshal(body, &v) != nil || v.Usage == nil {
+		return 0
+	}
+	num := func(keys ...string) float64 {
+		for _, k := range keys {
+			if f, ok := v.Usage[k].(float64); ok {
+				return f
+			}
+		}
+		return 0
+	}
+	in := num("prompt_tokens", "input_tokens")
+	out := num("completion_tokens", "output_tokens")
+	return in*inPerM/1e6 + out*outPerM/1e6
+}
+
+func rewriteModel(body []byte, model string) []byte {
+	if model == "" {
+		return body
+	}
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return body
+	}
+	if _, ok := m["model"]; ok {
+		m["model"] = model
+	}
+	b, _ := json.Marshal(m)
+	return b
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	b, _ := json.Marshal(map[string]any{"error": map[string]any{"type": "local_ci", "message": msg}})
+	_, _ = w.Write(b)
+}
+
+// ListRecordings returns recorded keys per provider, for `explain` and doctor.
+func ListRecordings(dir string) map[string]int {
+	out := map[string]int{}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() {
+			files, _ := filepath.Glob(filepath.Join(dir, e.Name(), "*.json"))
+			out[e.Name()] = len(files)
+		}
+	}
+	return out
+}

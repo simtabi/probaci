@@ -1,0 +1,24 @@
+version: 1
+project: llm-app
+runner:
+  isolation: host
+ai:
+  mode: offline
+  egress: fail
+  goldens:
+    outputs: out
+    expect: goldens
+    schema: schema/answer.schema.json
+jobs:
+  - name: summarise
+    kind: test
+    tiers: [pre-push]
+    run: sh ./summarise.sh
+  - name: golden
+    kind: golden
+    tiers: [pre-push]
+    builtin: golden
+  - name: egress
+    kind: guardrail
+    tiers: [pre-push]
+    builtin: egress

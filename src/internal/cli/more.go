@@ -1,0 +1,511 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/simtabi/local-ci/src/internal/app"
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/detect"
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/local-ci/src/internal/status"
+	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/local-ci/src/internal/vm"
+)
+
+func cmdStatus(g *globals) *cobra.Command {
+	c := &cobra.Command{
+		Use:     "status [path]",
+		Short:   "Show the last run, or post it as a GitHub commit status",
+		Example: "  local-ci status\n  local-ci status post --dry-run --json",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			out, err := app.Status(app.StatusInput{Path: pathArg(args)})
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(out, func(w io.Writer) {
+				if !out.Configured {
+					fmt.Fprintf(w, "%s: not configured (local-ci init)\n", out.Root)
+					return
+				}
+				fmt.Fprintf(w, "%s: %d jobs, config %s\n", out.Root, len(out.Jobs), out.ConfigHash)
+				if out.LastRun != "" {
+					fmt.Fprintf(w, "last run %s: tier %s, %s (%s), %d failure(s), commit %.12s, partial=%v\n", out.LastRun, out.LastTier, out.LastStatus, out.LastExit, out.Failures, out.LastCommit, out.Partial)
+				}
+			})
+		},
+	}
+	var dry, ifConfigured bool
+	var apiURL, runID string
+	post := &cobra.Command{
+		Use:   "post [path]",
+		Short: "Post a GitHub commit status for HEAD from the last passing run",
+		Long: `post sets the commit status (context from remote.status_context, default
+local-ci/pre-push) on the exact HEAD commit. It refuses unless the run passed, was
+a whole pre-push or full tier (not partial), ran on a clean tree at that commit,
+and its record hash verifies. The description carries short forms of the config
+hash, the image digest and the record hash; the full values are in --json.
+
+The token comes from GITHUB_TOKEN or GH_TOKEN, else ` + "`gh auth token`" + `. It needs
+permission to write commit statuses on the repository.`,
+		Example: "  local-ci status post\n  local-ci status post --dry-run --json",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, root, err := app.Load(pathArg(args))
+			if err != nil {
+				if ifConfigured {
+					return nil
+				}
+				return err
+			}
+			rec, err := app.LastRecord(root, runID)
+			if err != nil {
+				return exitcode.New(exitcode.Usage, "%v", err)
+			}
+			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext)
+			if err != nil {
+				if ifConfigured {
+					fmt.Fprintln(os.Stderr, "local-ci: status not posted: "+err.Error())
+					return nil
+				}
+				return exitcode.New(exitcode.CheckFailed, "%v", err)
+			}
+			p.DryRun = dry
+			if !dry {
+				tok, err := status.Token()
+				if err != nil {
+					if ifConfigured {
+						fmt.Fprintln(os.Stderr, "local-ci: status not posted: "+err.Error())
+						return nil
+					}
+					return exitcode.New(exitcode.Environment, "%v", err)
+				}
+				code, err := status.Client{BaseURL: apiURL, Token: tok}.Send(c.Context(), p.Repo, p.SHA, p.Payload)
+				p.HTTPStatus = code
+				if err != nil {
+					return exitcode.New(exitcode.Environment, "%v", err)
+				}
+			}
+			return printer(g).Emit(p, func(w io.Writer) {
+				verb := "posted"
+				if dry {
+					verb = "would post"
+				}
+				fmt.Fprintf(w, "%s %s=%s on %s@%.12s: %s\n", verb, p.Payload.Context, p.Payload.State, p.Repo, p.SHA, p.Payload.Description)
+			})
+		},
+	}
+	post.Flags().BoolVar(&dry, "dry-run", false, "check eligibility and print the payload without posting")
+	post.Flags().BoolVar(&ifConfigured, "if-configured", false, "do nothing (exit 0) when not configured or not eligible; for hooks")
+	post.Flags().StringVar(&apiURL, "api-url", "https://api.github.com", "GitHub API base URL (GitHub Enterprise: https://HOST/api/v3)")
+	post.Flags().StringVar(&runID, "run", "", "run ID to post (default: the last run)")
+	c.AddCommand(post)
+	return c
+}
+
+func cmdVerify(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "verify <record.json>",
+		Short:   "Verify a run record's hash and ed25519 signature",
+		Example: "  local-ci verify .local-ci/runs/20261104T101500Z-a1b2c3/record.json --json",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			var r report.Record
+			if err := store.ReadJSON(args[0], &r); err != nil {
+				return exitcode.New(exitcode.Usage, "%v", err)
+			}
+			err := report.Verify(r)
+			out := map[string]any{"record": args[0], "valid": err == nil, "signed": r.Signature != nil, "record_hash": r.RecordHash}
+			if err != nil {
+				out["error"] = err.Error()
+			}
+			if r.Signature != nil {
+				out["public_key"] = r.Signature.PublicKey
+			}
+			if e := printer(g).Emit(out, func(w io.Writer) {
+				if err != nil {
+					fmt.Fprintln(w, "INVALID: "+err.Error())
+				} else {
+					fmt.Fprintf(w, "valid %s signed=%v\n", r.RecordHash, r.Signature != nil)
+				}
+			}); e != nil {
+				return e
+			}
+			if err != nil {
+				return exitWith(exitcode.Guardrail)
+			}
+			return nil
+		},
+	}
+}
+
+func cmdVM(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "vm", Short: "Build, start, reset, stop and list CI virtual machines"}
+	var path string
+	load := func() (*config.Config, error) {
+		cfg, _, err := app.Load(path)
+		return cfg, err
+	}
+	one := func(verb string, act func(ctx context.Context, p vm.Provider, v config.VM) error) *cobra.Command {
+		return &cobra.Command{
+			Use:     verb + " <name>",
+			Short:   strings.ToUpper(verb[:1]) + verb[1:] + " a VM declared under vms: in .local-ci.yml",
+			Example: "  local-ci vm " + verb + " win11",
+			Args:    cobra.ExactArgs(1),
+			RunE: func(c *cobra.Command, args []string) error {
+				cfg, err := load()
+				if err != nil {
+					return err
+				}
+				v, ok := cfg.VMs[args[0]]
+				if !ok {
+					return exitcode.New(exitcode.Usage, "no vm %q in .local-ci.yml", args[0])
+				}
+				p, err := vm.For(v.Provider, nil)
+				if err != nil {
+					return exitcode.New(exitcode.ConfigError, "%v", err)
+				}
+				if !vm.Available(p) {
+					return exitcode.New(exitcode.Environment, "%s not found on PATH", p.Binary())
+				}
+				ctx, cancel := context.WithTimeout(c.Context(), 10*time.Minute)
+				defer cancel()
+				if err := act(ctx, p, v); err != nil {
+					return exitcode.New(exitcode.Environment, "%s %s: %v", verb, args[0], err)
+				}
+				return printer(g).Emit(map[string]any{"vm": args[0], "action": verb, "ok": true}, func(w io.Writer) { fmt.Fprintf(w, "%s %s: ok\n", verb, args[0]) })
+			},
+		}
+	}
+	list := &cobra.Command{
+		Use: "list", Short: "List VMs known to each installed provider, and those declared in the config",
+		Example: "  local-ci vm list --json",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			type row struct {
+				vm.Info
+				Declared string `json:"declared_as,omitempty"`
+			}
+			var rows []row
+			var notes []string
+			cfg, _ := load()
+			for _, name := range []string{"parallels", "vmware", "vagrant"} {
+				p, _ := vm.For(name, nil)
+				if !vm.Available(p) {
+					notes = append(notes, p.Binary()+" not installed")
+					continue
+				}
+				ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
+				infos, err := p.List(ctx)
+				cancel()
+				if err != nil {
+					notes = append(notes, name+": "+err.Error())
+				}
+				for _, i := range infos {
+					rows = append(rows, row{Info: i})
+				}
+			}
+			if cfg != nil {
+				for k, v := range cfg.VMs {
+					rows = append(rows, row{Info: vm.Info{Provider: v.Provider, Name: v.Name}, Declared: k})
+				}
+			}
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Provider+rows[i].Name < rows[j].Provider+rows[j].Name })
+			return printer(g).Emit(map[string]any{"vms": rows, "notes": notes}, func(w io.Writer) {
+				for _, r := range rows {
+					fmt.Fprintf(w, "%-10s %-40s %-10s %s\n", r.Provider, r.Name, r.State, r.Declared)
+				}
+				for _, n := range notes {
+					fmt.Fprintln(w, "note: "+n)
+				}
+			})
+		},
+	}
+	var only string
+	build := &cobra.Command{
+		Use:   "build <template>",
+		Short: "Build a slim CI VM image with Packer from vm/packer/<template>",
+		Long: `build runs ` + "`packer init`" + ` and ` + "`packer build`" + ` on a template shipped in the local-ci
+repository under vm/packer/ (ubuntu-minimal, debian-netinst, windows11-arm,
+windows-server-core, macos). --only selects the builder, e.g. parallels-iso.ubuntu or
+vmware-iso.ubuntu. Templates end by shutting the guest down; take the clean snapshot
+named in .local-ci.yml afterwards (docs/vms.md).`,
+		Example: "  local-ci vm build ubuntu-minimal --only parallels-iso.ubuntu",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			dir := filepath.Join(templatesDir(), args[0])
+			if _, err := os.Stat(dir); err != nil {
+				return exitcode.New(exitcode.Usage, "no template %s (looked in %s; set LOCAL_CI_PACKER_DIR)", args[0], templatesDir())
+			}
+			if _, err := exec.LookPath("packer"); err != nil {
+				return exitcode.New(exitcode.Environment, "packer not found on PATH; install it from developer.hashicorp.com/packer")
+			}
+			for _, step := range [][]string{{"init", "."}, append([]string{"build"}, onlyFlag(only)...)} {
+				cmd := exec.CommandContext(c.Context(), "packer", step...)
+				if step[0] == "build" {
+					cmd.Args = append(cmd.Args, ".")
+				}
+				cmd.Dir = dir
+				cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+				if err := cmd.Run(); err != nil {
+					return exitcode.New(exitcode.Environment, "packer %s: %v", step[0], err)
+				}
+			}
+			return printer(g).Emit(map[string]any{"template": args[0], "ok": true}, func(w io.Writer) { fmt.Fprintln(w, "built "+args[0]) })
+		},
+	}
+	build.Flags().StringVar(&only, "only", "", "packer -only selector")
+	c.PersistentFlags().StringVar(&path, "path", ".", "project directory")
+	c.AddCommand(build,
+		one("start", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Start(ctx, v) }),
+		one("reset", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Reset(ctx, v) }),
+		one("stop", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Stop(ctx, v) }),
+		list)
+	return c
+}
+
+func onlyFlag(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{"-only=" + s}
+}
+
+func templatesDir() string {
+	if d := os.Getenv("LOCAL_CI_PACKER_DIR"); d != "" {
+		return d
+	}
+	exe, _ := os.Executable()
+	for _, cand := range []string{filepath.Join(filepath.Dir(exe), "..", "share", "local-ci", "packer"), "vm/packer"} {
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return "vm/packer"
+}
+
+func cmdRemote(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "remote", Short: "Trimmed GitHub workflow, branch protection and hosted-CI cost estimate"}
+	var path string
+	wf := &cobra.Command{
+		Use: "workflow", Short: "Print the trimmed remote workflow (status check, secret scan, guardrail re-check, quick tests)",
+		Example: "  local-ci remote workflow > .github/workflows/local-ci-verify.yml",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			cfg, _, err := app.Load(path)
+			if err != nil {
+				cfg = &config.Config{Remote: config.Remote{StatusContext: "local-ci/pre-push"}}
+			}
+			fmt.Fprint(os.Stdout, remoteWorkflow(cfg))
+			return nil
+		},
+	}
+	prot := &cobra.Command{
+		Use: "protection", Short: "Print the recommended branch ruleset as JSON",
+		Example: "  local-ci remote protection > ruleset.json",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			ctx := "local-ci/pre-push"
+			if cfg, _, err := app.Load(path); err == nil {
+				ctx = cfg.Remote.StatusContext
+			}
+			fmt.Fprintln(os.Stdout, mustJSON(status.Protection(ctx)))
+			return nil
+		},
+	}
+	cost := &cobra.Command{
+		Use: "cost", Short: "Estimate monthly GitHub Actions spend with and without local-ci",
+		Example: "  local-ci remote cost --json",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			est := status.Estimate()
+			return printer(g).Emit(map[string]any{"estimates": est, "prices_checked": "2026-11-04", "source": "https://docs.github.com/en/billing/concepts/product-billing/github-actions"}, func(w io.Writer) {
+				fmt.Fprint(w, status.CostTable(est))
+				fmt.Fprintln(w, est[0].Assumptions)
+			})
+		},
+	}
+	c.PersistentFlags().StringVar(&path, "path", ".", "project directory")
+	c.AddCommand(wf, prot, cost)
+	return c
+}
+
+func remoteWorkflow(cfg *config.Config) string {
+	return status.Workflow(cfg.Remote.StatusContext, cfg.Remote.QuickTest)
+}
+
+// cmdHook is what generated agent hook configs call. It reads the agent's event
+// JSON on stdin, runs the right tier, and answers in the agent's protocol: exit 2
+// with the compact report on stderr blocks (Claude Code, Codex) or denies (Cursor).
+func cmdHook(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:    "hook <claude|codex|cursor> <post-edit|stop>",
+		Short:  "Agent hook entry point (called by generated hook configs)",
+		Hidden: true,
+		Args:   cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			var ev map[string]any
+			_ = json.NewDecoder(bufio.NewReader(io.LimitReader(os.Stdin, 1<<20))).Decode(&ev)
+			root := "."
+			if cwd, _ := ev["cwd"].(string); cwd != "" {
+				root = cwd
+			}
+			if _, _, err := config.Find(root); err != nil {
+				return nil // not a local-ci project: never block the agent
+			}
+			tier := "pre-commit"
+			if args[1] == "stop" {
+				tier = "pre-push"
+				if active, _ := ev["stop_hook_active"].(bool); active && hookBlocks(root, 0) >= 3 {
+					fmt.Fprintln(os.Stderr, "local-ci: pre-push still failing after 3 attempts; stopping so a human can look. Pushing stays blocked by the pre-push hook.")
+					hookBlocks(root, -1)
+					return nil
+				}
+			}
+			rep, code, err := app.Run(c.Context(), app.RunInput{Path: root, Tier: tier, MaxReportBytes: 3000}, nil)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
+				return nil
+			}
+			if code == exitcode.Pass {
+				hookBlocks(root, -1)
+				return nil
+			}
+			if args[1] == "stop" {
+				hookBlocks(root, 1)
+			}
+			b, _ := json.Marshal(rep)
+			fmt.Fprintf(os.Stderr, "local-ci %s failed (exit %d %s). Fix these, then continue:\n%s\n", tier, int(code), code.Name(), b)
+			return codeErr{code: 2}
+		},
+	}
+}
+
+// hookBlocks tracks consecutive blocked Stop events: delta 1 increments, -1
+// resets, 0 reads.
+func hookBlocks(root string, delta int) int {
+	_, r, err := config.Find(root)
+	if err != nil {
+		return 0
+	}
+	p := filepath.Join(r, store.Dir, "hook-state")
+	b, _ := os.ReadFile(p)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	switch delta {
+	case -1:
+		n = 0
+	case 1:
+		n++
+	default:
+		return n
+	}
+	_ = store.WriteFileAtomic(p, []byte(strconv.Itoa(n)))
+	return n
+}
+
+func pruneContainers(c *cobra.Command, dry bool) (int, string) {
+	bin, err := runner.DetectRuntime("auto")
+	if err != nil {
+		return 0, err.Error()
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "ps", "-aq", "--filter", "label=local-ci.run").Output()
+	if err != nil {
+		return 0, bin + " ps failed; is the runtime running?"
+	}
+	ids := strings.Fields(string(out))
+	if !dry && len(ids) > 0 {
+		_ = exec.CommandContext(ctx, bin, append([]string{"rm", "-f"}, ids...)...).Run()
+	}
+	nets, _ := exec.CommandContext(ctx, bin, "network", "ls", "-q", "--filter", "name=lci-").Output()
+	if !dry {
+		for _, n := range strings.Fields(string(nets)) {
+			_ = exec.CommandContext(ctx, bin, "network", "rm", n).Run()
+		}
+	}
+	return len(ids), ""
+}
+
+// ---------- init templates ----------
+
+func primaryImage(res *detect.Result) string {
+	counts := map[string]int{}
+	for _, p := range res.Packages {
+		if p.Image != "" && p.Image != "tools" {
+			counts[p.Image]++
+		}
+	}
+	best, n := "base", 0
+	for k, v := range counts {
+		if v > n || v == n && k < best {
+			best, n = k, v
+		}
+	}
+	return best
+}
+
+func devcontainer(res *detect.Result) []byte {
+	doc := map[string]any{
+		"name":            "local-ci agent sandbox",
+		"build":           map[string]any{"dockerfile": "../.local-ci/Dockerfile", "context": ".."},
+		"workspaceMount":  "source=${localWorkspaceFolder},target=/work,type=bind",
+		"workspaceFolder": "/work",
+		"remoteUser":      "ci",
+		"containerUser":   "ci",
+		"runArgs": []string{
+			"--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=2048",
+			"--cpus=4", "--memory=8g",
+		},
+		"containerEnv":      map[string]string{"LOCAL_CI_ISOLATION": "host", "CI": "true"},
+		"postCreateCommand": "local-ci doctor",
+		"customizations": map[string]any{"vscode": map[string]any{"settings": map[string]any{
+			"yaml.schemas": map[string]any{"https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json": ".local-ci.yml"},
+		}}},
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(doc)
+	return buf.Bytes()
+}
+
+func projectDockerfile(res *detect.Result) []byte {
+	img := primaryImage(res)
+	base := config.DefaultImages[img]
+	if base == "" {
+		base = config.DefaultImages["base"]
+	}
+	return []byte(`# syntax=docker/dockerfile:1
+# Generated by local-ci init. The project's CI toolchain on a digest-pinned base,
+# with the local-ci binary and scanners copied from the local-ci tools image.
+# Rebuild after bumping a digest; never use a floating tag here.
+FROM ` + config.DefaultImages["tools"] + ` AS localci
+
+FROM ` + base + `
+COPY --from=localci /usr/local/bin/ /usr/local/bin/
+RUN (getent group ci || groupadd --gid 10001 ci) && \
+    (id ci || useradd --uid 10001 --gid ci --create-home --shell /bin/sh ci) && \
+    mkdir -p /work && chown ci:ci /work
+USER ci
+WORKDIR /work
+ENV CI=true LOCAL_CI_ISOLATION=host
+`)
+}

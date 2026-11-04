@@ -1,0 +1,540 @@
+// Package config reads, validates, generates and hashes .local-ci.yml.
+//
+// The file is the only place tiers, guardrails and spending limits can be changed.
+// There is deliberately no command-line flag for any of them, and the file is
+// itself a protected path, so an agent cannot relax a check without a diff a human
+// has to approve.
+package config
+
+import (
+	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
+	"gopkg.in/yaml.v3"
+
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/version"
+)
+
+// FileName is the config file looked up at the project root.
+const FileName = ".local-ci.yml"
+
+//go:embed schema/local-ci.schema.json
+var SchemaJSON []byte
+
+// Config is the whole file. Field docs live in the JSON Schema, which is what
+// editors and agents read.
+type Config struct {
+	Version    int                `yaml:"version" json:"version"`
+	Project    string             `yaml:"project,omitempty" json:"project,omitempty"`
+	Runner     Runner             `yaml:"runner,omitempty" json:"runner"`
+	Tiers      map[string]Tier    `yaml:"tiers,omitempty" json:"tiers,omitempty"`
+	Images     map[string]string  `yaml:"images,omitempty" json:"images,omitempty"`
+	Jobs       []Job              `yaml:"jobs" json:"jobs"`
+	Services   map[string]Service `yaml:"services,omitempty" json:"services,omitempty"`
+	Secrets    map[string]Secret  `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	Guardrails Guardrails         `yaml:"guardrails,omitempty" json:"guardrails"`
+	Coverage   *Coverage          `yaml:"coverage,omitempty" json:"coverage,omitempty"`
+	AI         AI                 `yaml:"ai,omitempty" json:"ai"`
+	VMs        map[string]VM      `yaml:"vms,omitempty" json:"vms,omitempty"`
+	Matrix     []MatrixEntry      `yaml:"matrix,omitempty" json:"matrix,omitempty"`
+	Remote     Remote             `yaml:"remote,omitempty" json:"remote"`
+
+	aiDeclared bool
+}
+
+// AIDeclared reports whether the file has an ai: section. The replay server, and
+// the base-URL variables that point SDKs at it, exist only for such projects.
+func (c *Config) AIDeclared() bool {
+	return c.aiDeclared || c.AI.LocalModel != nil || c.AI.Eval != nil || c.AI.Goldens != nil
+}
+
+// Runner sets the isolation defaults for every job.
+type Runner struct {
+	Isolation string   `yaml:"isolation,omitempty" json:"isolation,omitempty"` // container | host | vm
+	Runtime   string   `yaml:"runtime,omitempty" json:"runtime,omitempty"`     // auto | docker | podman | nerdctl
+	CPUs      string   `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	Memory    string   `yaml:"memory,omitempty" json:"memory,omitempty"`
+	Timeout   string   `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist,omitempty"`
+	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
+}
+
+// Tier holds a tier's wall-clock budget.
+type Tier struct {
+	Budget string `yaml:"budget,omitempty" json:"budget,omitempty"`
+}
+
+// Job is one check.
+type Job struct {
+	Name       string            `yaml:"name" json:"name"`
+	Kind       string            `yaml:"kind" json:"kind"`
+	Tiers      []string          `yaml:"tiers" json:"tiers"`
+	Dir        string            `yaml:"dir,omitempty" json:"dir,omitempty"`
+	Run        string            `yaml:"run,omitempty" json:"run,omitempty"`
+	Builtin    string            `yaml:"builtin,omitempty" json:"builtin,omitempty"`
+	Install    string            `yaml:"install,omitempty" json:"install,omitempty"`
+	Image      string            `yaml:"image,omitempty" json:"image,omitempty"`
+	Parser     string            `yaml:"parser,omitempty" json:"parser,omitempty"`
+	JUnit      string            `yaml:"junit,omitempty" json:"junit,omitempty"`
+	SARIF      string            `yaml:"sarif,omitempty" json:"sarif,omitempty"`
+	Paths      []string          `yaml:"paths,omitempty" json:"paths,omitempty"`
+	AffectedBy []string          `yaml:"affected_by,omitempty" json:"affected_by,omitempty"`
+	Timeout    string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Retries    int               `yaml:"retries,omitempty" json:"retries,omitempty"`
+	Secrets    []string          `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+	Services   []string          `yaml:"services,omitempty" json:"services,omitempty"`
+	Network    string            `yaml:"network,omitempty" json:"network,omitempty"` // none | registry | open
+	VM         string            `yaml:"vm,omitempty" json:"vm,omitempty"`
+	Platform   string            `yaml:"platform,omitempty" json:"platform,omitempty"`
+	Tool       string            `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Env        map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Explain    string            `yaml:"explain,omitempty" json:"explain,omitempty"`
+}
+
+// Service is a backing container started for integration tests.
+type Service struct {
+	Image string            `yaml:"image" json:"image"`
+	Env   map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
+	Port  int               `yaml:"port,omitempty" json:"port,omitempty"`
+	Tmpfs string            `yaml:"tmpfs,omitempty" json:"tmpfs,omitempty"`
+}
+
+// Secret names where a value comes from; the value itself is never stored here.
+type Secret struct {
+	From string `yaml:"from" json:"from"` // env | dotenv | keychain | 1password | sops
+	Ref  string `yaml:"ref,omitempty" json:"ref,omitempty"`
+	File string `yaml:"file,omitempty" json:"file,omitempty"`
+}
+
+// Guardrails govern anti-gaming checks.
+type Guardrails struct {
+	Protected              []string `yaml:"protected,omitempty" json:"protected,omitempty"`
+	ApprovalsFile          string   `yaml:"approvals_file,omitempty" json:"approvals_file,omitempty"`
+	AgentIdentities        []string `yaml:"agent_identities,omitempty" json:"agent_identities,omitempty"`
+	BaseBranch             string   `yaml:"base_branch,omitempty" json:"base_branch,omitempty"`
+	MaxTestDrop            int      `yaml:"max_test_drop,omitempty" json:"max_test_drop"`
+	RequireSignedApprovals bool     `yaml:"require_signed_approvals,omitempty" json:"require_signed_approvals,omitempty"`
+	ExtraSkipMarkers       []string `yaml:"extra_skip_markers,omitempty" json:"extra_skip_markers,omitempty"`
+	ExtraLintDisables      []string `yaml:"extra_lint_disables,omitempty" json:"extra_lint_disables,omitempty"`
+}
+
+// Coverage is the threshold the builtin coverage job enforces.
+type Coverage struct {
+	Min    float64 `yaml:"min" json:"min"`
+	Report string  `yaml:"report,omitempty" json:"report,omitempty"`
+	Format string  `yaml:"format,omitempty" json:"format,omitempty"` // go | lcov | cobertura
+}
+
+// AI governs paid model and API calls during tests.
+type AI struct {
+	Mode       string      `yaml:"mode,omitempty" json:"mode,omitempty"`     // offline | local | live
+	Egress     string      `yaml:"egress,omitempty" json:"egress,omitempty"` // fail | block | warn
+	PaidHosts  []string    `yaml:"paid_hosts,omitempty" json:"paid_hosts,omitempty"`
+	Recordings string      `yaml:"recordings,omitempty" json:"recordings,omitempty"`
+	Record     bool        `yaml:"record,omitempty" json:"record,omitempty"`
+	LocalModel *LocalModel `yaml:"local_model,omitempty" json:"local_model,omitempty"`
+	Eval       *Eval       `yaml:"eval,omitempty" json:"eval,omitempty"`
+	Goldens    *Goldens    `yaml:"goldens,omitempty" json:"goldens,omitempty"`
+}
+
+// LocalModel points OpenAI-compatible SDKs at a local server.
+type LocalModel struct {
+	Backend string `yaml:"backend" json:"backend"` // ollama | llamacpp
+	URL     string `yaml:"url,omitempty" json:"url,omitempty"`
+	Model   string `yaml:"model" json:"model"`
+}
+
+// Eval is the opt-in job against a real API. Only a human edit of this protected
+// file can enable it; no flag or environment variable can.
+type Eval struct {
+	Enabled         bool     `yaml:"enabled" json:"enabled"`
+	Run             string   `yaml:"run" json:"run"`
+	MaxUSD          float64  `yaml:"max_usd" json:"max_usd"`
+	MaxRequests     int      `yaml:"max_requests" json:"max_requests"`
+	Timeout         string   `yaml:"timeout" json:"timeout"`
+	PricePerMTokIn  float64  `yaml:"price_per_mtok_in,omitempty" json:"price_per_mtok_in,omitempty"`
+	PricePerMTokOut float64  `yaml:"price_per_mtok_out,omitempty" json:"price_per_mtok_out,omitempty"`
+	Secrets         []string `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+}
+
+// Goldens are prompt/output regression checks.
+type Goldens struct {
+	Outputs string `yaml:"outputs" json:"outputs"`
+	Expect  string `yaml:"expect" json:"expect"`
+	Schema  string `yaml:"schema,omitempty" json:"schema,omitempty"`
+	Rubric  string `yaml:"rubric,omitempty" json:"rubric,omitempty"`
+}
+
+// VM is a virtual machine runner target.
+type VM struct {
+	Provider string `yaml:"provider" json:"provider"` // parallels | vmware | vagrant
+	Name     string `yaml:"name" json:"name"`         // VM name, .vmx path, or Vagrant machine
+	Snapshot string `yaml:"snapshot" json:"snapshot"`
+	OS       string `yaml:"os" json:"os"`                       // linux | windows | macos
+	SSH      string `yaml:"ssh,omitempty" json:"ssh,omitempty"` // user@host for vmware/vagrant exec
+	Workdir  string `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	Dir      string `yaml:"dir,omitempty" json:"dir,omitempty"` // Vagrantfile directory
+}
+
+// MatrixEntry expands full-tier jobs across platforms.
+type MatrixEntry struct {
+	Name     string   `yaml:"name" json:"name"`
+	Platform string   `yaml:"platform,omitempty" json:"platform,omitempty"`
+	VM       string   `yaml:"vm,omitempty" json:"vm,omitempty"`
+	Kinds    []string `yaml:"kinds,omitempty" json:"kinds,omitempty"`
+}
+
+// Remote tunes the trimmed GitHub workflow.
+type Remote struct {
+	StatusContext string `yaml:"status_context,omitempty" json:"status_context,omitempty"`
+	QuickTest     string `yaml:"quick_test,omitempty" json:"quick_test,omitempty"`
+}
+
+// Load reads and validates path. A missing or invalid file is a ConfigError.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "read %s: %v (run `local-ci init`)", path, err)
+	}
+	return Parse(raw, path)
+}
+
+// Parse validates raw YAML against the JSON Schema, then decodes it strictly.
+func Parse(raw []byte, name string) (*Config, error) {
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
+	}
+	if err := ValidateDoc(toJSONCompatible(doc)); err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
+	}
+	if err := c.check(); err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
+	}
+	if m, ok := doc.(map[string]any); ok {
+		_, c.aiDeclared = m["ai"]
+	}
+	c.applyDefaults()
+	return &c, nil
+}
+
+var compiled *jsonschema.Schema
+
+// ValidateDoc validates a decoded document against the embedded schema.
+func ValidateDoc(doc any) error {
+	if compiled == nil {
+		s, err := jsonschema.UnmarshalJSON(bytes.NewReader(SchemaJSON))
+		if err != nil {
+			return err
+		}
+		c := jsonschema.NewCompiler()
+		if err := c.AddResource("local-ci.schema.json", s); err != nil {
+			return err
+		}
+		if compiled, err = c.Compile("local-ci.schema.json"); err != nil {
+			return err
+		}
+	}
+	if err := compiled.Validate(doc); err != nil {
+		var ve *jsonschema.ValidationError
+		if ok := asValidation(err, &ve); ok {
+			return fmt.Errorf("schema: %s", flatten(ve))
+		}
+		return err
+	}
+	return nil
+}
+
+func asValidation(err error, out **jsonschema.ValidationError) bool {
+	return errors.As(err, out)
+}
+
+// flatten turns a nested validation error into "path: message; ..." lines an agent can act on.
+func flatten(ve *jsonschema.ValidationError) string {
+	var parts []string
+	var walk func(e *jsonschema.ValidationError)
+	walk = func(e *jsonschema.ValidationError) {
+		if len(e.Causes) == 0 {
+			loc := "/" + strings.Join(e.InstanceLocation, "/")
+			parts = append(parts, loc+": "+e.ErrorKind.LocalizedString(message.NewPrinter(language.English)))
+			return
+		}
+		for _, c := range e.Causes {
+			walk(c)
+		}
+	}
+	walk(ve)
+	sort.Strings(parts)
+	if len(parts) > 10 {
+		parts = append(parts[:10], fmt.Sprintf("... and %d more", len(parts)-10))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func toJSONCompatible(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = toJSONCompatible(val)
+		}
+		return x
+	case map[any]any:
+		m := map[string]any{}
+		for k, val := range x {
+			m[fmt.Sprint(k)] = toJSONCompatible(val)
+		}
+		return m
+	case []any:
+		for i := range x {
+			x[i] = toJSONCompatible(x[i])
+		}
+		return x
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case uint64:
+		return float64(x)
+	}
+	return v
+}
+
+var durRe = regexp.MustCompile(`^[0-9]+(ms|s|m|h)([0-9]+(s|m))?$`)
+
+func (c *Config) check() error {
+	if c.Version != version.SchemaVersion {
+		return fmt.Errorf("version %d is not supported by this binary (supports %d)", c.Version, version.SchemaVersion)
+	}
+	seen := map[string]bool{}
+	for _, j := range c.Jobs {
+		if seen[j.Name] {
+			return fmt.Errorf("jobs: duplicate name %q", j.Name)
+		}
+		seen[j.Name] = true
+		if (j.Run == "") == (j.Builtin == "") {
+			return fmt.Errorf("job %q: exactly one of run or builtin is required", j.Name)
+		}
+		if j.Retries > 1 {
+			return fmt.Errorf("job %q: retries is at most 1 (a flaky test is retried once and always reported)", j.Name)
+		}
+		for _, s := range j.Services {
+			if _, ok := c.Services[s]; !ok {
+				if _, ok := ServiceImages[s]; !ok {
+					return fmt.Errorf("job %q: unknown service %q", j.Name, s)
+				}
+			}
+		}
+		for _, s := range j.Secrets {
+			if _, ok := c.Secrets[s]; !ok {
+				return fmt.Errorf("job %q: secret %q is not declared under secrets", j.Name, s)
+			}
+		}
+		if j.VM != "" {
+			if _, ok := c.VMs[j.VM]; !ok {
+				return fmt.Errorf("job %q: unknown vm %q", j.Name, j.VM)
+			}
+		}
+		if j.Timeout != "" && !durRe.MatchString(j.Timeout) {
+			return fmt.Errorf("job %q: timeout %q is not a duration like 90s or 10m", j.Name, j.Timeout)
+		}
+	}
+	return nil
+}
+
+func (c *Config) applyDefaults() {
+	if c.Runner.Isolation == "" {
+		c.Runner.Isolation = "container"
+	}
+	if c.Runner.Runtime == "" {
+		c.Runner.Runtime = "auto"
+	}
+	if c.Runner.CPUs == "" {
+		c.Runner.CPUs = "2"
+	}
+	if c.Runner.Memory == "" {
+		c.Runner.Memory = "4g"
+	}
+	if c.Runner.Timeout == "" {
+		c.Runner.Timeout = "15m"
+	}
+	if c.Runner.Parallel == 0 {
+		c.Runner.Parallel = 2
+	}
+	if len(c.Runner.Registry) == 0 {
+		c.Runner.Registry = DefaultRegistries
+	}
+	if c.Tiers == nil {
+		c.Tiers = map[string]Tier{}
+	}
+	for name, b := range map[string]string{"pre-commit": "30s", "pre-push": "10m", "full": "2h"} {
+		if t := c.Tiers[name]; t.Budget == "" {
+			t.Budget = b
+			c.Tiers[name] = t
+		}
+	}
+	g := &c.Guardrails
+	if g.ApprovalsFile == "" {
+		g.ApprovalsFile = ".local-ci/approvals.yml"
+	}
+	if g.BaseBranch == "" {
+		g.BaseBranch = "main"
+	}
+	g.Protected = mergeUnique(DefaultProtected, g.Protected)
+	if c.AI.Mode == "" {
+		c.AI.Mode = "offline"
+	}
+	if c.AI.Egress == "" {
+		c.AI.Egress = "fail"
+	}
+	if len(c.AI.PaidHosts) == 0 {
+		c.AI.PaidHosts = DefaultPaidHosts
+	}
+	if c.AI.Recordings == "" {
+		c.AI.Recordings = ".local-ci/recordings"
+	}
+	if c.Remote.StatusContext == "" {
+		c.Remote.StatusContext = "local-ci/pre-push"
+	}
+}
+
+// DefaultProtected is always protected, whatever the file says, so removing an
+// entry from the list cannot unprotect the list.
+var DefaultProtected = []string{
+	FileName,
+	".local-ci/approvals.yml",
+	".local-ci/recordings/**",
+	"**/*_test.go", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/tests/**", "**/test/**", "**/spec/**", "**/__tests__/**",
+	"**/__snapshots__/**", "**/*.snap", "**/testdata/**",
+	".golangci.yml", ".golangci.yaml", ".eslintrc*", "eslint.config.*", ".prettierrc*", ".prettierignore", ".eslintignore", "biome.json",
+	"phpstan.neon*", "phpunit.xml*", "pint.json", ".php-cs-fixer*", "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", ".coveragerc", "tox.ini", "pytest.ini", "mypy.ini",
+	"jest.config.*", "vitest.config.*", ".rubocop.yml", "clippy.toml", "rustfmt.toml", ".swiftlint.yml", "analysis_options.yaml", ".credo.exs", ".tflint.hcl", ".hadolint.yaml",
+	".gitleaks.toml", ".gitleaksignore", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
+}
+
+// DefaultPaidHosts are API hosts that bill per call. Calls to them in a normal run
+// fail the run unless ai.mode is live inside the eval job.
+var DefaultPaidHosts = []string{
+	"api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "aiplatform.googleapis.com",
+	"api.cohere.ai", "api.cohere.com", "api.mistral.ai", "api.groq.com", "api.together.xyz", "api.fireworks.ai",
+	"api.deepseek.com", "api.x.ai", "openrouter.ai", "api.perplexity.ai", "api.replicate.com", "api-inference.huggingface.co",
+	"*.openai.azure.com", "bedrock-runtime.*.amazonaws.com", "api.elevenlabs.io", "api.stripe.com", "api.twilio.com", "api.sendgrid.com",
+}
+
+// DefaultRegistries is the egress allowlist for dependency installs.
+var DefaultRegistries = []string{
+	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
+	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io",
+	"repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "api.nuget.org", "rubygems.org", "index.rubygems.org", "pub.dev", "hex.pm", "repo.hex.pm",
+	"registry.terraform.io", "releases.hashicorp.com", "deb.debian.org", "security.debian.org", "dl-cdn.alpinelinux.org", "osv.dev", "api.osv.dev", "mirror.gcr.io",
+}
+
+func mergeUnique(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range append(append([]string{}, a...), b...) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Hash is the sha256 of the effective config's canonical JSON. It goes into every
+// run record and commit status, so a reviewer can tell two runs used the same rules.
+func (c *Config) Hash() string {
+	b, _ := json.Marshal(c)
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// JobTimeout resolves a job's timeout.
+func (c *Config) JobTimeout(j Job) time.Duration {
+	s := j.Timeout
+	if s == "" {
+		s = c.Runner.Timeout
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 15 * time.Minute
+	}
+	return d
+}
+
+// TierBudget is the wall-clock budget of a tier.
+func (c *Config) TierBudget(tier string) time.Duration {
+	d, err := time.ParseDuration(c.Tiers[tier].Budget)
+	if err != nil {
+		return 2 * time.Hour
+	}
+	return d
+}
+
+// Image resolves an image key or reference.
+func (c *Config) Image(j Job) string {
+	ref := j.Image
+	if ref == "" {
+		ref = "base"
+	}
+	if v, ok := c.Images[ref]; ok && v != "" {
+		return v
+	}
+	if v, ok := DefaultImages[ref]; ok && v != "" {
+		return v
+	}
+	return ref
+}
+
+// Find locates the config at or above dir and returns (path, project root).
+func Find(dir string) (string, string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", "", err
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		p := filepath.Join(d, FileName)
+		if _, err := os.Stat(p); err == nil {
+			return p, d, nil
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	return "", abs, exitcode.New(exitcode.ConfigError, "no %s found at or above %s (run `local-ci init`)", FileName, abs)
+}
+
+// Marshal renders c as YAML with a schema comment for editors.
+func Marshal(c *Config) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString("# yaml-language-server: $schema=https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json\n")
+	buf.WriteString("# Generated by `local-ci init`. Edit freely; this file is protected, so changes that\n")
+	buf.WriteString("# weaken checks need a human approval in .local-ci/approvals.yml (docs/guardrails.md).\n")
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(c); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

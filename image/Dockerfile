@@ -1,0 +1,110 @@
+# syntax=docker/dockerfile:1
+# local-ci tools image: the local-ci binary plus the linters and scanners its
+# builtin and generated jobs call. Multi-arch (linux/amd64, linux/arm64); every
+# base is pinned by the digest of its multi-arch index and every downloaded tool
+# by its SHA-256, per architecture. Build: docker buildx bake -f image/docker-bake.hcl
+
+ARG GO_IMAGE=golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385
+ARG BASE_IMAGE=debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+ARG TARGETOS TARGETARCH VERSION=dev
+WORKDIR /src
+COPY src/go.mod src/go.sum ./
+RUN go mod download
+COPY src/ ./
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+      -ldflags "-s -w -X github.com/simtabi/local-ci/src/internal/version.Version=${VERSION}" \
+      -o /out/local-ci ./cmd/local-ci
+
+FROM ${BASE_IMAGE} AS fetch
+ARG TARGETARCH
+# Versions and checksums resolved from each project's GitHub release on 2026-11-04.
+ARG GITLEAKS=8.30.1 SYFT=1.54.1 TRIVY=0.76.1 HADOLINT=2.15.1 SHFMT=3.14.1
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) gl=x64; gls=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb; \
+             sys=c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47; \
+             tv=64bit; tvs=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0; \
+             hl=x86_64; hls=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507; \
+             sfs=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf ;; \
+      arm64) gl=arm64; gls=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080; \
+             sys=dfdf0537610113edbefe1f1fc6548bc957b2d77439636ec824fcf0e10d46d054; \
+             tv=ARM64; tvs=e174dff2a6dba5e3ae41f8d0537a6324405bd08132497340304c6b20e0f16a1f; \
+             hl=arm64; hls=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d; \
+             sfs=5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489 ;; \
+      *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out; cd /tmp; \
+    get() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
+    get gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS}/gitleaks_${GITLEAKS}_linux_${gl}.tar.gz" "$gls"; tar -xzf gl.tgz -C /out gitleaks; \
+    get sy.tgz "https://github.com/anchore/syft/releases/download/v${SYFT}/syft_${SYFT}_linux_${TARGETARCH}.tar.gz" "$sys"; tar -xzf sy.tgz -C /out syft; \
+    get tv.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY}/trivy_${TRIVY}_Linux-${tv}.tar.gz" "$tvs"; tar -xzf tv.tgz -C /out trivy; \
+    get /out/hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT}/hadolint-linux-${hl}" "$hls"; \
+    get /out/shfmt "https://github.com/mvdan/sh/releases/download/v${SHFMT}/shfmt_v${SHFMT}_linux_${TARGETARCH}" "$sfs"; \
+    chmod 0755 /out/*
+
+FROM ${BASE_IMAGE} AS tools
+# git for guardrails and snapshots, shellcheck and jq from Debian's archive
+# (versions fixed by the pinned base's suite), openssh-client for VM jobs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates git curl jq shellcheck openssh-client tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home --shell /bin/bash ci \
+    && mkdir -p /work && chown ci:ci /work
+COPY --from=fetch /out/ /usr/local/bin/
+COPY --from=build /out/local-ci /usr/local/bin/local-ci
+# Inside this image the image is the sandbox: jobs run on its host runner.
+ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+USER ci
+WORKDIR /work
+LABEL org.opencontainers.image.source="https://github.com/simtabi/local-ci" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.description="local-ci with linters and scanners; an agent sandbox when run with bin/local-ci-sandbox"
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["local-ci", "--help"]
+
+# Ecosystem variants layer a digest-pinned toolchain under the same tools, so a
+# Go project does not carry Node and vice versa. Selected with --target.
+FROM golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385 AS go
+COPY --from=tools /usr/local/bin/ /usr/local/bin/
+COPY --from=tools /usr/bin/tini /usr/bin/tini
+RUN groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
+ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci GOPATH=/home/ci/go
+USER ci
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+FROM node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS node
+COPY --from=tools /usr/local/bin/ /usr/local/bin/
+COPY --from=tools /usr/bin/tini /usr/bin/tini
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work \
+    && corepack enable
+ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+USER ci
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+FROM python:3.13-slim-trixie@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1 AS python
+COPY --from=tools /usr/local/bin/ /usr/local/bin/
+COPY --from=tools /usr/bin/tini /usr/bin/tini
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
+ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci PIP_DISABLE_PIP_VERSION_CHECK=1
+USER ci
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--"]
+
+FROM php:8.4-cli-trixie@sha256:7e7413ed31b8c42b31c939cc83b3758b1cd618f7bf3803f5a0c39f98d4adcbee AS php
+COPY --from=tools /usr/local/bin/ /usr/local/bin/
+COPY --from=tools /usr/bin/tini /usr/bin/tini
+COPY --from=composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c /usr/bin/composer /usr/local/bin/composer
+RUN apt-get update && apt-get install -y --no-install-recommends git unzip ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
+ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+USER ci
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--"]

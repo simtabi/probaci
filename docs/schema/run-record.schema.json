@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/run-record.schema.json",
+  "title": "local-ci run record",
+  "description": "record.json in each run directory. record_hash is sha256 over the record with record_hash and signature empty; signature is ed25519 over record_hash.",
+  "type": "object",
+  "required": ["record_version", "id", "tool_version", "tier", "config_hash", "started", "finished", "status", "exit_code", "exit_name", "selection", "jobs", "tests_executed", "test_count", "record_hash"],
+  "properties": {
+    "record_version": {"const": 1},
+    "id": {"type": "string"},
+    "tool_version": {"type": "string"},
+    "project": {"type": "string"},
+    "root": {"type": "string"},
+    "tier": {"enum": ["pre-commit", "pre-push", "full"]},
+    "commit": {"type": "string"},
+    "branch": {"type": "string"},
+    "dirty": {"type": "boolean"},
+    "base_commit": {"type": "string"},
+    "config_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "started": {"type": "string", "format": "date-time"},
+    "finished": {"type": "string", "format": "date-time"},
+    "duration_ms": {"type": "integer"},
+    "status": {"enum": ["pass", "fail"]},
+    "exit_code": {"type": "integer"},
+    "exit_name": {"type": "string"},
+    "selection": {
+      "type": "object", "required": ["partial"],
+      "properties": {"jobs": {"type": "array", "items": {"type": "string"}}, "changed_only": {"type": "boolean"}, "only_failed": {"type": "boolean"}, "staged_only": {"type": "boolean"}, "partial": {"type": "boolean"}, "changed_files": {"type": "array", "items": {"type": "string"}}}
+    },
+    "host": {"type": "object", "properties": {"os": {"type": "string"}, "arch": {"type": "string"}, "runtime": {"type": "string"}}},
+    "images": {"type": "object", "additionalProperties": {"type": "string"}},
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "kind", "status", "runner", "exit_code", "attempts", "duration_ms"],
+        "properties": {
+          "name": {"type": "string"}, "kind": {"type": "string"}, "dir": {"type": "string"},
+          "status": {"enum": ["pass", "fail", "flaky", "error", "timeout", "skipped", "cancelled", "guardrail"]},
+          "reason": {"type": "string"}, "runner": {"type": "string"}, "image": {"type": "string"}, "platform": {"type": "string"}, "emulated": {"type": "boolean"},
+          "exit_code": {"type": "integer"}, "attempts": {"type": "integer"}, "duration_ms": {"type": "integer"},
+          "log_path": {"type": "string"}, "out_dir": {"type": "string"},
+          "failures": {"type": "array"}, "tests": {"type": "array"}, "flaky_tests": {"type": "array", "items": {"type": "string"}}, "coverage": {"type": "number"}
+        }
+      }
+    },
+    "tests_executed": {"type": "array", "items": {"type": "string"}, "description": "sorted job::test identifiers"},
+    "test_count": {"type": "integer"},
+    "flaky": {"type": "array", "items": {"type": "string"}},
+    "guardrails": {"type": "array"},
+    "egress": {"type": "array"},
+    "ai_spend_usd": {"type": "number"},
+    "record_hash": {"type": "string"},
+    "signature": {"type": "object", "properties": {"algorithm": {"const": "ed25519"}, "public_key": {"type": "string"}, "value": {"type": "string"}}},
+    "run_dir": {"type": "string"}
+  }
+}

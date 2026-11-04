@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/agent-report.schema.json",
+  "title": "local-ci compact agent report",
+  "description": "Output of `local-ci run --json`, `local-ci failures --json` and the MCP run/failures tools. Capped by --max-report-bytes; nothing is lost, the record path has everything.",
+  "type": "object",
+  "required": ["status", "exit_code", "exit_name", "run_id", "tier", "summary", "failures", "record"],
+  "$defs": {
+    "failure": {
+      "type": "object",
+      "required": ["job", "check", "message"],
+      "properties": {
+        "job": {"type": "string"}, "check": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"},
+        "rule": {"type": "string"}, "test": {"type": "string"}, "message": {"type": "string"},
+        "log": {"type": "array", "items": {"type": "string"}, "maxItems": 8}, "next": {"type": "string"}
+      }
+    },
+    "violation": {
+      "type": "object", "required": ["rule", "message"],
+      "properties": {"rule": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "message": {"type": "string"}, "approved": {"type": "boolean"}}
+    }
+  },
+  "properties": {
+    "status": {"enum": ["pass", "fail"]},
+    "exit_code": {"enum": [0, 1, 2, 3, 4, 5, 6, 7, 70]},
+    "exit_name": {"enum": ["pass", "check_failed", "usage", "config_invalid", "environment", "guardrail_violation", "timeout", "cancelled", "internal"]},
+    "run_id": {"type": "string"},
+    "tier": {"enum": ["pre-commit", "pre-push", "full"]},
+    "summary": {"type": "string"},
+    "failures": {"type": "array", "items": {"$ref": "#/$defs/failure"}},
+    "guardrails": {"type": "array", "items": {"$ref": "#/$defs/violation"}},
+    "flaky": {"type": "array", "items": {"type": "string"}},
+    "omitted_failures": {"type": "integer", "minimum": 0},
+    "truncated": {"type": "boolean"},
+    "record": {"type": "string", "description": "absolute path of record.json"},
+    "logs": {"type": "array", "items": {"type": "string"}},
+    "next": {"type": "array", "items": {"type": "string"}}
+  }
+}

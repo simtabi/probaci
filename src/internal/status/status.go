@@ -1,0 +1,189 @@
+// Package status posts a GitHub commit status for a passing local run, generates
+// the trimmed remote workflow, and estimates hosted-CI cost. It is the only part
+// of local-ci that depends on GitHub.
+package status
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/report"
+)
+
+// Payload is the commit-status body (POST /repos/{owner}/{repo}/statuses/{sha}).
+type Payload struct {
+	State       string `json:"state"`
+	TargetURL   string `json:"target_url,omitempty"`
+	Description string `json:"description"`
+	Context     string `json:"context"`
+}
+
+// Post is the result of a post.
+type Post struct {
+	Repo        string  `json:"repo"`
+	SHA         string  `json:"sha"`
+	Payload     Payload `json:"payload"`
+	ConfigHash  string  `json:"config_hash"`
+	ImageDigest string  `json:"image_digest"`
+	RecordHash  string  `json:"record_hash"`
+	DryRun      bool    `json:"dry_run"`
+	HTTPStatus  int     `json:"http_status,omitempty"`
+}
+
+var remoteRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$`)
+
+// Repo parses owner/repo from a remote URL.
+func Repo(remote string) (string, error) {
+	m := remoteRe.FindStringSubmatch(strings.TrimSpace(remote))
+	if m == nil {
+		return "", fmt.Errorf("origin %q is not a GitHub remote", remote)
+	}
+	return m[1] + "/" + m[2], nil
+}
+
+// ImagesDigest is one stable hash over every image reference the run used.
+func ImagesDigest(images map[string]string) string {
+	keys := make([]string, 0, len(images))
+	for k := range images {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		fmt.Fprintf(h, "%s=%s\n", k, images[k])
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// Eligible checks that a record may be posted for sha. Every reason is one an
+// agent could otherwise exploit to post a green status for code that was not
+// actually tested.
+func Eligible(r *report.Record, sha string) error {
+	switch {
+	case r.ExitCode != 0:
+		return fmt.Errorf("run %s did not pass (%s)", r.ID, r.ExitName)
+	case r.Tier != "pre-push" && r.Tier != "full":
+		return fmt.Errorf("run %s is tier %s; only pre-push or full runs can be posted", r.ID, r.Tier)
+	case r.Selection.Partial:
+		return fmt.Errorf("run %s was partial (--job, --changed-only or --only-failed); run the whole tier", r.ID)
+	case r.Dirty:
+		return fmt.Errorf("run %s ran with uncommitted changes; commit, then re-run", r.ID)
+	case r.Commit != sha:
+		return fmt.Errorf("run %s tested %s, not %s", r.ID, short(r.Commit), short(sha))
+	}
+	if err := report.Verify(*r); err != nil {
+		return fmt.Errorf("run record failed verification: %w", err)
+	}
+	return nil
+}
+
+func short(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
+}
+
+// Build makes the payload. GitHub's docs give no length limit for description;
+// it is kept under 140 characters, which is what the web UI shows in full.
+func Build(r *report.Record, ctxName string) Payload {
+	d := fmt.Sprintf("%s pass; cfg %s; img %s; rec %s", r.Tier, hash8(r.ConfigHash), hash8(ImagesDigest(r.Images)), hash8(r.RecordHash))
+	if len(d) > 140 {
+		d = d[:140]
+	}
+	return Payload{State: "success", Description: d, Context: ctxName}
+}
+
+func hash8(h string) string {
+	h = strings.TrimPrefix(h, "sha256:")
+	if len(h) > 8 {
+		return h[:8]
+	}
+	return h
+}
+
+// Token reads GITHUB_TOKEN / GH_TOKEN, then `gh auth token`.
+func Token() (string, error) {
+	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := os.Getenv(k); v != "" {
+			return v, nil
+		}
+	}
+	if p, err := exec.LookPath("gh"); err == nil {
+		out, err := exec.Command(p, "auth", "token").Output()
+		if err == nil && len(bytes.TrimSpace(out)) > 0 {
+			return string(bytes.TrimSpace(out)), nil
+		}
+	}
+	return "", errors.New("no GitHub token: set GITHUB_TOKEN or sign in with `gh auth login`")
+}
+
+// Client posts statuses.
+type Client struct {
+	BaseURL string // https://api.github.com
+	Token   string
+	HTTP    *http.Client
+}
+
+// Send posts p for sha.
+func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
+	b, _ := json.Marshal(p)
+	base := c.BaseURL
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/repos/"+repo+"/statuses/"+sha, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusCreated {
+		return resp.StatusCode, fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return resp.StatusCode, nil
+}
+
+// Prepare checks eligibility and builds the post for the current HEAD.
+func Prepare(root string, r *report.Record, ctxName string) (*Post, error) {
+	sha := gitx.HEAD(root)
+	if sha == "" {
+		return nil, errors.New("no commit to post a status for")
+	}
+	if gitx.Dirty(root) {
+		return nil, errors.New("the work tree has uncommitted changes; the status would describe code that is not in the commit")
+	}
+	if err := Eligible(r, sha); err != nil {
+		return nil, err
+	}
+	repo, err := Repo(gitx.RemoteURL(root))
+	if err != nil {
+		return nil, err
+	}
+	return &Post{Repo: repo, SHA: sha, Payload: Build(r, ctxName), ConfigHash: r.ConfigHash, ImageDigest: ImagesDigest(r.Images), RecordHash: r.RecordHash}, nil
+}

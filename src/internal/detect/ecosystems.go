@@ -1,0 +1,893 @@
+package detect
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+)
+
+// Commands write machine-readable reports under $LOCAL_CI_OUT, which the runner
+// creates per job, so two jobs never share a report path.
+
+var (
+	pc   = []string{TierPreCommit, TierPrePush, TierFull}
+	pp   = []string{TierPrePush, TierFull}
+	full = []string{TierFull}
+)
+
+// ---------- Node ----------
+
+type nodeDetector struct{}
+
+func (nodeDetector) Name() string { return "node" }
+
+type packageJSON struct {
+	Name            string            `json:"name"`
+	PackageManager  string            `json:"packageManager"`
+	Scripts         map[string]string `json:"scripts"`
+	Dependencies    map[string]string `json:"dependencies"`
+	DevDependencies map[string]string `json:"devDependencies"`
+	Workspaces      json.RawMessage   `json:"workspaces"`
+	Engines         map[string]string `json:"engines"`
+}
+
+func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
+	raw := t.Read(join(dir, "package.json"))
+	if raw == "" {
+		return nil, false
+	}
+	var pj packageJSON
+	if err := json.Unmarshal([]byte(raw), &pj); err != nil {
+		return &Package{Languages: []string{"javascript"}, Warnings: []string{"package.json is not valid JSON: " + err.Error()}}, true
+	}
+	p := &Package{Name: pj.Name, Languages: []string{"javascript"}, VersionFiles: map[string]string{}, Image: "node"}
+	deps := map[string]string{}
+	for k, v := range pj.Dependencies {
+		deps[k] = v
+	}
+	for k, v := range pj.DevDependencies {
+		deps[k] = v
+	}
+	for k, v := range deps {
+		if strings.HasPrefix(v, "workspace:") || strings.HasPrefix(v, "file:") {
+			p.DependsOn = append(p.DependsOn, k)
+		}
+	}
+	if _, ok := deps["typescript"]; ok || t.Exists(join(dir, "tsconfig.json")) {
+		p.Languages = append(p.Languages, "typescript")
+	}
+	pm := "npm"
+	switch {
+	case t.Exists(join(dir, "pnpm-lock.yaml")):
+		pm, p.Lockfiles = "pnpm", []string{"pnpm-lock.yaml"}
+	case t.Exists(join(dir, "bun.lockb")) || t.Exists(join(dir, "bun.lock")):
+		pm = "bun"
+		p.Lockfiles = []string{"bun.lock"}
+		if t.Exists(join(dir, "bun.lockb")) {
+			p.Lockfiles = []string{"bun.lockb"}
+		}
+		p.Image = "bun"
+	case t.Exists(join(dir, "yarn.lock")):
+		pm, p.Lockfiles = "yarn", []string{"yarn.lock"}
+	case t.Exists(join(dir, "package-lock.json")):
+		p.Lockfiles = []string{"package-lock.json"}
+	}
+	if pj.PackageManager != "" {
+		pm = strings.SplitN(pj.PackageManager, "@", 2)[0]
+	}
+	p.PackageManagers = []string{pm}
+	for _, f := range []string{".nvmrc", ".node-version", ".tool-versions"} {
+		if v := strings.TrimSpace(t.Read(join(dir, f))); v != "" {
+			p.VersionFiles[f] = firstLine(v)
+		}
+	}
+	if v := pj.Engines["node"]; v != "" {
+		p.VersionFiles["package.json#engines.node"] = v
+	}
+	run := func(script string) string {
+		switch pm {
+		case "npm":
+			return "npm run " + script
+		case "bun":
+			return "bun run " + script
+		default:
+			return pm + " run " + script
+		}
+	}
+	exec := map[string]string{"npm": "npx --no-install", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
+	p.Install = map[string]string{
+		"npm":  "npm ci",
+		"pnpm": "pnpm install --frozen-lockfile",
+		"yarn": "yarn install --immutable",
+		"bun":  "bun install --frozen-lockfile",
+	}[pm]
+	if len(p.Lockfiles) == 0 {
+		p.Install = pm + " install"
+		p.Warnings = append(p.Warnings, "no lockfile: installs are not reproducible and the dependency audit has nothing to verify")
+	}
+	for _, tf := range []string{"vitest", "jest", "mocha", "ava", "@playwright/test", "cypress", "node:test"} {
+		if _, ok := deps[tf]; ok {
+			p.TestFrameworks = append(p.TestFrameworks, strings.TrimPrefix(tf, "@playwright/"))
+		}
+	}
+	for _, l := range []string{"eslint", "@biomejs/biome", "oxlint", "xo", "standard"} {
+		if _, ok := deps[l]; ok {
+			p.Linters = append(p.Linters, l)
+		}
+	}
+	for _, f := range []string{"prettier", "@biomejs/biome", "dprint"} {
+		if _, ok := deps[f]; ok {
+			p.Formatters = append(p.Formatters, f)
+		}
+	}
+	for fw, dep := range map[string]string{"next": "next", "nuxt": "nuxt", "react": "react", "vue": "vue", "svelte": "svelte", "angular": "@angular/core", "express": "express", "nestjs": "@nestjs/core", "electron": "electron", "react-native": "react-native", "expo": "expo"} {
+		if _, ok := deps[dep]; ok {
+			p.Frameworks = append(p.Frameworks, fw)
+		}
+	}
+	paths := []string{"**/*.js", "**/*.jsx", "**/*.ts", "**/*.tsx", "**/*.mjs", "**/*.cjs", "**/*.vue", "**/*.svelte", "package.json", strings.Join(p.Lockfiles, "")}
+	if s := pj.Scripts["format:check"]; s != "" {
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: run("format:check"), Tiers: pc, Paths: paths})
+	} else if contains(p.Formatters, "prettier") {
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " prettier --check .", Tiers: pc, Tool: "prettier", Paths: paths})
+	} else if contains(p.Formatters, "@biomejs/biome") {
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " biome format .", Tiers: pc, Tool: "biome", Paths: paths})
+	}
+	if pj.Scripts["lint"] != "" {
+		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: run("lint"), Tiers: pc, Paths: paths})
+	} else if contains(p.Linters, "eslint") {
+		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: exec + " eslint --format unix .", Tiers: pc, Tool: "eslint", Paths: paths})
+	}
+	if pj.Scripts["typecheck"] != "" {
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: run("typecheck"), Tiers: pc, Paths: paths})
+	} else if contains(p.Languages, "typescript") && t.Exists(join(dir, "tsconfig.json")) {
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: exec + " tsc --noEmit --pretty false", Tiers: pc, Tool: "tsc", Paths: paths})
+	}
+	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
+		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
+		if contains(p.TestFrameworks, "vitest") {
+			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=$LOCAL_CI_OUT/junit.xml"
+			c.JUnit = "$LOCAL_CI_OUT/junit.xml"
+		}
+		p.Checks = append(p.Checks, c)
+	}
+	if pj.Scripts["build"] != "" {
+		p.BuildCommands = append(p.BuildCommands, run("build"))
+		p.Checks = append(p.Checks, Check{Name: "build", Kind: KindBuild, Run: run("build"), Tiers: pp, Paths: paths})
+	}
+	if contains(p.TestFrameworks, "test") || contains(p.TestFrameworks, "cypress") {
+		if s := pj.Scripts["test:e2e"]; s != "" {
+			p.Checks = append(p.Checks, Check{Name: "e2e", Kind: KindE2E, Run: run("test:e2e"), Tiers: full})
+		}
+	}
+	if len(p.Lockfiles) > 0 {
+		audit := map[string]string{"npm": "npm audit --audit-level=high", "pnpm": "pnpm audit --audit-level high", "yarn": "yarn npm audit --severity high", "bun": "bun audit"}[pm]
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: audit, Tiers: pp, Network: "registry", Paths: []string{"package.json", p.Lockfiles[0]}})
+	}
+	if contains(p.Frameworks, "react-native") || contains(p.Frameworks, "expo") {
+		p.Platforms = append(p.Platforms, "ios", "android")
+	}
+	if contains(p.Frameworks, "electron") {
+		p.Platforms = append(p.Platforms, "linux", "macos", "windows")
+	}
+	p.Services = servicesIn(t, dir, raw)
+	p.AIProviders = aiProviders(raw)
+	return p, true
+}
+
+func (nodeDetector) DetectWorkspace(t Tree, dir string) []Workspace {
+	var out []Workspace
+	if t.Exists(join(dir, "pnpm-workspace.yaml")) {
+		out = append(out, Workspace{Tool: "pnpm-workspaces", Dir: dir, Members: yamlList(t.Read(join(dir, "pnpm-workspace.yaml")), "packages")})
+	}
+	if raw := t.Read(join(dir, "package.json")); raw != "" {
+		var pj packageJSON
+		if json.Unmarshal([]byte(raw), &pj) == nil && len(pj.Workspaces) > 0 {
+			var list []string
+			if json.Unmarshal(pj.Workspaces, &list) != nil {
+				var obj struct {
+					Packages []string `json:"packages"`
+				}
+				_ = json.Unmarshal(pj.Workspaces, &obj)
+				list = obj.Packages
+			}
+			pm := "npm"
+			if t.Exists(join(dir, "yarn.lock")) {
+				pm = "yarn"
+			} else if t.Exists(join(dir, "bun.lock")) || t.Exists(join(dir, "bun.lockb")) {
+				pm = "bun"
+			}
+			out = append(out, Workspace{Tool: pm + "-workspaces", Dir: dir, Members: list})
+		}
+	}
+	for file, tool := range map[string]string{"turbo.json": "turborepo", "nx.json": "nx", "lerna.json": "lerna", "rush.json": "rush"} {
+		if t.Exists(join(dir, file)) {
+			out = append(out, Workspace{Tool: tool, Dir: dir})
+		}
+	}
+	return out
+}
+
+// ---------- PHP / Composer / Laravel ----------
+
+type phpDetector struct{}
+
+func (phpDetector) Name() string { return "php" }
+
+type composerJSON struct {
+	Name         string            `json:"name"`
+	Require      map[string]string `json:"require"`
+	RequireDev   map[string]string `json:"require-dev"`
+	Scripts      map[string]any    `json:"scripts"`
+	Repositories json.RawMessage   `json:"repositories"`
+}
+
+func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
+	raw := t.Read(join(dir, "composer.json"))
+	if raw == "" {
+		return nil, false
+	}
+	var cj composerJSON
+	_ = json.Unmarshal([]byte(raw), &cj)
+	p := &Package{Name: cj.Name, Languages: []string{"php"}, PackageManagers: []string{"composer"}, VersionFiles: map[string]string{}, Image: "php"}
+	all := map[string]string{}
+	for k, v := range cj.Require {
+		all[k] = v
+	}
+	for k, v := range cj.RequireDev {
+		all[k] = v
+	}
+	if v := cj.Require["php"]; v != "" {
+		p.VersionFiles["composer.json#require.php"] = v
+	}
+	if t.Exists(join(dir, "composer.lock")) {
+		p.Lockfiles = []string{"composer.lock"}
+		p.Install = "composer install --no-interaction --no-progress --prefer-dist"
+	} else {
+		p.Install = "composer update --no-interaction --no-progress --prefer-dist"
+	}
+	if _, ok := all["laravel/framework"]; ok || t.Exists(join(dir, "artisan")) {
+		p.Frameworks = append(p.Frameworks, "laravel")
+	}
+	if _, ok := all["symfony/framework-bundle"]; ok {
+		p.Frameworks = append(p.Frameworks, "symfony")
+	}
+	paths := []string{"**/*.php", "composer.json", "composer.lock"}
+	p.Checks = append(p.Checks, Check{Name: "composer-validate", Kind: KindLint, Run: "composer validate --no-check-publish", Tiers: pc, Paths: []string{"composer.json"}})
+	if _, ok := all["laravel/pint"]; ok {
+		p.Formatters = append(p.Formatters, "pint")
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/pint --test", Tiers: pc, Tool: "pint", Paths: paths})
+	} else if _, ok := all["friendsofphp/php-cs-fixer"]; ok {
+		p.Formatters = append(p.Formatters, "php-cs-fixer")
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/php-cs-fixer fix --dry-run --diff", Tiers: pc, Tool: "php-cs-fixer", Paths: paths})
+	}
+	_, larastan := all["larastan/larastan"]
+	if _, ok := all["phpstan/phpstan"]; ok || larastan || t.Exists(join(dir, "phpstan.neon")) || t.Exists(join(dir, "phpstan.neon.dist")) {
+		p.Linters = append(p.Linters, "phpstan")
+		p.Checks = append(p.Checks, Check{Name: "phpstan", Kind: KindTypecheck, Run: "vendor/bin/phpstan analyse --no-progress --error-format=raw", Tiers: pc, Tool: "phpstan", Paths: paths})
+	}
+	if _, ok := all["pestphp/pest"]; ok {
+		p.TestFrameworks = append(p.TestFrameworks, "pest")
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit $LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+	} else if _, ok := all["phpunit/phpunit"]; ok || t.Exists(join(dir, "phpunit.xml")) || t.Exists(join(dir, "phpunit.xml.dist")) {
+		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit $LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+	}
+	if contains(p.Frameworks, "laravel") && t.Exists(join(dir, "database/migrations")) {
+		p.Checks = append(p.Checks, Check{Name: "migrations", Kind: KindMigration, Run: "php artisan migrate:fresh --force && php artisan migrate:rollback --force", Tiers: full, Paths: []string{"database/**"}})
+	}
+	if len(p.Lockfiles) > 0 {
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "composer audit --locked --no-interaction", Tiers: pp, Network: "registry", Paths: []string{"composer.lock"}})
+	}
+	for k := range all {
+		if strings.HasPrefix(k, "openai-php/") || k == "anthropic-ai/sdk" || strings.HasPrefix(k, "prism-php/") {
+			p.AIProviders = append(p.AIProviders, "openai")
+		}
+	}
+	p.AIProviders = append(p.AIProviders, aiProviders(raw)...)
+	p.Services = servicesIn(t, dir, raw)
+	p.DependsOn = append(p.DependsOn, composerPathRepos(cj.Repositories)...)
+	return p, true
+}
+
+func composerPathRepos(raw json.RawMessage) []string {
+	var list []struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		var m map[string]struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		}
+		_ = json.Unmarshal(raw, &m)
+		for _, v := range m {
+			list = append(list, v)
+		}
+	}
+	var out []string
+	for _, r := range list {
+		if r.Type == "path" {
+			out = append(out, r.URL)
+		}
+	}
+	return out
+}
+
+func (phpDetector) DetectWorkspace(t Tree, dir string) []Workspace {
+	raw := t.Read(join(dir, "composer.json"))
+	if raw == "" {
+		return nil
+	}
+	var cj composerJSON
+	_ = json.Unmarshal([]byte(raw), &cj)
+	if paths := composerPathRepos(cj.Repositories); len(paths) > 0 {
+		return []Workspace{{Tool: "composer-path-repositories", Dir: dir, Members: paths}}
+	}
+	return nil
+}
+
+// ---------- Python ----------
+
+type pythonDetector struct{}
+
+func (pythonDetector) Name() string { return "python" }
+
+func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
+	pyproject := t.Read(join(dir, "pyproject.toml"))
+	reqs := t.Read(join(dir, "requirements.txt")) + t.Read(join(dir, "requirements-dev.txt"))
+	if pyproject == "" && reqs == "" && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"python"}, VersionFiles: map[string]string{}, Image: "python"}
+	p.Name = tomlString(pyproject, "name")
+	runner := ""
+	switch {
+	case t.Exists(join(dir, "uv.lock")):
+		p.PackageManagers, p.Lockfiles, runner = []string{"uv"}, []string{"uv.lock"}, "uv run "
+		p.Install = "uv sync --frozen"
+	case t.Exists(join(dir, "poetry.lock")):
+		p.PackageManagers, p.Lockfiles, runner = []string{"poetry"}, []string{"poetry.lock"}, "poetry run "
+		p.Install = "poetry install --no-interaction"
+	case t.Exists(join(dir, "Pipfile.lock")):
+		p.PackageManagers, p.Lockfiles, runner = []string{"pipenv"}, []string{"Pipfile.lock"}, "pipenv run "
+		p.Install = "pipenv sync --dev"
+	default:
+		p.PackageManagers = []string{"pip"}
+		if reqs != "" {
+			p.Install = "pip install -r requirements.txt"
+			if t.Exists(join(dir, "requirements-dev.txt")) {
+				p.Install += " -r requirements-dev.txt"
+			}
+		} else {
+			p.Install = "pip install -e ."
+		}
+	}
+	if v := strings.TrimSpace(t.Read(join(dir, ".python-version"))); v != "" {
+		p.VersionFiles[".python-version"] = firstLine(v)
+	}
+	text := pyproject + reqs
+	paths := []string{"**/*.py", "pyproject.toml", "requirements*.txt", strings.Join(p.Lockfiles, "")}
+	if has(text, "ruff") || t.Exists(join(dir, "ruff.toml")) {
+		p.Linters = append(p.Linters, "ruff")
+		p.Formatters = append(p.Formatters, "ruff")
+		p.Checks = append(p.Checks,
+			Check{Name: "format", Kind: KindFormat, Run: runner + "ruff format --check .", Tiers: pc, Tool: "ruff", Paths: paths},
+			Check{Name: "lint", Kind: KindLint, Run: runner + "ruff check --output-format=concise .", Tiers: pc, Tool: "ruff", Paths: paths})
+	} else if has(text, "black") {
+		p.Formatters = append(p.Formatters, "black")
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: runner + "black --check .", Tiers: pc, Tool: "black", Paths: paths})
+	}
+	if has(text, "flake8") {
+		p.Linters = append(p.Linters, "flake8")
+	}
+	if has(text, "mypy") {
+		p.Linters = append(p.Linters, "mypy")
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "mypy .", Tiers: pc, Tool: "mypy", Paths: paths})
+	} else if has(text, "pyright") {
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "pyright", Tiers: pc, Tool: "pyright", Paths: paths})
+	}
+	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "tests")) {
+		p.TestFrameworks = append(p.TestFrameworks, "pytest")
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=$LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+	}
+	for fw, mark := range map[string]string{"django": "django", "fastapi": "fastapi", "flask": "flask", "airflow": "apache-airflow", "dbt": "dbt-core"} {
+		if has(strings.ToLower(text), mark) {
+			p.Frameworks = append(p.Frameworks, fw)
+		}
+	}
+	p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "pip-audit", Tiers: pp, Tool: "pip-audit", Network: "registry", Paths: paths})
+	p.AIProviders = aiProviders(text)
+	p.Services = servicesIn(t, dir, text)
+	return p, true
+}
+
+// ---------- Go ----------
+
+type goDetector struct{}
+
+func (goDetector) Name() string { return "go" }
+
+var goModRe = regexp.MustCompile(`(?m)^module\s+(\S+)`)
+var goVerRe = regexp.MustCompile(`(?m)^go\s+(\S+)`)
+
+func (goDetector) Detect(t Tree, dir string) (*Package, bool) {
+	mod := t.Read(join(dir, "go.mod"))
+	if mod == "" {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"go"}, PackageManagers: []string{"go modules"}, VersionFiles: map[string]string{}, Image: "golang"}
+	if m := goModRe.FindStringSubmatch(mod); m != nil {
+		p.Name = m[1]
+	}
+	if m := goVerRe.FindStringSubmatch(mod); m != nil {
+		p.VersionFiles["go.mod#go"] = m[1]
+	}
+	if t.Exists(join(dir, "go.sum")) {
+		p.Lockfiles = []string{"go.sum"}
+	}
+	p.Install = "go mod download"
+	p.TestFrameworks = []string{"go test"}
+	p.Formatters = []string{"gofmt"}
+	p.Linters = []string{"go vet"}
+	paths := []string{"**/*.go", "go.mod", "go.sum"}
+	p.Checks = append(p.Checks,
+		Check{Name: "gofmt", Kind: KindFormat, Run: `out=$(gofmt -l .); if [ -n "$out" ]; then echo "$out" | sed 's/$/:1: file is not gofmt-formatted/'; exit 1; fi`, Tiers: pc, Paths: paths},
+		Check{Name: "vet", Kind: KindLint, Run: "go vet ./...", Tiers: pc, Paths: paths})
+	if t.Exists(join(dir, ".golangci.yml")) || t.Exists(join(dir, ".golangci.yaml")) {
+		p.Linters = append(p.Linters, "golangci-lint")
+		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: "golangci-lint run", Tiers: pc, Tool: "golangci-lint", Paths: paths})
+	}
+	p.Checks = append(p.Checks,
+		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=$LOCAL_CI_OUT/coverage.out ./...", Parser: "go-test", Tiers: pp, Paths: paths},
+		Check{Name: "build", Kind: KindBuild, Run: "go build ./...", Tiers: pp, Paths: paths},
+		Check{Name: "vulncheck", Kind: KindAudit, Run: "govulncheck ./...", Tool: "govulncheck", Tiers: pp, Network: "registry", Paths: paths})
+	p.BuildCommands = []string{"go build ./..."}
+	for _, line := range strings.Split(mod, "\n") {
+		if f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "replace ")); len(f) >= 3 && f[len(f)-2] == "=>" && strings.HasPrefix(f[len(f)-1], ".") {
+			p.DependsOn = append(p.DependsOn, f[len(f)-1])
+		}
+	}
+	p.AIProviders = aiProviders(mod)
+	p.Services = servicesIn(t, dir, mod)
+	return p, true
+}
+
+func (goDetector) DetectWorkspace(t Tree, dir string) []Workspace {
+	w := t.Read(join(dir, "go.work"))
+	if w == "" {
+		return nil
+	}
+	var members []string
+	inUse := false
+	for _, line := range strings.Split(w, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "use ("):
+			inUse = true
+		case inUse && line == ")":
+			inUse = false
+		case inUse && line != "":
+			members = append(members, line)
+		case strings.HasPrefix(line, "use "):
+			members = append(members, strings.TrimSpace(strings.TrimPrefix(line, "use")))
+		}
+	}
+	return []Workspace{{Tool: "go-workspace", Dir: dir, Members: members}}
+}
+
+// ---------- Rust ----------
+
+type rustDetector struct{}
+
+func (rustDetector) Name() string { return "rust" }
+
+func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
+	cargo := t.Read(join(dir, "Cargo.toml"))
+	if cargo == "" {
+		return nil, false
+	}
+	isVirtual := strings.Contains(cargo, "[workspace]") && !strings.Contains(cargo, "[package]")
+	p := &Package{Name: tomlString(cargo, "name"), Languages: []string{"rust"}, PackageManagers: []string{"cargo"}, VersionFiles: map[string]string{}, Image: "rust"}
+	if t.Exists(join(dir, "Cargo.lock")) {
+		p.Lockfiles = []string{"Cargo.lock"}
+	}
+	for _, f := range []string{"rust-toolchain.toml", "rust-toolchain"} {
+		if v := t.Read(join(dir, f)); v != "" {
+			p.VersionFiles[f] = firstLine(strings.TrimSpace(v))
+		}
+	}
+	if isVirtual {
+		p.Warnings = append(p.Warnings, "virtual workspace manifest: checks run across all members with --workspace")
+	}
+	p.Install = "cargo fetch"
+	p.TestFrameworks, p.Linters, p.Formatters = []string{"cargo test"}, []string{"clippy"}, []string{"rustfmt"}
+	paths := []string{"**/*.rs", "Cargo.toml", "Cargo.lock"}
+	p.Checks = append(p.Checks,
+		Check{Name: "fmt", Kind: KindFormat, Run: "cargo fmt --all -- --check", Tiers: pc, Paths: paths},
+		Check{Name: "clippy", Kind: KindLint, Run: "cargo clippy --workspace --all-targets -- -D warnings", Tiers: pc, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "cargo test --workspace", Tiers: pp, Paths: paths},
+		Check{Name: "build", Kind: KindBuild, Run: "cargo build --workspace --release", Tiers: pp, Paths: paths})
+	if len(p.Lockfiles) > 0 {
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "cargo audit", Tool: "cargo-audit", Tiers: pp, Network: "registry", Paths: []string{"Cargo.lock"}})
+	}
+	p.AIProviders = aiProviders(cargo)
+	p.Services = servicesIn(t, dir, cargo)
+	return p, true
+}
+
+func (rustDetector) DetectWorkspace(t Tree, dir string) []Workspace {
+	cargo := t.Read(join(dir, "Cargo.toml"))
+	if !strings.Contains(cargo, "[workspace]") {
+		return nil
+	}
+	return []Workspace{{Tool: "cargo-workspace", Dir: dir, Members: tomlArray(cargo, "members")}}
+}
+
+// ---------- Java / Kotlin ----------
+
+type jvmDetector struct{}
+
+func (jvmDetector) Name() string { return "jvm" }
+
+func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
+	pom := t.Read(join(dir, "pom.xml"))
+	gradle := t.Read(join(dir, "build.gradle")) + t.Read(join(dir, "build.gradle.kts"))
+	if pom == "" && gradle == "" {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"java"}, VersionFiles: map[string]string{}, Image: "temurin"}
+	if t.Exists(join(dir, "build.gradle.kts")) || has(gradle+pom, "kotlin") {
+		p.Languages = append(p.Languages, "kotlin")
+	}
+	if has(gradle, "com.android.application", "com.android.library") {
+		p.Frameworks = append(p.Frameworks, "android")
+		p.Platforms = append(p.Platforms, "android")
+	}
+	if has(gradle+pom, "spring-boot") {
+		p.Frameworks = append(p.Frameworks, "spring-boot")
+	}
+	if pom != "" {
+		mvn := "mvn"
+		if t.Exists(join(dir, "mvnw")) {
+			mvn = "./mvnw"
+		}
+		p.PackageManagers = []string{"maven"}
+		p.Install = mvn + " -B -q dependency:go-offline"
+		p.TestFrameworks = []string{"surefire"}
+		p.Checks = append(p.Checks,
+			Check{Name: "compile", Kind: KindTypecheck, Run: mvn + " -B -q compile", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "pom.xml"}},
+			Check{Name: "verify", Kind: KindTest, Run: mvn + " -B verify", JUnit: "target/surefire-reports/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "pom.xml"}})
+	} else {
+		gw := "gradle"
+		if t.Exists(join(dir, "gradlew")) {
+			gw = "./gradlew"
+		}
+		p.PackageManagers = []string{"gradle"}
+		if t.Exists(join(dir, "gradle.lockfile")) {
+			p.Lockfiles = []string{"gradle.lockfile"}
+		}
+		p.Install = gw + " --no-daemon dependencies"
+		p.TestFrameworks = []string{"junit"}
+		p.Checks = append(p.Checks,
+			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
+			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: "build/test-results/test/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
+	}
+	if v := strings.TrimSpace(t.Read(join(dir, ".java-version"))); v != "" {
+		p.VersionFiles[".java-version"] = v
+	}
+	p.AIProviders = aiProviders(pom, gradle)
+	p.Services = servicesIn(t, dir, pom, gradle)
+	return p, true
+}
+
+// ---------- .NET ----------
+
+type dotnetDetector struct{}
+
+func (dotnetDetector) Name() string { return "dotnet" }
+
+func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
+	sln := t.Glob(dir, "*.sln")
+	proj := append(t.Glob(dir, "*.csproj"), t.Glob(dir, "*.fsproj")...)
+	if len(sln) == 0 && len(proj) == 0 {
+		return nil, false
+	}
+	// A project next to a solution is covered by the solution.
+	if len(sln) == 0 && t.parentHasSolution(dir) {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"csharp"}, PackageManagers: []string{"nuget"}, VersionFiles: map[string]string{}, Image: "dotnet"}
+	if len(t.Glob(dir, "*.fsproj")) > 0 {
+		p.Languages = []string{"fsharp"}
+	}
+	if t.Exists(join(dir, "packages.lock.json")) {
+		p.Lockfiles = []string{"packages.lock.json"}
+	}
+	if v := t.Read(join(dir, "global.json")); v != "" {
+		p.VersionFiles["global.json"] = "present"
+	}
+	p.Install = "dotnet restore"
+	p.Formatters = []string{"dotnet format"}
+	paths := []string{"**/*.cs", "**/*.fs", "**/*.csproj", "**/*.fsproj", "*.sln"}
+	p.Checks = append(p.Checks,
+		Check{Name: "format", Kind: KindFormat, Run: "dotnet format --verify-no-changes", Tiers: pc, Paths: paths},
+		Check{Name: "build", Kind: KindBuild, Run: "dotnet build --no-restore", Tiers: pp, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "dotnet test --no-restore", Tiers: pp, Paths: paths},
+		Check{Name: "audit", Kind: KindAudit, Run: "dotnet list package --vulnerable --include-transitive", Tiers: pp, Network: "registry", Paths: paths})
+	return p, true
+}
+
+func (t Tree) parentHasSolution(dir string) bool {
+	for dir != "." && dir != "" {
+		i := strings.LastIndex(dir, "/")
+		if i < 0 {
+			dir = "."
+		} else {
+			dir = dir[:i]
+		}
+		if len(t.Glob(dir, "*.sln")) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- Ruby ----------
+
+type rubyDetector struct{}
+
+func (rubyDetector) Name() string { return "ruby" }
+
+func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
+	gem := t.Read(join(dir, "Gemfile"))
+	if gem == "" {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"ruby"}, PackageManagers: []string{"bundler"}, VersionFiles: map[string]string{}, Image: "ruby"}
+	if t.Exists(join(dir, "Gemfile.lock")) {
+		p.Lockfiles = []string{"Gemfile.lock"}
+	}
+	if v := strings.TrimSpace(t.Read(join(dir, ".ruby-version"))); v != "" {
+		p.VersionFiles[".ruby-version"] = v
+	}
+	p.Install = "bundle install"
+	paths := []string{"**/*.rb", "Gemfile", "Gemfile.lock"}
+	if has(gem, "rails") {
+		p.Frameworks = append(p.Frameworks, "rails")
+	}
+	if has(gem, "rubocop") {
+		p.Linters = append(p.Linters, "rubocop")
+		p.Checks = append(p.Checks, Check{Name: "rubocop", Kind: KindLint, Run: "bundle exec rubocop --format emacs", Tiers: pc, Paths: paths})
+	}
+	if has(gem, "rspec") || t.Exists(join(dir, "spec")) {
+		p.TestFrameworks = append(p.TestFrameworks, "rspec")
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "bundle exec rspec", Tiers: pp, Paths: paths})
+	} else if t.Exists(join(dir, "test")) {
+		p.TestFrameworks = append(p.TestFrameworks, "minitest")
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "bundle exec rake test", Tiers: pp, Paths: paths})
+	}
+	if has(gem, "bundler-audit") {
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "bundle exec bundle-audit check --update", Tiers: pp, Network: "registry", Paths: []string{"Gemfile.lock"}})
+	}
+	p.AIProviders = aiProviders(gem)
+	p.Services = servicesIn(t, dir, gem)
+	return p, true
+}
+
+// ---------- Swift ----------
+
+type swiftDetector struct{}
+
+func (swiftDetector) Name() string { return "swift" }
+
+func (swiftDetector) Detect(t Tree, dir string) (*Package, bool) {
+	pkg := t.Read(join(dir, "Package.swift"))
+	xc := append(t.Glob(dir, "*.xcodeproj"), t.Glob(dir, "*.xcworkspace")...)
+	if pkg == "" && len(xc) == 0 {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"swift"}, PackageManagers: []string{"swiftpm"}, Image: "swift"}
+	if t.Exists(join(dir, "Package.resolved")) {
+		p.Lockfiles = []string{"Package.resolved"}
+	}
+	paths := []string{"**/*.swift", "Package.swift"}
+	if pkg != "" {
+		p.Checks = append(p.Checks,
+			Check{Name: "build", Kind: KindBuild, Run: "swift build", Tiers: pp, Paths: paths},
+			Check{Name: "test", Kind: KindTest, Run: "swift test", Tiers: pp, Paths: paths})
+		p.Platforms = append(p.Platforms, "linux", "macos")
+	}
+	if len(xc) > 0 || has(pkg, ".iOS(", ".macOS(") {
+		p.Platforms = append(p.Platforms, "macos", "ios")
+		p.Warnings = append(p.Warnings, "Apple-platform builds need a macOS host or macOS VM; containers cannot run xcodebuild")
+	}
+	if t.Exists(join(dir, ".swiftlint.yml")) {
+		p.Linters = []string{"swiftlint"}
+		p.Checks = append(p.Checks, Check{Name: "swiftlint", Kind: KindLint, Run: "swiftlint lint --strict", Tool: "swiftlint", Tiers: pc, Paths: paths})
+	}
+	p.Platforms = uniq(p.Platforms)
+	return p, true
+}
+
+// ---------- Dart / Flutter ----------
+
+type dartDetector struct{}
+
+func (dartDetector) Name() string { return "dart" }
+
+func (dartDetector) Detect(t Tree, dir string) (*Package, bool) {
+	pub := t.Read(join(dir, "pubspec.yaml"))
+	if pub == "" {
+		return nil, false
+	}
+	p := &Package{Name: yamlScalar(pub, "name"), Languages: []string{"dart"}, PackageManagers: []string{"pub"}, Image: "dart"}
+	if t.Exists(join(dir, "pubspec.lock")) {
+		p.Lockfiles = []string{"pubspec.lock"}
+	}
+	paths := []string{"**/*.dart", "pubspec.yaml", "pubspec.lock"}
+	tool := "dart"
+	if has(pub, "sdk: flutter") {
+		tool = "flutter"
+		p.Frameworks = []string{"flutter"}
+		p.Image = "flutter"
+		p.Platforms = []string{"android", "ios", "web"}
+	}
+	p.Install = tool + " pub get"
+	p.Checks = append(p.Checks,
+		Check{Name: "format", Kind: KindFormat, Run: "dart format --output=none --set-exit-if-changed .", Tiers: pc, Paths: paths},
+		Check{Name: "analyze", Kind: KindLint, Run: tool + " analyze", Tiers: pc, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: tool + " test", Tiers: pp, Paths: paths})
+	return p, true
+}
+
+// ---------- Elixir ----------
+
+type elixirDetector struct{}
+
+func (elixirDetector) Name() string { return "elixir" }
+
+func (elixirDetector) Detect(t Tree, dir string) (*Package, bool) {
+	mix := t.Read(join(dir, "mix.exs"))
+	if mix == "" {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"elixir"}, PackageManagers: []string{"mix"}, Image: "elixir"}
+	if t.Exists(join(dir, "mix.lock")) {
+		p.Lockfiles = []string{"mix.lock"}
+	}
+	if has(mix, ":phoenix") {
+		p.Frameworks = []string{"phoenix"}
+	}
+	p.Install = "mix deps.get"
+	paths := []string{"**/*.ex", "**/*.exs", "mix.lock"}
+	p.Checks = append(p.Checks,
+		Check{Name: "format", Kind: KindFormat, Run: "mix format --check-formatted", Tiers: pc, Paths: paths},
+		Check{Name: "compile", Kind: KindTypecheck, Run: "mix compile --warnings-as-errors", Tiers: pc, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "mix test", Tiers: pp, Paths: paths})
+	if has(mix, ":credo") {
+		p.Linters = []string{"credo"}
+		p.Checks = append(p.Checks, Check{Name: "credo", Kind: KindLint, Run: "mix credo --strict", Tiers: pc, Paths: paths})
+	}
+	if has(mix, ":mix_audit") {
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "mix deps.audit", Tiers: pp, Network: "registry", Paths: paths})
+	}
+	p.Services = servicesIn(t, dir, mix)
+	return p, true
+}
+
+// ---------- Infrastructure ----------
+
+type infraDetector struct{}
+
+func (infraDetector) Name() string { return "infra" }
+
+func (infraDetector) Detect(t Tree, dir string) (*Package, bool) {
+	tf := t.Glob(dir, "*.tf")
+	chart := t.Exists(join(dir, "Chart.yaml"))
+	pulumi := t.Exists(join(dir, "Pulumi.yaml"))
+	ansible := t.Exists(join(dir, "ansible.cfg")) || t.Exists(join(dir, "playbook.yml"))
+	if len(tf) == 0 && !chart && !pulumi && !ansible {
+		return nil, false
+	}
+	p := &Package{Languages: []string{}, VersionFiles: map[string]string{}}
+	if len(tf) > 0 {
+		p.Languages = append(p.Languages, "hcl")
+		p.PackageManagers = append(p.PackageManagers, "terraform")
+		p.Image = "terraform"
+		if t.Exists(join(dir, ".terraform.lock.hcl")) {
+			p.Lockfiles = append(p.Lockfiles, ".terraform.lock.hcl")
+		}
+		if v := strings.TrimSpace(t.Read(join(dir, ".terraform-version"))); v != "" {
+			p.VersionFiles[".terraform-version"] = v
+		}
+		paths := []string{"*.tf", "*.tfvars", ".terraform.lock.hcl"}
+		p.Checks = append(p.Checks,
+			Check{Name: "terraform-fmt", Kind: KindFormat, Run: "terraform fmt -check -recursive", Tiers: pc, Paths: paths},
+			Check{Name: "terraform-validate", Kind: KindLint, Run: "terraform init -backend=false -input=false >/dev/null && terraform validate -no-color", Tiers: pp, Network: "registry", Paths: paths})
+		if t.Exists(join(dir, ".tflint.hcl")) {
+			p.Linters = append(p.Linters, "tflint")
+			p.Checks = append(p.Checks, Check{Name: "tflint", Kind: KindLint, Run: "tflint --format compact", Tool: "tflint", Tiers: pc, Paths: paths})
+		}
+	}
+	if chart {
+		p.Languages = append(p.Languages, "helm")
+		p.Checks = append(p.Checks, Check{Name: "helm-lint", Kind: KindLint, Run: "helm lint .", Tool: "helm", Tiers: pc, Paths: []string{"**"}})
+	}
+	if pulumi {
+		p.Frameworks = append(p.Frameworks, "pulumi")
+		p.Warnings = append(p.Warnings, "Pulumi programs are tested through their language package; `pulumi preview` needs cloud credentials and is not run by default")
+	}
+	if ansible {
+		p.Languages = append(p.Languages, "ansible")
+		p.Checks = append(p.Checks, Check{Name: "ansible-lint", Kind: KindLint, Run: "ansible-lint", Tool: "ansible-lint", Tiers: pc, Paths: []string{"**/*.yml", "**/*.yaml"}})
+	}
+	return p, true
+}
+
+// ---------- Dockerfiles ----------
+
+type dockerDetector struct{}
+
+func (dockerDetector) Name() string { return "docker" }
+
+func (dockerDetector) Detect(t Tree, dir string) (*Package, bool) {
+	files := append(t.Glob(dir, "Dockerfile"), t.Glob(dir, "*.Dockerfile")...)
+	files = append(files, t.Glob(dir, "Dockerfile.*")...)
+	if len(files) == 0 {
+		return nil, false
+	}
+	p := &Package{Languages: []string{"dockerfile"}, Linters: []string{"hadolint"}, Image: "tools"}
+	for _, f := range files {
+		base := f[strings.LastIndex(f, "/")+1:]
+		p.Checks = append(p.Checks, Check{Name: "hadolint:" + base, Kind: KindLint, Run: "hadolint --format tty " + base, Tool: "hadolint", Tiers: pc, Paths: []string{base}})
+		if unpinned := unpinnedFrom(t.Read(f)); len(unpinned) > 0 {
+			p.Warnings = append(p.Warnings, base+": base image not pinned by digest: "+strings.Join(unpinned, ", "))
+		}
+	}
+	p.Checks = append(p.Checks,
+		Check{Name: "image-scan", Kind: KindImageScan, Run: "trivy fs --scanners vuln,misconfig --exit-code 1 --severity HIGH,CRITICAL .", Tool: "trivy", Tiers: pp, Network: "registry", Paths: []string{"Dockerfile*", "*.Dockerfile"}})
+	return p, true
+}
+
+var fromRe = regexp.MustCompile(`(?mi)^FROM\s+(?:--platform=\S+\s+)?(\S+)`)
+
+func unpinnedFrom(dockerfile string) []string {
+	var out []string
+	stages := map[string]bool{}
+	for _, line := range strings.Split(dockerfile, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 4 && strings.EqualFold(f[0], "FROM") && strings.EqualFold(f[len(f)-2], "AS") {
+			stages[strings.ToLower(f[len(f)-1])] = true
+		}
+	}
+	for _, m := range fromRe.FindAllStringSubmatch(dockerfile, -1) {
+		img := m[1]
+		if !strings.Contains(img, "@sha256:") && img != "scratch" && !stages[strings.ToLower(img)] && !strings.Contains(img, "$") {
+			out = append(out, img)
+		}
+	}
+	return out
+}
+
+// ---------- Shell ----------
+
+type shellDetector struct{}
+
+func (shellDetector) Name() string { return "shell" }
+
+func (shellDetector) Detect(t Tree, dir string) (*Package, bool) {
+	sh := append(t.Glob(dir, "*.sh"), t.Glob(dir, "*.bash")...)
+	if len(sh) == 0 {
+		return nil, false
+	}
+	names := make([]string, 0, len(sh))
+	for _, f := range sh {
+		names = append(names, f[strings.LastIndex(f, "/")+1:])
+	}
+	p := &Package{Languages: []string{"shell"}, Linters: []string{"shellcheck"}, Formatters: []string{"shfmt"}, Image: "tools"}
+	p.Checks = append(p.Checks,
+		Check{Name: "shellcheck", Kind: KindLint, Run: "shellcheck --format=gcc " + strings.Join(names, " "), Tool: "shellcheck", Tiers: pc, Paths: []string{"*.sh", "*.bash"}},
+		Check{Name: "shfmt", Kind: KindFormat, Run: "shfmt -d " + strings.Join(names, " "), Tool: "shfmt", Tiers: pc, Paths: []string{"*.sh", "*.bash"}})
+	return p, true
+}

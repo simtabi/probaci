@@ -1,0 +1,18 @@
+# Vagrant alternative to the Packer images. Provider plugins: vagrant-parallels
+# (MIT) or vagrant-vmware-desktop (MPL-2.0, plus the free VMware Utility).
+# After `vagrant up`, snapshot once:  vagrant snapshot save clean
+# and declare it in .local-ci.yml:
+#   vms:
+#     linux: {provider: vagrant, name: default, snapshot: clean, os: linux, dir: vm}
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-24.04"
+  config.vm.provider "parallels" do |p|
+    p.cpus = 2
+    p.memory = 4096
+  end
+  config.vm.provider "vmware_desktop" do |v|
+    v.vmx["numvcpus"] = "2"
+    v.vmx["memsize"] = "4096"
+  end
+  config.vm.provision "shell", path: "packer/scripts/linux-ci.sh", env: { "CI_PUBLIC_KEY" => ENV.fetch("CI_PUBLIC_KEY", "") }
+end

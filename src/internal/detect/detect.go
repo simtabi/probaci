@@ -1,0 +1,359 @@
+// Package detect inspects a project on disk and reports its stack. Each ecosystem is
+// a Detector registered in registry.go; adding one is a new file and one line there.
+package detect
+
+import (
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Tier names. They are fixed: tier membership is configured, the names are not.
+const (
+	TierPreCommit = "pre-commit"
+	TierPrePush   = "pre-push"
+	TierFull      = "full"
+)
+
+// Check kinds. explain.go documents each one.
+const (
+	KindFormat    = "format"
+	KindLint      = "lint"
+	KindTypecheck = "typecheck"
+	KindSecrets   = "secrets"
+	KindTest      = "test"
+	KindIntegr    = "integration"
+	KindBuild     = "build"
+	KindAudit     = "audit"
+	KindLicense   = "license"
+	KindImageScan = "image-scan"
+	KindSBOM      = "sbom"
+	KindCoverage  = "coverage"
+	KindGuardrail = "guardrail"
+	KindE2E       = "e2e"
+	KindPerf      = "perf"
+	KindMigration = "migration"
+	KindEval      = "eval"
+	KindGolden    = "golden"
+	KindInstall   = "install"
+)
+
+// Check is a suggested job. init turns these into .local-ci.yml jobs.
+type Check struct {
+	Name    string   `json:"name" yaml:"name"`
+	Kind    string   `json:"kind" yaml:"kind"`
+	Run     string   `json:"run,omitempty" yaml:"run,omitempty"`
+	Builtin string   `json:"builtin,omitempty" yaml:"builtin,omitempty"`
+	Tiers   []string `json:"tiers" yaml:"tiers"`
+	Parser  string   `json:"parser,omitempty" yaml:"parser,omitempty"`
+	JUnit   string   `json:"junit,omitempty" yaml:"junit,omitempty"`
+	SARIF   string   `json:"sarif,omitempty" yaml:"sarif,omitempty"`
+	Tool    string   `json:"tool,omitempty" yaml:"tool,omitempty"`
+	Paths   []string `json:"paths,omitempty" yaml:"paths,omitempty"`
+	Network string   `json:"network,omitempty" yaml:"network,omitempty"`
+}
+
+// Package is one detected unit: a directory with one ecosystem.
+type Package struct {
+	Dir             string            `json:"dir"`
+	Ecosystem       string            `json:"ecosystem"`
+	Name            string            `json:"name,omitempty"`
+	Languages       []string          `json:"languages"`
+	PackageManagers []string          `json:"package_managers,omitempty"`
+	Lockfiles       []string          `json:"lockfiles,omitempty"`
+	VersionFiles    map[string]string `json:"version_files,omitempty"`
+	Frameworks      []string          `json:"frameworks,omitempty"`
+	TestFrameworks  []string          `json:"test_frameworks,omitempty"`
+	Linters         []string          `json:"linters,omitempty"`
+	Formatters      []string          `json:"formatters,omitempty"`
+	BuildCommands   []string          `json:"build_commands,omitempty"`
+	Services        []string          `json:"services,omitempty"`
+	Platforms       []string          `json:"platforms,omitempty"`
+	AIProviders     []string          `json:"ai_providers,omitempty"`
+	Image           string            `json:"image,omitempty"`
+	Install         string            `json:"install,omitempty"`
+	Checks          []Check           `json:"checks"`
+	DependsOn       []string          `json:"depends_on,omitempty"`
+	Warnings        []string          `json:"warnings,omitempty"`
+}
+
+// Workspace is a monorepo tool spanning several packages.
+type Workspace struct {
+	Tool    string   `json:"tool"`
+	Dir     string   `json:"dir"`
+	Members []string `json:"members,omitempty"`
+}
+
+// Result is the detect command's JSON output.
+type Result struct {
+	Root        string      `json:"root"`
+	Packages    []Package   `json:"packages"`
+	Workspaces  []Workspace `json:"workspaces,omitempty"`
+	Monorepo    bool        `json:"monorepo"`
+	Ecosystems  []string    `json:"ecosystems"`
+	AIProviders []string    `json:"ai_providers,omitempty"`
+	HasGitHubCI bool        `json:"has_github_workflows"`
+	Scanned     int         `json:"dirs_scanned"`
+}
+
+// Tree is read access to the project, rooted at Root. Paths are slash-separated and relative.
+type Tree struct {
+	Root string
+}
+
+func (t Tree) abs(rel string) string { return filepath.Join(t.Root, filepath.FromSlash(rel)) }
+
+// Exists reports whether rel exists.
+func (t Tree) Exists(rel string) bool {
+	_, err := os.Stat(t.abs(rel))
+	return err == nil
+}
+
+// Read returns the file content or "" when missing. Files over 2 MiB are not read.
+func (t Tree) Read(rel string) string {
+	p := t.abs(rel)
+	if fi, err := os.Stat(p); err != nil || fi.Size() > 2<<20 || fi.IsDir() {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// Glob matches one directory level: Glob("pkg", "*.csproj").
+func (t Tree) Glob(dir, pattern string) []string {
+	m, _ := filepath.Glob(filepath.Join(t.abs(dir), pattern))
+	out := make([]string, 0, len(m))
+	for _, p := range m {
+		r, _ := filepath.Rel(t.Root, p)
+		out = append(out, filepath.ToSlash(r))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Detector recognises one ecosystem in one directory.
+type Detector interface {
+	Name() string
+	Detect(t Tree, dir string) (*Package, bool)
+}
+
+// WorkspaceDetector finds monorepo tooling at a directory.
+type WorkspaceDetector interface {
+	DetectWorkspace(t Tree, dir string) []Workspace
+}
+
+// Options tunes the walk.
+type Options struct {
+	MaxDepth int      // default 6
+	Skip     []string // extra directory names to skip
+}
+
+var defaultSkip = map[string]bool{
+	".git": true, "node_modules": true, "vendor": true, "dist": true, "build": true, "target": true,
+	".venv": true, "venv": true, "__pycache__": true, ".terraform": true, "Pods": true, ".gradle": true,
+	".dart_tool": true, "_build": true, "deps": true, ".next": true, ".nuxt": true, "coverage": true,
+	"testdata": true, "fixtures": true, ".local-ci": true, ".idea": true, ".vscode": true, "bin": true, "obj": true,
+}
+
+// Run walks root and applies every registered detector to every directory.
+func Run(root string, opt Options) (*Result, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+		return nil, &os.PathError{Op: "detect", Path: abs, Err: fs.ErrNotExist}
+	}
+	if opt.MaxDepth == 0 {
+		opt.MaxDepth = 6
+	}
+	skip := map[string]bool{}
+	for k, v := range defaultSkip {
+		skip[k] = v
+	}
+	for _, s := range opt.Skip {
+		skip[s] = true
+	}
+	t := Tree{Root: abs}
+	res := &Result{Root: abs}
+	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(abs, p)
+		rel = filepath.ToSlash(rel)
+		if rel != "." && (skip[d.Name()] || strings.HasPrefix(d.Name(), ".") && d.Name() != ".github") {
+			return filepath.SkipDir
+		}
+		if strings.Count(rel, "/") >= opt.MaxDepth {
+			return filepath.SkipDir
+		}
+		res.Scanned++
+		for _, det := range Registry {
+			if pkg, ok := det.Detect(t, rel); ok {
+				pkg.Dir = rel
+				pkg.Ecosystem = det.Name()
+				finish(pkg)
+				res.Packages = append(res.Packages, *pkg)
+			}
+			if wd, ok := det.(WorkspaceDetector); ok {
+				res.Workspaces = append(res.Workspaces, wd.DetectWorkspace(t, rel)...)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	res.HasGitHubCI = len(t.Glob(".github/workflows", "*.y*ml")) > 0
+	eco := map[string]bool{}
+	ai := map[string]bool{}
+	dirs := map[string]bool{}
+	for _, p := range res.Packages {
+		eco[p.Ecosystem] = true
+		dirs[p.Dir] = true
+		for _, a := range p.AIProviders {
+			ai[a] = true
+		}
+	}
+	res.Ecosystems = keys(eco)
+	res.AIProviders = keys(ai)
+	res.Monorepo = len(res.Workspaces) > 0 || len(dirs) > 1
+	linkDependencies(res)
+	return res, nil
+}
+
+func finish(p *Package) {
+	for i := range p.Checks {
+		c := &p.Checks[i]
+		if c.Parser == "" {
+			c.Parser = "generic"
+		}
+		if p.Dir != "." && !strings.HasPrefix(c.Name, p.Dir) {
+			c.Name = p.Dir + ":" + c.Name
+		}
+	}
+	sort.Strings(p.Services)
+	p.Services = uniq(p.Services)
+	p.AIProviders = uniq(p.AIProviders)
+}
+
+// linkDependencies records workspace-internal dependencies so --changed-only can
+// rebuild dependents of a changed package.
+func linkDependencies(res *Result) {
+	byName := map[string]string{}
+	for _, p := range res.Packages {
+		if p.Name != "" {
+			byName[p.Ecosystem+"/"+p.Name] = p.Dir
+		}
+	}
+	for i := range res.Packages {
+		p := &res.Packages[i]
+		var deps []string
+		for _, d := range p.DependsOn {
+			if dir, ok := byName[p.Ecosystem+"/"+d]; ok && dir != p.Dir {
+				deps = append(deps, dir)
+			} else if strings.HasPrefix(d, ".") {
+				// A path dependency (composer path repo, go replace => ../x).
+				if rel := path.Clean(path.Join(p.Dir, d)); !strings.HasPrefix(rel, "..") && rel != p.Dir {
+					deps = append(deps, rel)
+				}
+			}
+		}
+		p.DependsOn = uniq(deps)
+	}
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func uniq(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0:0]
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// join is path.Join that keeps "." clean.
+func join(dir, name string) string {
+	if dir == "." || dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+// has reports whether any of subs occurs in s.
+func has(s string, subs ...string) bool {
+	for _, x := range subs {
+		if strings.Contains(s, x) {
+			return true
+		}
+	}
+	return false
+}
+
+var aiMarkers = map[string][]string{
+	"openai":    {`"openai"`, "openai==", "openai>=", "openai =", "openai-php/", "github.com/openai/", "openai-python", "\nopenai\n", "\"openai\":"},
+	"anthropic": {"@anthropic-ai/sdk", "anthropic==", "anthropic>=", "anthropic =", "github.com/anthropics/", "\nanthropic\n", "anthropic-ai/"},
+	"google":    {"@google/generative-ai", "@google/genai", "google-generativeai", "google-genai", "google.golang.org/genai"},
+	"cohere":    {"cohere-ai", "\"cohere\"", "cohere=="},
+	"mistral":   {"@mistralai/", "mistralai"},
+	"langchain": {"langchain"},
+	"bedrock":   {"client-bedrock-runtime", "boto3"},
+}
+
+// aiProviders finds LLM SDKs in dependency manifests.
+func aiProviders(manifests ...string) []string {
+	var out []string
+	all := "\n" + strings.Join(manifests, "\n") + "\n"
+	for name, marks := range aiMarkers {
+		if has(all, marks...) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// servicesIn scans manifests, compose files and env examples for backing services.
+func servicesIn(t Tree, dir string, manifests ...string) []string {
+	text := strings.ToLower(strings.Join(manifests, "\n") + t.Read(join(dir, ".env.example")) +
+		t.Read(join(dir, "docker-compose.yml")) + t.Read(join(dir, "compose.yaml")) + t.Read(join(dir, "compose.yml")) + t.Read(join(dir, "docker-compose.yaml")))
+	var out []string
+	if has(text, "postgres", "pgsql", "psycopg", "\"pg\"", "github.com/jackc/pgx", "github.com/lib/pq", "npgsql") {
+		out = append(out, "postgres")
+	}
+	if has(text, "mysql", "mariadb", "pymysql", "mysql2") {
+		out = append(out, "mysql")
+	}
+	if has(text, "redis", "predis", "ioredis") {
+		out = append(out, "redis")
+	}
+	if has(text, "mongodb", "mongoose", "pymongo") {
+		out = append(out, "mongo")
+	}
+	if has(text, "rabbitmq", "amqplib", "pika") {
+		out = append(out, "rabbitmq")
+	}
+	if has(text, "elasticsearch", "opensearch") {
+		out = append(out, "elasticsearch")
+	}
+	return out
+}

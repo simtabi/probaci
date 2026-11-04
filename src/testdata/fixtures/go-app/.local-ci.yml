@@ -1,0 +1,38 @@
+version: 1
+project: go-app
+runner:
+  isolation: host
+  parallel: 2
+guardrails:
+  base_branch: main
+jobs:
+  - name: gofmt
+    kind: format
+    tiers: [pre-commit, pre-push]
+    run: 'out=$(gofmt -l .); if [ -n "$out" ]; then echo "$out" | sed ''s/$/:1: file is not gofmt-formatted/''; exit 1; fi'
+  - name: vet
+    kind: lint
+    tiers: [pre-commit, pre-push]
+    run: go vet ./...
+    paths: ["**/*.go"]
+  - name: test
+    kind: test
+    tiers: [pre-push]
+    run: go test -json -count=1 -coverprofile=$LOCAL_CI_OUT/coverage.out ./...
+    parser: go-test
+  - name: coverage
+    kind: coverage
+    tiers: [pre-push]
+    builtin: coverage
+  - name: guardrails
+    kind: guardrail
+    tiers: [pre-commit, pre-push]
+    builtin: guardrails
+  - name: secret-scan
+    kind: secrets
+    tiers: [pre-commit, pre-push]
+    builtin: secret-scan
+coverage:
+  min: 50
+  report: coverage.out
+  format: go

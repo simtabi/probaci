@@ -1,0 +1,8 @@
+# Each template declares its plugins itself; this file documents the versions
+# local-ci was written against (checked 2026-11-04, docs/vms.md cites sources).
+packer {
+  required_plugins {
+    parallels = { source = "github.com/hashicorp/parallels", version = "~> 1.2.8" }
+    vmware    = { source = "github.com/vmware/vmware", version = "~> 2.1.7" }
+  }
+}

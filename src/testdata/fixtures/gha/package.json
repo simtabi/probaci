@@ -1,0 +1,1 @@
+{"name":"gha","scripts":{"test":"node --test"}}

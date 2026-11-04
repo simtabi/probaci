@@ -1,0 +1,5 @@
+[project]
+name = "svc"
+dependencies = ["fastapi", "anthropic>=0.40", "psycopg[binary]"]
+[dependency-groups]
+dev = ["pytest", "ruff", "mypy"]

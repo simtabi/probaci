@@ -1,0 +1,5 @@
+[tool.poetry]
+name = "lib"
+[tool.poetry.group.dev.dependencies]
+pytest = "^8"
+black = "^24"

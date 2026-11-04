@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Unattended Windows setup for local-ci CI guests. The "ci" account's password
+     is written in at build time from PKR_VAR_build_password (docs/vms.md); the
+     placeholder below is never a real credential. -->
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><ProtectYourPC>3</ProtectYourPC></OOBE>
+      <UserAccounts><LocalAccounts><LocalAccount><Name>ci</Name><Group>Administrators</Group><Password><Value>REPLACED_AT_BUILD</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+      <FirstLogonCommands><SynchronousCommand><Order>1</Order><CommandLine>powershell -ExecutionPolicy Bypass -File A:\windows-ci.ps1</CommandLine></SynchronousCommand></FirstLogonCommands>
+    </component>
+  </settings>
+</unattend>

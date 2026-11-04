@@ -1,0 +1,32 @@
+{
+  "build": {
+    "context": "..",
+    "dockerfile": "../.local-ci/Dockerfile"
+  },
+  "containerEnv": {
+    "CI": "true",
+    "LOCAL_CI_ISOLATION": "host"
+  },
+  "containerUser": "ci",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "yaml.schemas": {
+          "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json": ".local-ci.yml"
+        }
+      }
+    }
+  },
+  "name": "local-ci agent sandbox",
+  "postCreateCommand": "local-ci doctor",
+  "remoteUser": "ci",
+  "runArgs": [
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--pids-limit=2048",
+    "--cpus=4",
+    "--memory=8g"
+  ],
+  "workspaceFolder": "/work",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind"
+}

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Start an agent session inside the local-ci image against any project:
+#
+#   bin/local-ci-sandbox ~/code/shop                     # a shell in the sandbox
+#   bin/local-ci-sandbox ~/code/shop -- claude           # an agent CLI installed in a variant image
+#   LOCAL_CI_ALLOW=api.anthropic.com bin/local-ci-sandbox ~/code/shop -- claude
+#
+# The project is the only writable mount; the container runs as uid 10001 with
+# every capability dropped, a read-only root, pid/CPU/memory limits and no host
+# runtime socket. It sits on an --internal network whose only way out is a proxy
+# sidecar that allows package registries plus LOCAL_CI_ALLOW (comma-separated).
+# LOCAL_CI_DOCKER_SOCKET=1 opts into mounting the host socket for jobs that build
+# containers: that hands the agent root on the host, so prefer a rootless Podman
+# machine (docs/sandbox.md).
+set -euo pipefail
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || usage
+project=$(cd "$1" && pwd); shift
+[ "${1:-}" = "--" ] && shift
+[ $# -gt 0 ] || set -- bash
+
+rt=${LOCAL_CI_RUNTIME:-docker}
+image=${LOCAL_CI_IMAGE:-ghcr.io/simtabi/local-ci:tools}
+id=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8)
+net=lci-sbx-$id
+proxy=lci-sbx-$id-proxy
+
+cleanup() { "$rt" rm -f "$proxy" >/dev/null 2>&1 || true; "$rt" network rm "$net" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+"$rt" network create --internal "$net" >/dev/null
+allow=()
+IFS=',' read -r -a extra <<<"${LOCAL_CI_ALLOW:-}"
+for h in "${extra[@]}"; do [ -n "$h" ] && allow+=(--allow "$h"); done
+"$rt" run -d --rm --name "$proxy" --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --memory 128m --cpus 0.5 "$image" local-ci egress-proxy --listen 0.0.0.0:3128 "${allow[@]}" >/dev/null
+"$rt" network connect "$net" "$proxy"
+
+sock=()
+if [ "${LOCAL_CI_DOCKER_SOCKET:-0}" = "1" ]; then
+  echo "local-ci-sandbox: WARNING mounting the host container socket gives the agent host root" >&2
+  sock=(-v /var/run/docker.sock:/var/run/docker.sock)
+fi
+tty=(-i); [ -t 0 ] && tty=(-it)
+
+exec "$rt" run --rm "${tty[@]}" --name "lci-sbx-$id" --network "$net" \
+  --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --tmpfs /tmp:rw,exec,size=2g --tmpfs /home/ci:rw,size=2g \
+  --pids-limit 2048 --cpus "${LOCAL_CI_CPUS:-4}" --memory "${LOCAL_CI_MEMORY:-8g}" \
+  -e HTTPS_PROXY="http://$proxy:3128" -e HTTP_PROXY="http://$proxy:3128" \
+  -e https_proxy="http://$proxy:3128" -e http_proxy="http://$proxy:3128" -e NO_PROXY=localhost,127.0.0.1 \
+  -v "$project:/work" -w /work "${sock[@]}" "$image" "$@"

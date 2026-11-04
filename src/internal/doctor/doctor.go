@@ -1,0 +1,194 @@
+// Package doctor checks the environment and says how to fix each problem.
+package doctor
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/gitx"
+)
+
+// Check is one finding.
+type Check struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // ok | warn | fail
+	Detail string `json:"detail,omitempty"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// Report is the doctor output.
+type Report struct {
+	OK     bool    `json:"ok"`
+	Checks []Check `json:"checks"`
+}
+
+// Probe runs a command with a short timeout; replaced in tests.
+var Probe = func(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// LookPath is replaced in tests.
+var LookPath = exec.LookPath
+
+// Run checks everything relevant to root and its config (cfg may be nil).
+func Run(root string, cfg *config.Config, cfgErr error) Report {
+	var cs []Check
+	add := func(c Check) { cs = append(cs, c) }
+
+	if _, err := LookPath("git"); err != nil {
+		add(Check{Name: "git", Status: "fail", Fix: "install git"})
+	} else if !gitx.IsRepo(root) {
+		add(Check{Name: "git", Status: "warn", Detail: "not a git repository: guardrails, --changed-only and status posting are unavailable", Fix: "git init"})
+	} else {
+		add(Check{Name: "git", Status: "ok"})
+	}
+
+	switch {
+	case cfgErr != nil:
+		add(Check{Name: "config", Status: "fail", Detail: cfgErr.Error(), Fix: "local-ci init, or fix the field named above"})
+	case cfg != nil:
+		add(Check{Name: "config", Status: "ok", Detail: config.FileName + " valid, " + cfg.Hash()})
+	}
+
+	isolation := "container"
+	if cfg != nil {
+		isolation = cfg.Runner.Isolation
+	}
+	runtimeFound := ""
+	for _, bin := range []string{"docker", "podman", "nerdctl"} {
+		if _, err := LookPath(bin); err == nil {
+			runtimeFound = bin
+			break
+		}
+	}
+	switch {
+	case runtimeFound == "" && isolation == "container":
+		add(Check{Name: "container-runtime", Status: "fail", Detail: "no docker, podman or nerdctl on PATH", Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
+	case runtimeFound != "":
+		out, err := Probe(runtimeFound, "version", "--format", "{{.Server.Version}} {{.Server.Platform.Name}}")
+		if err != nil {
+			add(Check{Name: "container-runtime", Status: "fail", Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
+		} else {
+			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out})
+			if strings.Contains(out, "Docker Desktop") {
+				add(Check{Name: "docker-desktop-licence", Status: "warn", Detail: "Docker Desktop needs a paid subscription in organisations with 250+ employees or $10M+ annual revenue (docker.com/pricing, checked 2026-11-04)", Fix: "use Colima (MIT), Podman or Rancher Desktop (Apache-2.0) if your company is above either threshold; OrbStack is $8/user/month for commercial use"})
+			}
+			if runtime.GOARCH == "arm64" {
+				if _, err := Probe(runtimeFound, "buildx", "version"); err != nil {
+					add(Check{Name: "buildx", Status: "warn", Detail: "buildx missing: amd64 images cannot be emulated", Fix: "install the buildx plugin"})
+				}
+			}
+		}
+	}
+
+	if free, ok := freeBytes(root); ok {
+		gb := float64(free) / (1 << 30)
+		c := Check{Name: "disk", Status: "ok", Detail: formatGB(gb) + " free"}
+		if gb < 5 {
+			c.Status, c.Fix = "fail", "free disk space: local-ci clean, docker system prune"
+		} else if gb < 20 {
+			c.Status, c.Fix = "warn", "images and VM snapshots need space; local-ci clean frees run artifacts"
+		}
+		add(c)
+	}
+
+	optional := []struct{ bin, why, fix string }{
+		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
+		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
+		{"trivy", "image-scan jobs", "brew install trivy"},
+		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
+		{"gh", "status post via `gh auth token` when GITHUB_TOKEN is unset", "brew install gh"},
+	}
+	for _, o := range optional {
+		if _, err := LookPath(o.bin); err != nil {
+			add(Check{Name: o.bin, Status: "warn", Detail: "not installed: " + o.why, Fix: o.fix})
+		} else {
+			add(Check{Name: o.bin, Status: "ok"})
+		}
+	}
+
+	if cfg != nil {
+		providers := map[string]string{"parallels": "prlctl", "vmware": "vmrun", "vagrant": "vagrant"}
+		names := make([]string, 0, len(cfg.VMs))
+		for n := range cfg.VMs {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			v := cfg.VMs[n]
+			bin := providers[v.Provider]
+			if _, err := LookPath(bin); err != nil {
+				add(Check{Name: "vm:" + n, Status: "fail", Detail: bin + " not found for provider " + v.Provider, Fix: vmFix(v.Provider)})
+			} else {
+				add(Check{Name: "vm:" + n, Status: "ok", Detail: v.Provider + " " + v.Name + " @ " + v.Snapshot})
+			}
+			if v.OS == "macos" {
+				add(Check{Name: "vm:" + n + ":licence", Status: "warn", Detail: "Apple's macOS licence allows at most two additional macOS VMs per Apple-branded host, for development and testing", Fix: "keep macOS guests on Apple hardware; see docs/vms.md"})
+			}
+		}
+		if isolation == "host" {
+			for _, j := range cfg.Jobs {
+				if j.Tool != "" {
+					if _, err := LookPath(j.Tool); err != nil {
+						add(Check{Name: "tool:" + j.Tool, Status: "fail", Detail: "job " + j.Name + " needs " + j.Tool, Fix: "install it or switch runner.isolation to container"})
+					}
+				}
+			}
+		}
+		for k, ref := range cfg.Images {
+			if ref != "" && !strings.Contains(ref, "@sha256:") && !strings.HasPrefix(ref, "ghcr.io/simtabi/local-ci") {
+				add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
+			}
+		}
+		if cfg.AI.Mode == "local" && cfg.AI.LocalModel != nil && cfg.AI.LocalModel.Backend == "ollama" {
+			if _, err := LookPath("ollama"); err != nil {
+				add(Check{Name: "ollama", Status: "fail", Detail: "ai.mode is local but ollama is not installed", Fix: "brew install ollama && ollama pull " + cfg.AI.LocalModel.Model})
+			}
+		}
+	}
+	if d, err := os.UserConfigDir(); err == nil {
+		if _, err := os.Stat(filepath.Join(d, "local-ci", "signing.key")); err != nil {
+			add(Check{Name: "signing-key", Status: "warn", Detail: "no run-record signing key yet; one is created on the first run", Fix: ""})
+		} else {
+			add(Check{Name: "signing-key", Status: "ok"})
+		}
+	}
+	rep := Report{OK: true, Checks: cs}
+	for _, c := range cs {
+		if c.Status == "fail" {
+			rep.OK = false
+		}
+	}
+	return rep
+}
+
+func vmFix(p string) string {
+	switch p {
+	case "parallels":
+		return "install Parallels Desktop (Pro or Business edition for prlctl automation)"
+	case "vmware":
+		return "install VMware Fusion (macOS) or Workstation (Windows/Linux); vmrun ships with both"
+	}
+	return "install Vagrant and the vagrant-parallels or vagrant-vmware-desktop provider"
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func formatGB(gb float64) string {
+	return strings.TrimRight(strings.TrimRight(strconvF(gb), "0"), ".") + " GiB"
+}

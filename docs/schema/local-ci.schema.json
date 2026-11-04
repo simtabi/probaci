@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json",
+  "title": "local-ci configuration (.local-ci.yml)",
+  "description": "Version 1. Tiers, guardrails and spending limits can only be changed here; this file is itself protected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "jobs"],
+  "$defs": {
+    "duration": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)([0-9]+(s|m))?$", "description": "Go duration, e.g. 30s, 10m, 1h30m"},
+    "tier": {"enum": ["pre-commit", "pre-push", "full"]},
+    "stringList": {"type": "array", "items": {"type": "string"}},
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "tiers"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z0-9._:/@-]+$", "description": "Unique job name; used by --job, explain and failures."},
+        "kind": {"enum": ["format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "custom"]},
+        "tiers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/tier"}, "uniqueItems": true},
+        "dir": {"type": "string", "description": "Package directory relative to the project root."},
+        "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $LOCAL_CI_OUT."},
+        "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval"]},
+        "install": {"type": "string", "description": "Dependency install run first in the same fresh container."},
+        "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
+        "parser": {"enum": ["generic", "go-test", "junit", "sarif", "eslint-unix", "none"]},
+        "junit": {"type": "string"},
+        "sarif": {"type": "string"},
+        "paths": {"$ref": "#/$defs/stringList", "description": "Globs (relative to dir) that make this job affected for --changed-only."},
+        "affected_by": {"$ref": "#/$defs/stringList", "description": "Extra globs relative to the project root (e.g. a workspace dependency) that also make this job affected."},
+        "timeout": {"$ref": "#/$defs/duration"},
+        "retries": {"type": "integer", "minimum": 0, "maximum": 1, "description": "A failed job is retried at most once; a pass on retry is reported as flaky."},
+        "secrets": {"$ref": "#/$defs/stringList"},
+        "services": {"$ref": "#/$defs/stringList"},
+        "network": {"enum": ["none", "registry", "open"], "description": "none (default for checks), registry (allowlist proxy), open (requires approval)."},
+        "vm": {"type": "string"},
+        "platform": {"type": "string", "pattern": "^(linux|windows|darwin)/(amd64|arm64|arm/v7|386|riscv64|ppc64le|s390x)$"},
+        "tool": {"type": "string", "description": "Executable that must exist in the image; missing is an environment error, never a skip."},
+        "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        "explain": {"type": "string"}
+      }
+    }
+  },
+  "properties": {
+    "version": {"const": 1},
+    "project": {"type": "string"},
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "isolation": {"enum": ["container", "host", "vm"]},
+        "runtime": {"enum": ["auto", "docker", "podman", "nerdctl"]},
+        "cpus": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+        "memory": {"type": "string", "pattern": "^[0-9]+[kmg]$"},
+        "timeout": {"$ref": "#/$defs/duration"},
+        "registry_allowlist": {"$ref": "#/$defs/stringList"},
+        "parallel": {"type": "integer", "minimum": 1, "maximum": 64},
+        "platform": {"type": "string"}
+      }
+    },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pre-commit": {"type": "object", "additionalProperties": false, "properties": {"budget": {"$ref": "#/$defs/duration"}}},
+        "pre-push": {"type": "object", "additionalProperties": false, "properties": {"budget": {"$ref": "#/$defs/duration"}}},
+        "full": {"type": "object", "additionalProperties": false, "properties": {"budget": {"$ref": "#/$defs/duration"}}}
+      }
+    },
+    "images": {"type": "object", "additionalProperties": {"type": "string"}},
+    "jobs": {"type": "array", "items": {"$ref": "#/$defs/job"}},
+    "services": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["image"],
+        "properties": {"image": {"type": "string"}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "port": {"type": "integer"}, "tmpfs": {"type": "string"}}
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {"from": {"enum": ["env", "dotenv", "keychain", "1password", "sops"]}, "ref": {"type": "string"}, "file": {"type": "string"}}
+      }
+    },
+    "guardrails": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protected": {"$ref": "#/$defs/stringList"},
+        "approvals_file": {"type": "string"},
+        "agent_identities": {"$ref": "#/$defs/stringList", "description": "Git author emails/names of agents; their commits cannot approve."},
+        "base_branch": {"type": "string"},
+        "max_test_drop": {"type": "integer", "minimum": 0},
+        "require_signed_approvals": {"type": "boolean"},
+        "extra_skip_markers": {"$ref": "#/$defs/stringList"},
+        "extra_lint_disables": {"$ref": "#/$defs/stringList"}
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false, "required": ["min"],
+      "properties": {"min": {"type": "number", "minimum": 0, "maximum": 100}, "report": {"type": "string"}, "format": {"enum": ["go", "lcov", "cobertura"]}}
+    },
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["offline", "local", "live"]},
+        "egress": {"enum": ["fail", "block", "warn"]},
+        "paid_hosts": {"$ref": "#/$defs/stringList"},
+        "recordings": {"type": "string"},
+        "record": {"type": "boolean", "description": "Forward unrecorded requests to the real API and save them. Human-only: protected file."},
+        "local_model": {
+          "type": "object", "additionalProperties": false, "required": ["backend", "model"],
+          "properties": {"backend": {"enum": ["ollama", "llamacpp"]}, "url": {"type": "string"}, "model": {"type": "string"}}
+        },
+        "eval": {
+          "type": "object", "additionalProperties": false, "required": ["enabled", "run", "max_usd", "max_requests", "timeout"],
+          "properties": {
+            "enabled": {"type": "boolean"}, "run": {"type": "string"},
+            "max_usd": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+            "max_requests": {"type": "integer", "minimum": 1, "maximum": 100000},
+            "timeout": {"$ref": "#/$defs/duration"},
+            "price_per_mtok_in": {"type": "number", "minimum": 0},
+            "price_per_mtok_out": {"type": "number", "minimum": 0},
+            "secrets": {"$ref": "#/$defs/stringList"}
+          }
+        },
+        "goldens": {
+          "type": "object", "additionalProperties": false, "required": ["outputs", "expect"],
+          "properties": {"outputs": {"type": "string"}, "expect": {"type": "string"}, "schema": {"type": "string"}, "rubric": {"type": "string"}}
+        }
+      }
+    },
+    "vms": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["provider", "name", "snapshot", "os"],
+        "properties": {
+          "provider": {"enum": ["parallels", "vmware", "vagrant"]}, "name": {"type": "string"}, "snapshot": {"type": "string"},
+          "os": {"enum": ["linux", "windows", "macos"]}, "ssh": {"type": "string"}, "workdir": {"type": "string"}, "dir": {"type": "string"}
+        }
+      }
+    },
+    "matrix": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name"],
+        "properties": {"name": {"type": "string"}, "platform": {"type": "string"}, "vm": {"type": "string"}, "kinds": {"$ref": "#/$defs/stringList"}}
+      }
+    },
+    "remote": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"status_context": {"type": "string"}, "quick_test": {"type": "string"}}
+    }
+  }
+}

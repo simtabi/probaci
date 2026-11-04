@@ -1,0 +1,131 @@
+// Package plan selects which jobs a run executes.
+package plan
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/guard"
+	"github.com/simtabi/local-ci/src/internal/report"
+)
+
+// Request is what the caller asked for. Only selection lives here: nothing in a
+// request can change what a job does or relax a guardrail.
+type Request struct {
+	Tier        string
+	Jobs        []string // --job, repeatable
+	ChangedOnly bool
+	OnlyFailed  bool
+	Changed     []string       // changed paths, when ChangedOnly
+	Last        *report.Record // previous run, when OnlyFailed
+}
+
+// Item is a selected or skipped job.
+type Item struct {
+	Job    config.Job
+	Skip   bool
+	Reason string
+}
+
+// alwaysRun are builtins that a narrowed run still executes: skipping guardrails
+// because "nothing relevant changed" is exactly the hole they exist to close.
+var alwaysRun = map[string]bool{"guardrails": true, "secret-scan": true, "egress": true}
+
+// Select applies tier, --job, --only-failed and --changed-only, in that order.
+func Select(cfg *config.Config, req Request) ([]Item, error) {
+	switch req.Tier {
+	case "pre-commit", "pre-push", "full":
+	default:
+		return nil, fmt.Errorf("unknown tier %q (pre-commit, pre-push, full)", req.Tier)
+	}
+	wanted := map[string]bool{}
+	for _, n := range req.Jobs {
+		wanted[n] = true
+	}
+	failed := map[string]bool{}
+	if req.OnlyFailed {
+		if req.Last == nil {
+			return nil, fmt.Errorf("--only-failed needs a previous run in this worktree")
+		}
+		for _, j := range req.Last.Jobs {
+			if j.Status != report.StatusPass && j.Status != report.StatusSkipped && j.Status != report.StatusFlaky {
+				failed[j.Name] = true
+			}
+		}
+	}
+	var items []Item
+	found := map[string]bool{}
+	for _, j := range cfg.Jobs {
+		it := Item{Job: j}
+		inTier := contains(j.Tiers, req.Tier)
+		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
+		switch {
+		case !inTier:
+			it.Skip, it.Reason = true, "not in tier "+req.Tier
+		case len(wanted) > 0 && !wanted[j.Name] && !alwaysRun[j.Builtin]:
+			it.Skip, it.Reason = true, "not selected by --job"
+		case req.OnlyFailed && !failed[j.Name] && !alwaysRun[j.Builtin]:
+			it.Skip, it.Reason = true, "passed in run "+req.Last.ID
+		case req.ChangedOnly && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
+			it.Skip, it.Reason = true, "not affected by changed files"
+		}
+		items = append(items, it)
+	}
+	for n := range wanted {
+		if !found[n] {
+			names := make([]string, 0, len(cfg.Jobs))
+			for _, j := range cfg.Jobs {
+				names = append(names, j.Name)
+			}
+			sort.Strings(names)
+			return nil, fmt.Errorf("unknown job %q; jobs: %s", n, strings.Join(names, ", "))
+		}
+	}
+	return items, nil
+}
+
+// Affected reports whether any changed path falls in the job's package and
+// matches its path globs, or matches one of its affected_by globs (a workspace
+// dependency). A job with no globs is affected by any change in its directory.
+func Affected(j config.Job, changed []string) bool {
+	for _, f := range changed {
+		for _, g := range j.AffectedBy {
+			if guard.GlobMatch(g, f) {
+				return true
+			}
+		}
+		rel := f
+		if j.Dir != "" && j.Dir != "." {
+			if !strings.HasPrefix(f, j.Dir+"/") {
+				continue
+			}
+			rel = strings.TrimPrefix(f, j.Dir+"/")
+		}
+		if len(j.Paths) == 0 {
+			return true
+		}
+		for _, g := range j.Paths {
+			if g != "" && guard.GlobMatch(g, rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Partial reports whether the selection narrowed the tier. A partial run can
+// never be posted as a commit status or count as "last passing".
+func Partial(req Request) bool {
+	return len(req.Jobs) > 0 || req.ChangedOnly || req.OnlyFailed
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

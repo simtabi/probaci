@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `local-ci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,
+  uv, poetry, pipenv), Go, Rust, Java/Kotlin (Maven, Gradle), .NET, Ruby, Swift, Dart/Flutter,
+  Elixir, Terraform/Helm/Pulumi/Ansible, Dockerfiles and shell; monorepo workspaces (pnpm/npm/yarn/
+  bun workspaces, Turborepo, Nx, Lerna, Rush, Composer path repositories, Go and Cargo workspaces).
+- GitHub Actions import: workflow jobs translated into local-ci jobs, with every untranslatable item listed.
+- `.local-ci.yml` schema version 1, validated against a published JSON Schema.
+- Runners: fresh containers on Docker, Podman or nerdctl; the host runner; VMs on Parallels,
+  VMware and Vagrant reset to a clean snapshot before every job.
+- Tiers pre-commit, pre-push and full; `--changed-only` with workspace dependencies, `--only-failed`,
+  `--job`; one retry for flaky tests, always reported.
+- Reports: run record (config hash, executed tests, ed25519 signature), compact agent report with a
+  size cap, JUnit XML, SARIF, coverage, human summary; `local-ci failures`, `local-ci explain`.
+- Guardrails: protected paths, human approvals pinned to content, and detection of deleted or
+  skipped tests, focus markers, suppressions, lowered thresholds, widened ignores, edited
+  recordings and test-count drops; exit code 5.
+- MCP server (`local-ci mcp`) with detect, run, failures, explain, status and doctor tools,
+  progress notifications and cancellation.
+- `local-ci agent-docs`, agent hook configs for Claude Code, Codex and Cursor, git hooks (plain or
+  lefthook), `local-ci status post`, `local-ci remote workflow|protection|cost`, `local-ci doctor`,
+  `local-ci clean`, `local-ci verify`.
+- Offline AI testing: replay of recorded responses, local-model mode, a capped opt-in eval job,
+  golden/schema/rubric checks, and an egress guard for paid API hosts.
+- Multi-arch tools image with ecosystem variants, an agent sandbox launcher with an egress
+  allowlist, a devcontainer, and Packer templates for Ubuntu, Debian, Windows and macOS guests.

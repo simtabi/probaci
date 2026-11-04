@@ -1,0 +1,191 @@
+package runner
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/simtabi/local-ci/src/internal/gitx"
+)
+
+// Snapshot copies the project into dest so a run never executes against files an
+// agent is still editing, and never writes into the user's checkout. In a git repo
+// the file set is tracked + untracked-not-ignored; with staged it is exactly the
+// index, which is what a commit would contain.
+func Snapshot(root, dest string, staged bool) (int, error) {
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return 0, err
+	}
+	if gitx.IsRepo(root) {
+		if staged {
+			prefix := strings.TrimSuffix(filepath.ToSlash(dest), "/") + "/"
+			if _, err := gitx.Run(root, "checkout-index", "--all", "--force", "--prefix="+prefix); err != nil {
+				return 0, err
+			}
+			files, _ := gitx.Run(root, "ls-files")
+			return strings.Count(files, "\n") + 1, nil
+		}
+		files, err := gitx.Files(root)
+		if err != nil {
+			return 0, err
+		}
+		n := 0
+		for _, f := range files {
+			if strings.HasPrefix(f, ".local-ci/") && !strings.HasPrefix(f, ".local-ci/recordings/") && f != ".local-ci/approvals.yml" {
+				continue
+			}
+			ok, err := copyFile(filepath.Join(root, filepath.FromSlash(f)), filepath.Join(dest, filepath.FromSlash(f)))
+			if err != nil {
+				return n, err
+			}
+			if ok {
+				n++
+			}
+		}
+		return n, nil
+	}
+	n := 0
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".local-ci", "node_modules", "vendor", ".venv", "target", "dist", "build", "__pycache__":
+				if rel != "." {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		ok, err := copyFile(p, filepath.Join(dest, rel))
+		if ok {
+			n++
+		}
+		return err
+	})
+	return n, err
+}
+
+func copyFile(src, dst string) (bool, error) {
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return false, nil // deleted in the work tree but still listed; nothing to copy
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil {
+			return false, err
+		}
+		return true, os.Symlink(target, dst)
+	}
+	if !fi.Mode().IsRegular() {
+		return false, nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return false, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, fi.Mode().Perm())
+	if err != nil {
+		return false, err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return false, err
+	}
+	return true, out.Close()
+}
+
+func tarDir(dir string) (io.Reader, error) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if rel == "." {
+			return nil
+		}
+		link := ""
+		if fi.Mode()&os.ModeSymlink != 0 {
+			link, _ = os.Readlink(p)
+		}
+		h, err := tar.FileInfoHeader(fi, link)
+		if err != nil {
+			return err
+		}
+		h.Name = filepath.ToSlash(rel)
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if fi.Mode().IsRegular() {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(tw, f)
+			f.Close()
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return &buf, nil
+}
+
+func untar(r io.Reader, dest string) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, filepath.FromSlash(h.Name))
+		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) {
+			return fmt.Errorf("tar entry escapes destination: %s", h.Name)
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			_ = os.MkdirAll(target, 0o755)
+		case tar.TypeReg:
+			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(f, io.LimitReader(tr, 1<<30))
+			f.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+}

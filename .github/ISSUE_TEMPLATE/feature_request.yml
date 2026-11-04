@@ -1,0 +1,11 @@
+name: Feature request
+description: A detector, check, runner or agent integration local-ci should have
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: The problem, description: "What you, or the agent you run, cannot do today"}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: Proposal}

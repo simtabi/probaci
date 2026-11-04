@@ -1,0 +1,562 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"gopkg.in/yaml.v3"
+
+	"github.com/simtabi/local-ci/src/internal/aiproxy"
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/guard"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
+)
+
+// builtin runs an in-process check. Builtins run on the host against the run
+// snapshot (or, for guardrails, the git history), never inside a job container,
+// so a job cannot tamper with them.
+func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
+	start := time.Now()
+	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Runner: "builtin", Attempts: 1, Status: report.StatusPass}
+	logPath, out, err := e.jobDirs(j.Name)
+	if err == nil {
+		r.LogPath, r.OutDir = logPath, out
+	}
+	var log bytes.Buffer
+	switch j.Builtin {
+	case "guardrails":
+		e.guardrails(r, &log)
+	case "secret-scan":
+		e.secretScan(ctx, r, &log)
+	case "coverage":
+		e.coverage(r, &log)
+	case "sbom":
+		e.sbom(ctx, r, out, &log)
+	case "license":
+		e.license(r, &log)
+	case "egress":
+		e.egressCheck(r, &log)
+	case "golden":
+		e.golden(r, &log)
+	case "eval":
+		e.eval(ctx, j, r, out, &log)
+	default:
+		r.Status, r.Reason = report.StatusError, "unknown builtin "+j.Builtin
+	}
+	if logPath != "" {
+		_ = os.WriteFile(logPath, []byte(e.masker.String(log.String())), 0o644)
+	}
+	if len(r.Failures) > 0 && r.Status == report.StatusPass {
+		r.Status = report.StatusFail
+	}
+	r.DurationMS = time.Since(start).Milliseconds()
+	return r
+}
+
+func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
+	base := e.rec.BaseCommit
+	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base})
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	fmt.Fprintf(log, "compared %d changed files against %s; %d approvals applied\n", res.Files, res.Base, res.Approvals)
+	e.mu.Lock()
+	e.rec.Guardrails = append(e.rec.Guardrails, res.Violations...)
+	e.mu.Unlock()
+	for _, v := range res.Violations {
+		fmt.Fprintf(log, "%s %s:%d %s approved=%v\n", v.Rule, v.File, v.Line, v.Message, v.Approved)
+		if v.Approved {
+			continue
+		}
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "guardrail", File: v.File, Line: v.Line, Rule: v.Rule, Message: v.Message, Next: "local-ci explain " + v.Rule})
+	}
+	if len(r.Failures) > 0 {
+		r.Status, r.Reason = report.StatusGuardrail, fmt.Sprintf("%d unapproved weakening(s)", len(r.Failures))
+	}
+}
+
+func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes.Buffer) {
+	var files []string
+	if e.opt.Request.ChangedOnly {
+		files = e.opt.Request.Changed
+	} else if gitx.IsRepo(e.work) {
+		files, _ = gitx.Files(e.work)
+	} else {
+		_ = filepath.WalkDir(e.work, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(e.work, p)
+				files = append(files, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+	}
+	found, scanned := secrets.Scan(e.work, files)
+	fmt.Fprintf(log, "builtin scanner: %d files scanned, %d findings\n", scanned, len(found))
+	for _, f := range found {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "secrets", File: f.File, Line: f.Line, Rule: f.Rule, Message: "possible committed secret (" + f.Rule + "); remove it and rotate the credential", Next: "local-ci explain secret-scan"})
+	}
+	// gitleaks, when present, runs too; both must pass.
+	if p, err := LookPath("gitleaks"); err == nil {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		rep := filepath.Join(r.OutDir, "gitleaks.sarif")
+		cmd := exec.CommandContext(cctx, p, "dir", "--no-banner", "--redact", "--report-format", "sarif", "--report-path", rep, e.work)
+		var outb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &outb, &outb
+		err := cmd.Run()
+		log.WriteString(e.masker.String(outb.String()))
+		if err != nil {
+			fs := report.Parse("sarif", report.ParseInput{Job: r.Name, Kind: "secrets", SARIF: []string{rep}}, true).Failures
+			for i := range fs {
+				fs[i].File = strings.TrimPrefix(strings.TrimPrefix(fs[i].File, e.work), "/")
+				fs[i].Next = "local-ci explain secret-scan"
+			}
+			r.Failures = append(r.Failures, fs...)
+		}
+	}
+}
+
+func (e *engine) findOut(name string) string {
+	var hit string
+	_ = filepath.WalkDir(filepath.Join(e.runDir, "jobs"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == name && hit == "" {
+			hit = p
+		}
+		return nil
+	})
+	return hit
+}
+
+func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
+	c := e.cfg.Coverage
+	if c == nil {
+		r.Reason = "no coverage threshold configured"
+		return
+	}
+	path := e.findOut(filepath.Base(c.Report))
+	if path == "" && c.Report != "" {
+		if p := filepath.Join(e.work, c.Report); fileExists(p) {
+			path = p
+		}
+	}
+	if path == "" {
+		r.Status, r.Reason = report.StatusFail, "no coverage report found"
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced; the test job must run and write it", Next: "local-ci explain coverage"}}
+		return
+	}
+	pct, err := report.Coverage(path, c.Format)
+	if err != nil {
+		r.Status, r.Reason = report.StatusFail, err.Error()
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: err.Error()}}
+		return
+	}
+	r.Coverage = &pct
+	fmt.Fprintf(log, "coverage %.2f%% (min %.2f%%) from %s\n", pct, c.Min, path)
+	if pct+1e-9 < c.Min {
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: fmt.Sprintf("coverage %.1f%% is below the %.1f%% threshold; add tests (the threshold is protected)", pct, c.Min), Next: "local-ci explain coverage"}}
+	}
+}
+
+func (e *engine) sbom(ctx context.Context, r *report.JobResult, out string, log *bytes.Buffer) {
+	dest := filepath.Join(out, "sbom.cdx.json")
+	if p, err := LookPath("syft"); err == nil {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, p, "scan", "dir:"+e.work, "-o", "cyclonedx-json="+dest, "-q")
+		// Builtins run offline too: no update check, so the SBOM never waits on the network.
+		cmd.Env = append(os.Environ(), "SYFT_CHECK_FOR_APP_UPDATE=false")
+		var b bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &b, &b
+		if err := cmd.Run(); err != nil {
+			r.Status, r.Reason = report.StatusError, "syft failed"
+			r.Failures = []report.Failure{{Job: r.Name, Check: "sbom", Message: "syft: " + strings.TrimSpace(b.String())}}
+			return
+		}
+		fmt.Fprintf(log, "SBOM written by syft to %s\n", dest)
+		return
+	}
+	comps := builtinComponents(e.work)
+	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "metadata": map[string]any{"tools": []any{map[string]any{"name": "local-ci"}}}, "components": comps}
+	b, _ := json.MarshalIndent(doc, "", "  ")
+	if err := os.WriteFile(dest, b, 0o644); err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	fmt.Fprintf(log, "syft not installed; wrote a lockfile-derived SBOM with %d components (no licence data) to %s\n", len(comps), dest)
+}
+
+// builtinComponents reads go.sum, package-lock.json and composer.lock. It is a
+// fallback; syft (in the local-ci image) covers every ecosystem and licences.
+func builtinComponents(root string) []map[string]any {
+	var out []map[string]any
+	seen := map[string]bool{}
+	add := func(purl, name, ver, lic string) {
+		if seen[purl] {
+			return
+		}
+		seen[purl] = true
+		c := map[string]any{"type": "library", "name": name, "version": ver, "purl": purl}
+		if lic != "" {
+			c["licenses"] = []any{map[string]any{"license": map[string]any{"id": lic}}}
+		}
+		out = append(out, c)
+	}
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == "vendor" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		switch d.Name() {
+		case "go.sum":
+			b, _ := os.ReadFile(p)
+			for _, l := range strings.Split(string(b), "\n") {
+				f := strings.Fields(l)
+				if len(f) == 3 && !strings.HasSuffix(f[1], "/go.mod") {
+					add("pkg:golang/"+f[0]+"@"+f[1], f[0], f[1], "")
+				}
+			}
+		case "package-lock.json":
+			var lock struct {
+				Packages map[string]struct {
+					Version string `json:"version"`
+					License string `json:"license"`
+				} `json:"packages"`
+			}
+			b, _ := os.ReadFile(p)
+			if json.Unmarshal(b, &lock) == nil {
+				for k, v := range lock.Packages {
+					if name := strings.TrimPrefix(k[strings.LastIndex(k, "node_modules/")+1:], "node_modules/"); k != "" && v.Version != "" {
+						add("pkg:npm/"+name+"@"+v.Version, name, v.Version, v.License)
+					}
+				}
+			}
+		case "composer.lock":
+			var lock struct {
+				Packages []struct {
+					Name    string   `json:"name"`
+					Version string   `json:"version"`
+					License []string `json:"license"`
+				} `json:"packages"`
+			}
+			b, _ := os.ReadFile(p)
+			if json.Unmarshal(b, &lock) == nil {
+				for _, pk := range lock.Packages {
+					lic := ""
+					if len(pk.License) > 0 {
+						lic = pk.License[0]
+					}
+					add("pkg:composer/"+pk.Name+"@"+pk.Version, pk.Name, pk.Version, lic)
+				}
+			}
+		}
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i]["purl"].(string) < out[j]["purl"].(string) })
+	if out == nil {
+		out = []map[string]any{}
+	}
+	return out
+}
+
+// deniedLicences are copyleft licences that oblige a network service or product
+// to publish source. A project that is itself AGPL can approve them.
+var deniedLicences = regexp.MustCompile(`(?i)\b(AGPL|SSPL|BUSL|Commons-Clause)`)
+
+func (e *engine) license(r *report.JobResult, log *bytes.Buffer) {
+	found := false
+	for _, n := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "LICENCE"} {
+		if fileExists(filepath.Join(e.work, n)) {
+			found = true
+		}
+	}
+	if !found {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", File: "LICENSE", Message: "the project has no LICENSE file", Next: "local-ci explain license"})
+	}
+	sbom := e.findOut("sbom.cdx.json")
+	if sbom == "" {
+		fmt.Fprintln(log, "no SBOM in this run; dependency licences not checked")
+		return
+	}
+	var doc struct {
+		Components []struct {
+			Name     string `json:"name"`
+			Version  string `json:"version"`
+			Licenses []struct {
+				License struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"license"`
+				Expression string `json:"expression"`
+			} `json:"licenses"`
+		} `json:"components"`
+	}
+	b, _ := os.ReadFile(sbom)
+	_ = json.Unmarshal(b, &doc)
+	checked := 0
+	for _, c := range doc.Components {
+		for _, l := range c.Licenses {
+			checked++
+			id := l.License.ID + l.License.Name + l.Expression
+			if deniedLicences.MatchString(id) {
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", Rule: id, Message: fmt.Sprintf("dependency %s@%s is licensed %s", c.Name, c.Version, id), Next: "local-ci explain license"})
+			}
+		}
+	}
+	fmt.Fprintf(log, "%d components, %d licence entries checked\n", len(doc.Components), checked)
+}
+
+func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
+	if e.ai != nil {
+		st := e.ai.Stats()
+		fmt.Fprintf(log, "ai proxy: %d replayed, %d recorded, %d missing\n", st.Replayed, st.Recorded, len(st.Missing))
+		for _, m := range st.Missing {
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: "missing-recording", Message: "a test called a paid API with no recording: " + m, Next: "local-ci explain egress"})
+		}
+	}
+	if e.proxy == nil {
+		return
+	}
+	for _, ev := range e.proxy.Events("") {
+		job, _ := jobTokens.Load(ev.Job)
+		name, _ := job.(string)
+		fmt.Fprintf(log, "%s %s allowed=%v paid=%v\n", name, ev.Host, ev.Allowed, ev.Paid)
+		if ev.Paid && e.cfg.AI.Egress != "warn" {
+			v := report.Violation{Rule: guard.RulePaidEgress, Message: fmt.Sprintf("job %s tried to reach paid API host %s", name, ev.Host)}
+			e.mu.Lock()
+			e.rec.Guardrails = append(e.rec.Guardrails, v)
+			e.mu.Unlock()
+			if e.cfg.AI.Egress == "fail" {
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: guard.RulePaidEgress, Message: v.Message, Next: "local-ci explain egress"})
+			}
+		}
+	}
+	if len(r.Failures) > 0 {
+		r.Status = report.StatusGuardrail
+	}
+}
+
+// golden compares structured outputs against expected files, validates them
+// against a JSON Schema, and scores them with a rubric. A test writes model
+// outputs to ai.goldens.outputs; this check judges them without calling a model.
+func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
+	g := e.cfg.AI.Goldens
+	if g == nil {
+		r.Reason = "no goldens configured"
+		return
+	}
+	outDir := filepath.Join(e.work, g.Outputs)
+	if alt := e.findOutDir(g.Outputs); alt != "" {
+		outDir = alt
+	}
+	expDir := filepath.Join(e.work, g.Expect)
+	var schema *jsonschema.Schema
+	if g.Schema != "" {
+		c := jsonschema.NewCompiler()
+		s, err := c.Compile(filepath.Join(e.work, g.Schema))
+		if err != nil {
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Schema, Message: "schema does not compile: " + err.Error()})
+			return
+		}
+		schema = s
+	}
+	var rubric Rubric
+	if g.Rubric != "" {
+		b, err := os.ReadFile(filepath.Join(e.work, g.Rubric))
+		if err == nil {
+			err = yaml.Unmarshal(b, &rubric)
+		}
+		if err != nil {
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Rubric, Message: "rubric unreadable: " + err.Error()})
+			return
+		}
+	}
+	exp, _ := filepath.Glob(filepath.Join(expDir, "*"))
+	if len(exp) == 0 {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Expect, Message: "no golden files found; an empty golden set checks nothing"})
+		return
+	}
+	for _, ef := range exp {
+		name := filepath.Base(ef)
+		of := filepath.Join(outDir, name)
+		r.Tests = append(r.Tests, report.TestCase{Name: "golden/" + name, Status: "pass"})
+		ti := len(r.Tests) - 1
+		got, err := os.ReadFile(of)
+		if err != nil {
+			r.Tests[ti].Status = "fail"
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, File: filepath.Join(g.Outputs, name), Message: "output not produced"})
+			continue
+		}
+		want, _ := os.ReadFile(ef)
+		if schema != nil && strings.HasSuffix(name, ".json") {
+			var v any
+			if err := json.Unmarshal(got, &v); err != nil {
+				r.Tests[ti].Status = "fail"
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, Message: "output is not valid JSON: " + err.Error()})
+				continue
+			}
+			if err := schema.Validate(v); err != nil {
+				r.Tests[ti].Status = "fail"
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, Message: "output violates schema: " + firstLineOf(err.Error())})
+				continue
+			}
+		}
+		if len(rubric.Criteria) > 0 {
+			score, missed := rubric.Score(string(got))
+			fmt.Fprintf(log, "%s rubric score %.2f (min %.2f)\n", name, score, rubric.Min)
+			if score+1e-9 < rubric.Min {
+				r.Tests[ti].Status = "fail"
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, Message: fmt.Sprintf("rubric score %.2f below %.2f; missed: %s", score, rubric.Min, strings.Join(missed, ", "))})
+			}
+			continue
+		}
+		if normalize(got) != normalize(want) {
+			r.Tests[ti].Status = "fail"
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, File: filepath.Join(g.Outputs, name), Message: "output differs from golden " + filepath.Join(g.Expect, name)})
+		}
+	}
+}
+
+func (e *engine) findOutDir(rel string) string {
+	var hit string
+	base := filepath.Base(rel)
+	_ = filepath.WalkDir(filepath.Join(e.runDir, "jobs"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == base && hit == "" {
+			hit = p
+		}
+		return nil
+	})
+	return hit
+}
+
+func normalize(b []byte) string {
+	var v any
+	if json.Unmarshal(b, &v) == nil {
+		out, _ := json.Marshal(v)
+		return string(out)
+	}
+	return strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n"))
+}
+
+func firstLineOf(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// Rubric scores free-text model output without a model: weighted regular
+// expressions that must (or must not) match.
+type Rubric struct {
+	Min      float64     `yaml:"min"`
+	Criteria []Criterion `yaml:"criteria"`
+}
+
+// Criterion is one rubric line.
+type Criterion struct {
+	Name    string  `yaml:"name"`
+	Pattern string  `yaml:"pattern"`
+	Absent  bool    `yaml:"absent"`
+	Weight  float64 `yaml:"weight"`
+}
+
+// Score returns the weighted fraction of satisfied criteria (0..1).
+func (rb Rubric) Score(text string) (float64, []string) {
+	var total, got float64
+	var missed []string
+	for _, c := range rb.Criteria {
+		w := c.Weight
+		if w == 0 {
+			w = 1
+		}
+		total += w
+		re, err := regexp.Compile(c.Pattern)
+		ok := err == nil && re.MatchString(text) != c.Absent
+		if ok {
+			got += w
+		} else {
+			missed = append(missed, c.Name)
+		}
+	}
+	if total == 0 {
+		return 1, nil
+	}
+	return got / total, missed
+}
+
+// eval runs the opt-in real-API job. It refuses unless ai.eval.enabled is true in
+// the protected config, and the AI server enforces the request and dollar caps.
+func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, out string, log *bytes.Buffer) {
+	ev := e.cfg.AI.Eval
+	if ev == nil || !ev.Enabled {
+		r.Status, r.Reason = report.StatusSkipped, "ai.eval.enabled is false (a human sets it in .local-ci.yml)"
+		return
+	}
+	s, err := aiproxy.Start("127.0.0.1:0", aiproxy.Options{Mode: "live", Dir: filepath.Join(e.opt.Root, e.cfg.AI.Recordings, "eval"), MaxRequests: ev.MaxRequests, MaxUSD: ev.MaxUSD, PriceInPerM: ev.PricePerMTokIn, PriceOutPerM: ev.PricePerMTokOut})
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	defer s.Close()
+	env := map[string]string{}
+	for k, v := range s.Env("127.0.0.1") {
+		env[k] = v
+	}
+	if len(ev.Secrets) > 0 {
+		vals, err := (&secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}).Resolve(ev.Secrets)
+		if err != nil {
+			r.Status, r.Reason = report.StatusError, err.Error()
+			return
+		}
+		for k, v := range vals {
+			e.masker.Add(v)
+			env[k] = v
+		}
+	}
+	timeout, err := time.ParseDuration(ev.Timeout)
+	if err != nil {
+		timeout = 10 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	mw := e.masker.NewWriter(log)
+	code, err := Host{}.Exec(cctx, Spec{Job: j.Name, Work: e.work, Subdir: j.Dir, Out: out, Script: ev.Run, Env: env, Network: "open", Stdout: mw})
+	_ = mw.Flush()
+	st := s.Stats()
+	e.mu.Lock()
+	e.rec.AISpendUSD += st.SpendUSD
+	e.mu.Unlock()
+	fmt.Fprintf(log, "\neval: %d requests, $%.4f estimated spend, cap: %s\n", st.Forwarded, st.SpendUSD, firstNonEmpty(st.CapHit, "not reached"))
+	switch {
+	case cctx.Err() != nil:
+		r.Status, r.Reason = report.StatusTimeout, "eval exceeded "+timeout.String()
+	case err != nil:
+		r.Status, r.Reason = report.StatusError, err.Error()
+	case code != 0:
+		r.Status, r.Reason = report.StatusFail, fmt.Sprintf("eval exited %d", code)
+		r.Failures = []report.Failure{{Job: r.Name, Check: "eval", Message: "eval script failed; see log", Log: []string{lastLine(log.String())}}}
+	}
+	if st.CapHit != "" {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "eval", Rule: "spend-cap", Message: "eval stopped: " + st.CapHit})
+		r.Status = report.StatusFail
+	}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}

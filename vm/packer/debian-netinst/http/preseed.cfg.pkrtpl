@@ -1,0 +1,24 @@
+# Debian netinst preseed: standard system + SSH server only, one "ci" user.
+d-i debian-installer/locale string en_US.UTF-8
+d-i keyboard-configuration/xkb-keymap select us
+d-i netcfg/get_hostname string local-ci
+d-i netcfg/get_domain string local
+d-i mirror/country string manual
+d-i mirror/http/hostname string deb.debian.org
+d-i mirror/http/directory string /debian
+d-i passwd/root-login boolean false
+d-i passwd/user-fullname string ci
+d-i passwd/username string ci
+d-i passwd/user-password-crypted password ${password_hash}
+d-i partman-auto/method string regular
+d-i partman-auto/choose_recipe select atomic
+d-i partman/confirm boolean true
+d-i partman/confirm_nooverwrite boolean true
+d-i partman-partitioning/confirm_write_new_label boolean true
+d-i partman/choose_partition select finish
+tasksel tasksel/first multiselect standard, ssh-server
+d-i pkgsel/include string sudo curl git ca-certificates
+popularity-contest popularity-contest/participate boolean false
+d-i grub-installer/only_debian boolean true
+d-i preseed/late_command string echo 'ci ALL=(ALL) NOPASSWD:ALL' > /target/etc/sudoers.d/ci
+d-i finish-install/reboot_in_progress note

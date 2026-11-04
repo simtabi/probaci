@@ -1,0 +1,84 @@
+# Architecture
+
+local-ci is five parts around one data model: detectors read a project, the config records what to run, the planner selects jobs, runners execute them in clean environments, and reporters turn results into evidence.
+
+```text
+detect ──> init ──> .local-ci.yml (protected, schema v1)
+                         │
+run ──> plan.Select ──> runner ──┬─ builtins (host, in-process): guardrails, secret-scan, sbom, license, coverage, golden, eval, egress
+                                 ├─ Container: fresh `run --rm` per job (docker | podman | nerdctl)
+                                 ├─ Host: the run snapshot on this machine (inside the local-ci image)
+                                 └─ VMExec: reset to snapshot, start, copy in over SSH, run, copy out
+                         │
+                         └──> report: record.json (signed) · report.json (compact) · junit.xml · results.sarif · summary.txt
+```
+
+Source layout: `src/` is the Go module (`github.com/simtabi/local-ci/src`), `src/cmd/local-ci` is the entry point and every package lives in `src/internal/`.
+
+## Detectors
+
+`internal/detect` walks the project (depth 6, skipping dependency, build and fixture directories) and asks every registered `Detector` about every directory. A detector returns a `Package`: languages, package managers, lockfiles, version files, frameworks, test frameworks, linters, formatters, build commands, backing services, target platforms, LLM SDKs and suggested checks. Detectors that implement `WorkspaceDetector` also report monorepo tooling.
+
+| Detector | Recognises |
+|---|---|
+| node | npm, pnpm, yarn, bun; vitest, jest, mocha, playwright, cypress; eslint, biome, prettier; React, Next, Vue, Svelte, Angular, Express, Nest, Electron, React Native; pnpm/npm/yarn/bun workspaces, Turborepo, Nx, Lerna, Rush |
+| php | Composer, Laravel, Symfony; Pest, PHPUnit; Pint, PHP-CS-Fixer, PHPStan/Larastan; migrations; Composer path repositories |
+| python | pip, uv, poetry, pipenv; pytest; ruff, black, mypy, pyright; Django, FastAPI, Flask, Airflow, dbt |
+| go | modules, `go.work`, `replace => ../x`; gofmt, vet, golangci-lint, govulncheck |
+| rust | Cargo, workspaces; rustfmt, clippy, cargo-audit |
+| jvm | Maven (and `mvnw`), Gradle (and `gradlew`), Kotlin, Spring Boot, Android |
+| dotnet | solutions and projects (a project under a solution is not double-counted) |
+| ruby | Bundler, Rails, RSpec, minitest, RuboCop, bundler-audit |
+| swift | SwiftPM, Xcode projects; iOS/macOS targets flagged as needing macOS |
+| dart | Dart and Flutter |
+| elixir | Mix, Phoenix, Credo, mix_audit |
+| infra | Terraform (fmt, validate, tflint), Helm, Pulumi, Ansible |
+| docker | Dockerfiles: hadolint, trivy, and a warning for any base image not pinned by digest |
+| shell | shellcheck, shfmt |
+
+Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. Adding an ecosystem is [one file and one line](detectors.md).
+
+## Existing CI import: translate, not act
+
+When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): `run:` steps become one script, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
+
+The research for this ([research](research.md#act)) found act v0.2.96 current and maintained, but without OIDC, `timeout-minutes`, `concurrency`, `continue-on-error`, environments or cross-run artifacts, with no VM for macOS or Windows, and needing the host Docker socket. Delegating to act would also put the job outside local-ci's isolation, secret masking, guardrails and reports. So local-ci translates, lists what it could not, and leaves act as something a user may still call from a job of their own.
+
+## Config
+
+`.local-ci.yml` (schema version 1, [reference](configuration.md)) is validated twice: against the JSON Schema in `docs/schema/local-ci.schema.json` (also embedded and printed by `local-ci schema config`), then by strict decoding and cross-field checks (unknown services, undeclared secrets, retries above 1). Its sha256 over the effective config goes into every run record and commit status.
+
+Tiers, guardrails and spending caps exist only in this file. No flag or environment variable relaxes them, and the file is a protected path, so changing them is a diff the guardrails flag and a person has to approve.
+
+## Runners
+
+Every run starts clean:
+
+- **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.local-ci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
+- **Install once per package per run** with `network: registry` (through the egress proxy) and the shared cache lock; checks then run with `network: none` by default.
+- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the snapshot at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
+- **VM.** Reset to the configured snapshot (`prlctl snapshot-switch`, `vmrun revertToSnapshot`, `vagrant snapshot restore`), start, copy the snapshot in over SSH as a tarball, run, copy outputs back, stop.
+- **Host.** Inside the local-ci image, or when configured; only the variables a job declares reach it.
+
+Concurrency: each git worktree has its own `.local-ci/`, every run has a unique ID and directory (`O_EXCL` creation), container and network names carry the run ID, and the shared dependency cache is guarded by a lock file that is broken if stale. Cancelling (Ctrl-C, SIGTERM or MCP cancellation) kills the job's process group or removes its container, and still writes a record with exit code 7.
+
+## Reporters
+
+| Output | Where | For |
+|---|---|---|
+| Run record | `runs/<id>/record.json` | reviewers: config hash, commit, dirty flag, images, every job, every executed test, guardrails, egress, AI spend, record hash, ed25519 signature |
+| Compact agent report | `runs/<id>/report.json`, stdout with `--json` | agents: capped size, file/line/rule/test/message/next |
+| JUnit XML | `runs/<id>/junit.xml` | CI dashboards |
+| SARIF 2.1.0 | `runs/<id>/results.sarif` | editors, code scanning |
+| Coverage | per job, checked by the `coverage` builtin | Go profiles, lcov, Cobertura |
+| Human summary | stdout, `runs/<id>/summary.txt` | people |
+
+Parsers turn tool output into failures: JUnit XML, SARIF, `go test -json`, and a generic `file:line[:col]: message` parser that covers go vet, eslint (unix), ruff (concise), phpstan (raw), shellcheck (gcc), tsc, rubocop (emacs) and most compilers. A failing job with no recognisable lines still yields a failure with the tail of its log, so nothing fails silently. A job whose network access failed (DNS, TLS, refused connections) is reported as an environment error, because fixing code would not help.
+
+## Why the guardrails are diff-based
+
+A weakening is a change, so local-ci compares the working tree with the merge base of the base branch (or HEAD on the base branch), file by file, and checks the test count against the last passing run of the same tier. See [guardrails](guardrails.md).
+
+---
+
+[← Docs index](../README.md#documentation)

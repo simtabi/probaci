@@ -1,0 +1,90 @@
+# simtabi/local-ci
+
+<!-- One badge, not the usual four: local-ci has no registry release yet (binary
+     releases are on hold and it is built from source), and no CI run exists until
+     the repository is published, so a Tests or Static analysis badge would have no target. -->
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> Run a project's full CI locally, in clean containers and VMs, so nothing is pushed until it passes, with a compact, cheat-resistant interface built for AI coding agents.
+
+Works on macOS (Apple Silicon and Intel), Linux and Windows, with Docker, OrbStack, Colima, Podman or Rancher Desktop, and Parallels, VMware or Vagrant for full-OS jobs.
+
+## Install
+
+local-ci is built from source: binary releases are on hold, so there is no download or package-manager channel yet. You need Go (the version `src/go.mod` names), `git` and `make`.
+
+```sh
+git clone https://github.com/simtabi/local-ci ~/src/local-ci
+make -C ~/src/local-ci build      # -> build/local-ci
+install -m 0755 ~/src/local-ci/build/local-ci ~/.local/bin/local-ci
+local-ci doctor
+```
+
+## Quick start guide and usage
+
+### Getting started
+
+In any project, `init` detects the stack and writes `.local-ci.yml`, a devcontainer, a pinned CI Dockerfile and a marked section in `AGENTS.md`/`CLAUDE.md`. Nothing else is required: a container runtime is used when present, and `local-ci doctor` says what is missing and how to fix it.
+
+```sh
+cd ~/code/shop
+local-ci init --hooks          # config, devcontainer, agent docs, git hooks
+local-ci doctor
+```
+
+### Usage
+
+For humans: run the fast tier while editing, the full gate before pushing, and read failures.
+
+```sh
+local-ci run --tier pre-commit     # < 30 s: format, lint, types, secrets, guardrails on changed files
+local-ci run --tier pre-push       # < 10 min: tests, services, build, audit, SBOM, coverage
+local-ci failures                  # what failed last time, without re-running
+```
+
+For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout). The loop is run, read, fix, re-run what failed:
+
+```sh
+local-ci run --tier pre-push --json      # compact report: job, file, line, rule, message, next command
+local-ci explain <job-or-rule> --json    # why the check exists and how to satisfy it
+local-ci run --only-failed --json        # fast retry of just the failures
+claude mcp add local-ci -- local-ci mcp  # or use the MCP tools: detect, run, failures, explain, status, doctor
+```
+
+The full walkthrough is [docs/getting-started.md](docs/getting-started.md); everything else is under [Documentation](#documentation).
+
+## <a name="documentation"></a>Documentation
+
+Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/local-ci/> once the repository is published; until then the pages below are the documentation.
+
+### Guides
+
+- [Installation](docs/installation.md) — build from source, the image, the devcontainer
+- [Getting started](docs/getting-started.md) — two-minute starts for humans and for agents
+- [Configuration](docs/configuration.md) — every `.local-ci.yml` field
+- [Architecture](docs/architecture.md) — detectors, runners, reporters, and why local-ci translates workflows instead of calling act
+- [Agents](docs/agents.md) — JSON contract, MCP server, agent docs and hooks
+- [Guardrails](docs/guardrails.md) — what counts as weakening a check, and human approvals
+- [AI and paid APIs](docs/ai.md) — offline replay, local models, the capped eval job, goldens
+- [Trust after push](docs/trust.md) — commit statuses, the trimmed remote workflow, branch protection, cost
+- [Release](docs/release.md) — how a release is cut (dispatch only)
+
+### Reference
+
+- [Commands and exit codes](docs/tools/commands.md) — every command, flag and exit code
+- [JSON and MCP schemas](docs/tools/schemas.md) — the published schemas in `docs/schema/`
+- [Detector authoring](docs/detectors.md) — add an ecosystem
+- [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
+- [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
+- [Sandbox](docs/sandbox.md) — the agent image as a sandbox
+- [Research](docs/research.md) — the facts checked on 2026-11-04 and what they decided
+- [Troubleshooting](docs/troubleshooting.md)
+- [Limitations](docs/limitations.md) — what local-ci cannot do yet, and what it would take
+
+## Community
+
+Questions and ideas: [issues](https://github.com/simtabi/local-ci/issues). See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

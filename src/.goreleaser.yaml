@@ -1,0 +1,72 @@
+# GoReleaser config. Run from the repository root:
+#   goreleaser release --clean --config src/.goreleaser.yaml
+# Releases are dispatched by hand only (.github/workflows/release.yml); pushing a
+# tag builds nothing. `make snapshot` is the local dry run.
+version: 2
+project_name: local-ci
+dist: build/dist
+
+before:
+  hooks:
+    - go -C src mod verify
+
+builds:
+  - id: local-ci
+    dir: src
+    main: ./cmd/local-ci
+    binary: local-ci
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/simtabi/local-ci/src/internal/version.Version={{ .Version }}
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+
+universal_binaries:
+  - id: local-ci-macos
+    ids: [local-ci]
+    replace: false
+
+archives:
+  - id: bare
+    ids: [local-ci]
+    formats: [binary]
+    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}'
+  - id: archive
+    ids: [local-ci]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}'
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - src: vm/packer/**/*
+        dst: share/local-ci/packer
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+homebrew_casks:
+  - name: local-ci
+    ids: [archive]
+    repository:
+      owner: simtabi
+      name: homebrew-tap
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: https://opensource.simtabi.com/products/simtabi/local-ci
+    description: Run a project's full CI locally, in containers and VMs, before pushing
+    license: MIT
+    skip_upload: auto
+
+release:
+  github:
+    owner: simtabi
+    name: local-ci
+  mode: replace
+
+changelog:
+  disable: true

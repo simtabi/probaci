@@ -1,0 +1,26 @@
+# Limitations
+
+What local-ci cannot do yet, and what it would take.
+
+| Limitation | What it would take |
+|---|---|
+| Container mode was not exercised against a real daemon in the build environment (the sandbox forbids the runtime socket); it is covered by argv and status tests with a fake CLI | an integration test job on a runner with Docker or Podman that runs the fixtures end to end |
+| VM runners and Packer templates were not run against Parallels, VMware or Vagrant; the Windows `autounattend.xml` has a placeholder password and the macOS `parallels-ipsw` fields are unvalidated | a Mac with Parallels Pro and a Linux/Windows host with Workstation Pro to build each template once, render the Windows password with `templatefile()`, and record working snapshots |
+| Seven tests (egress proxy, AI replay/record/caps, LLM fixture run, status HTTP) skip where binding a local port is forbidden, as in the build sandbox | run them where local binding is allowed (`sandbox.network.allowLocalBinding: true`, or CI) |
+| The egress proxy is advisory for programs that ignore `HTTP(S)_PROXY` on a bridged container network; only `network: none` and the sandbox's internal network are hard boundaries | a per-run internal network with the proxy as the only gateway for `network: registry` jobs, as the sandbox launcher already does |
+| AI replay only works through base-URL variables; an SDK or client with a hard-coded URL bypasses it (the egress guard still blocks and fails the run) | a TLS-intercepting proxy with a per-run CA, or SDK-specific shims |
+| Local-model mode forwards OpenAI-compatible APIs only | request/response translation for the Anthropic and Gemini APIs |
+| GitHub workflow import ignores `if:` conditions, takes the first matrix value, and does not inline local composite actions or reusable workflows | an expression evaluator and recursive import |
+| `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
+| Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
+| Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
+| The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
+| `status post` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
+| The Homebrew cask, binaries and image are configured and validated (`goreleaser check`) but not published; the init-generated Dockerfile refers to `ghcr.io/simtabi/local-ci:tools` by tag until it is | an approved release; then pin the image by digest in `DefaultImages` |
+| Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
+| Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
+| macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |
+
+---
+
+[← Docs index](../README.md#documentation)

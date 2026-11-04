@@ -1,0 +1,22 @@
+version: 1
+runner:
+  isolation: host
+coverage:
+  min: 80
+  report: coverage.out
+  format: go
+guardrails:
+  base_branch: main
+jobs:
+  - name: test
+    kind: test
+    tiers: [pre-push]
+    run: go test ./...
+  - name: lint
+    kind: lint
+    tiers: [pre-commit, pre-push]
+    run: go vet ./...
+  - name: guardrails
+    kind: guardrail
+    tiers: [pre-commit, pre-push]
+    builtin: guardrails

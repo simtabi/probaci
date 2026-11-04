@@ -1,0 +1,931 @@
+package runner
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/aiproxy"
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/egress"
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/guard"
+	"github.com/simtabi/local-ci/src/internal/plan"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/local-ci/src/internal/version"
+)
+
+// Progress is reported after every job.
+type Progress struct {
+	Done    int    `json:"done"`
+	Total   int    `json:"total"`
+	Job     string `json:"job"`
+	Status  string `json:"status"`
+	Message string `json:"message,omitempty"`
+}
+
+// Options configure one run.
+type Options struct {
+	Root           string
+	Config         *config.Config
+	Request        plan.Request
+	Staged         bool // pre-commit: run against the git index only
+	MaxReportBytes int
+	Progress       func(Progress)
+	Executor       Executor // overrides isolation (tests)
+	SigningDir     string   // where the ed25519 key lives; "" = user config dir
+	NoSign         bool
+	CacheDir       string // shared dependency caches; "" = user cache dir
+}
+
+// Result is a finished run.
+type Result struct {
+	Record *report.Record
+	Agent  report.AgentReport
+	Code   exitcode.Code
+}
+
+type engine struct {
+	opt      Options
+	cfg      *config.Config
+	st       *store.Store
+	rec      *report.Record
+	runDir   string
+	work     string
+	exec     Executor
+	execErr  error
+	masker   *secrets.Masker
+	proxy    *egress.Proxy
+	ai       *aiproxy.Server
+	hostAddr string
+	network  string // per-run internal network when services run
+	svcPass  string
+	mu       sync.Mutex
+	results  map[string]*report.JobResult
+	installs map[string]*installResult
+	instMu   sync.Mutex
+}
+
+type installResult struct {
+	once sync.Once
+	ok   bool
+	log  string
+	msg  string
+	env  bool
+}
+
+// Run executes a run end to end. It returns an error only for problems that
+// prevent a record from being written; a failing check is a normal Result.
+func Run(ctx context.Context, opt Options) (*Result, error) {
+	cfg := opt.Config
+	st := store.New(opt.Root)
+	id := store.NewRunID()
+	dir, err := st.Create(id)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Environment, "%v", err)
+	}
+	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}}
+	started := time.Now()
+	e.rec = &report.Record{
+		RecordVersion: version.RecordVersion, ID: id, Tool: version.Version, Project: cfg.Project, Root: opt.Root,
+		Tier: opt.Request.Tier, ConfigHash: cfg.Hash(), Started: started.UTC().Format(time.RFC3339), Dir: dir,
+		Host: report.Host{OS: runtime.GOOS, Arch: runtime.GOARCH}, Images: map[string]string{},
+	}
+	if gitx.IsRepo(opt.Root) {
+		e.rec.Commit = gitx.HEAD(opt.Root)
+		e.rec.Branch = gitx.Branch(opt.Root)
+		e.rec.Dirty = gitx.Dirty(opt.Root)
+		if e.rec.Branch != cfg.Guardrails.BaseBranch {
+			e.rec.BaseCommit = gitx.MergeBase(opt.Root, cfg.Guardrails.BaseBranch)
+		}
+	}
+	req := opt.Request
+	if req.ChangedOnly && req.Changed == nil {
+		if opt.Staged {
+			req.Changed, _ = gitx.Staged(opt.Root)
+		} else {
+			req.Changed, _ = gitx.Changed(opt.Root, e.rec.BaseCommit)
+		}
+	}
+	e.opt.Request = req
+	items, err := plan.Select(cfg, req)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Usage, "%v", err)
+	}
+	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
+
+	budget := cfg.TierBudget(req.Tier)
+	rctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	if _, err := Snapshot(opt.Root, e.work, opt.Staged); err != nil {
+		return nil, exitcode.New(exitcode.Environment, "snapshot: %v", err)
+	}
+	e.pickExecutor(items)
+	if err := e.startServers(items); err != nil {
+		return nil, exitcode.New(exitcode.Environment, "%v", err)
+	}
+	defer e.stopServers()
+
+	var pre, cmds, post []config.Job
+	for _, it := range items {
+		if it.Skip {
+			e.results[it.Job.Name] = &report.JobResult{Name: it.Job.Name, Kind: it.Job.Kind, Dir: it.Job.Dir, Status: report.StatusSkipped, Reason: it.Reason, Runner: "-"}
+			continue
+		}
+		switch it.Job.Builtin {
+		case "guardrails", "secret-scan":
+			pre = append(pre, it.Job)
+		case "":
+			cmds = append(cmds, it.Job)
+		default:
+			post = append(post, it.Job)
+		}
+	}
+	sort.SliceStable(post, func(i, j int) bool { return postRank(post[i].Builtin) < postRank(post[j].Builtin) })
+	total := len(pre) + len(cmds) + len(post)
+	done := 0
+	report1 := func(r *report.JobResult) {
+		e.mu.Lock()
+		done++
+		d := done
+		e.mu.Unlock()
+		if opt.Progress != nil {
+			opt.Progress(Progress{Done: d, Total: total, Job: r.Name, Status: r.Status, Message: r.Reason})
+		}
+	}
+	for _, j := range pre {
+		r := e.builtin(rctx, j)
+		e.store(r)
+		report1(r)
+	}
+	if len(cmds) > 0 {
+		e.startServices(rctx, cmds)
+		par := cfg.Runner.Parallel
+		if par < 1 {
+			par = 1
+		}
+		sem := make(chan struct{}, par)
+		var wg sync.WaitGroup
+		for _, j := range cmds {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(j config.Job) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				r := e.job(rctx, j)
+				e.store(r)
+				report1(r)
+			}(j)
+		}
+		wg.Wait()
+		e.stopServices()
+	}
+	for _, j := range post {
+		r := e.builtin(rctx, j)
+		e.store(r)
+		report1(r)
+	}
+
+	// Assemble the record in config order.
+	for _, j := range cfg.Jobs {
+		if r, ok := e.results[j.Name]; ok {
+			e.rec.Jobs = append(e.rec.Jobs, *r)
+		}
+	}
+	e.rec.TestsExecuted = report.TestsExecuted(e.rec.Jobs)
+	e.rec.TestCount = len(e.rec.TestsExecuted)
+	for _, j := range e.rec.Jobs {
+		if j.Status == report.StatusFlaky {
+			e.rec.Flaky = append(e.rec.Flaky, j.Name)
+		}
+		for _, t := range j.FlakyTests {
+			e.rec.Flaky = append(e.rec.Flaky, j.Name+"::"+t)
+		}
+	}
+	if e.proxy != nil {
+		for _, ev := range e.proxy.Events("") {
+			if name, ok := jobTokens.Load(ev.Job); ok {
+				ev.Job = name.(string)
+			} else {
+				ev.Job = "install"
+			}
+			e.rec.Egress = append(e.rec.Egress, ev)
+		}
+	}
+	if e.ai != nil {
+		e.rec.AISpendUSD = e.ai.Stats().SpendUSD
+	}
+	// Test-count regression against the last passing run of this tier.
+	if !e.rec.Selection.Partial {
+		if prev := e.lastPassing(); prev != nil {
+			e.rec.Guardrails = append(e.rec.Guardrails, guard.CompareTests(prev, e.rec, cfg.Guardrails.MaxTestDrop)...)
+		}
+	}
+	code := e.exitCode(rctx, ctx)
+	finished := time.Now()
+	e.rec.Finished = finished.UTC().Format(time.RFC3339)
+	e.rec.DurationMS = finished.Sub(started).Milliseconds()
+	e.rec.ExitCode, e.rec.ExitName = int(code), code.Name()
+	e.rec.Status = map[bool]string{true: "pass", false: "fail"}[code == exitcode.Pass]
+
+	if !opt.NoSign {
+		sd := firstNonEmpty(opt.SigningDir, os.Getenv("LOCAL_CI_CONFIG_DIR"))
+		if sd == "" {
+			if d, err := os.UserConfigDir(); err == nil {
+				sd = filepath.Join(d, "local-ci")
+			}
+		}
+		if sd != "" {
+			if key, err := report.SigningKey(sd); err == nil {
+				report.Finalize(e.rec, key)
+			} else {
+				report.Finalize(e.rec, nil)
+			}
+		}
+	} else {
+		report.Finalize(e.rec, nil)
+	}
+	agent := report.Compact(e.rec, opt.MaxReportBytes)
+	if err := e.write(agent); err != nil {
+		return nil, exitcode.New(exitcode.Environment, "write run record: %v", err)
+	}
+	// The snapshot is evidence only while the run is fresh; drop it to save disk.
+	_ = os.RemoveAll(e.work)
+	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
+}
+
+func capList(l []string, n int) []string {
+	if len(l) > n {
+		return append(append([]string{}, l[:n]...), fmt.Sprintf("... %d more", len(l)-n))
+	}
+	return l
+}
+
+func postRank(b string) int {
+	return map[string]int{"sbom": 0, "license": 1, "coverage": 2, "golden": 3, "eval": 4, "egress": 9}[b]
+}
+
+func (e *engine) store(r *report.JobResult) {
+	e.mu.Lock()
+	e.results[r.Name] = r
+	e.mu.Unlock()
+}
+
+func (e *engine) lastPassing() *report.Record {
+	for _, branch := range []string{e.cfg.Guardrails.BaseBranch, e.rec.Branch} {
+		if id := e.st.LastPassing(e.rec.Tier, branch); id != "" {
+			var r report.Record
+			if store.ReadJSON(filepath.Join(e.st.RunDir(id), "record.json"), &r) == nil {
+				return &r
+			}
+		}
+	}
+	return nil
+}
+
+func (e *engine) pickExecutor(items []plan.Item) {
+	if e.opt.Executor != nil {
+		e.exec = e.opt.Executor
+		e.rec.Host.Runtime = e.exec.Name()
+		return
+	}
+	iso := e.cfg.Runner.Isolation
+	// Inside local-ci's own image the image is the sandbox, and there is no
+	// container runtime to nest into. The override is honoured only there.
+	if os.Getenv("LOCAL_CI_ISOLATION") == "host" && insideContainer() {
+		iso = "host"
+	}
+	switch iso {
+	case "host":
+		e.exec = Host{}
+	default:
+		bin, err := DetectRuntime(e.cfg.Runner.Runtime)
+		if err != nil {
+			e.execErr = err
+			return
+		}
+		e.exec = Container{Bin: bin}
+	}
+	e.rec.Host.Runtime = e.exec.Name()
+}
+
+func (e *engine) inContainer() bool {
+	_, ok := e.exec.(Container)
+	return ok
+}
+
+func (e *engine) startServers(items []plan.Item) error {
+	needProxy := false
+	for _, it := range items {
+		if !it.Skip && it.Job.Network == "registry" {
+			needProxy = true
+		}
+	}
+	listen := "127.0.0.1:0"
+	e.hostAddr = "127.0.0.1"
+	if e.inContainer() {
+		// Containers reach the host through host.docker.internal, which is not the
+		// loopback interface; the proxy authenticates every request by job token.
+		listen = "0.0.0.0:0"
+		e.hostAddr = "host.docker.internal"
+	}
+	if needProxy {
+		p, err := egress.Start(listen)
+		switch {
+		case err == nil:
+			e.proxy = p
+		case e.inContainer():
+			return fmt.Errorf("egress proxy: %w", err)
+		}
+		// On the host runner the proxy is advisory (a host process can ignore proxy
+		// variables), so a host that forbids listening runs without it.
+	}
+	if !e.cfg.AIDeclared() {
+		return nil
+	}
+	ai := e.cfg.AI
+	opt := aiproxy.Options{Mode: ai.Mode, Record: ai.Record, Dir: filepath.Join(e.opt.Root, ai.Recordings)}
+	if ai.LocalModel != nil {
+		opt.LocalModel = ai.LocalModel.Model
+		opt.LocalURL = ai.LocalModel.URL
+		if opt.LocalURL == "" {
+			opt.LocalURL = "http://127.0.0.1:11434/v1" // Ollama's OpenAI-compatible endpoint
+			if ai.LocalModel.Backend == "llamacpp" {
+				opt.LocalURL = "http://127.0.0.1:8080/v1"
+			}
+		}
+	}
+	if opt.Mode == "live" {
+		opt.Mode = "offline" // live is only ever enabled inside the eval builtin
+	}
+	s, err := aiproxy.Start(listen, opt)
+	if err != nil {
+		return fmt.Errorf("ai proxy: %w", err)
+	}
+	e.ai = s
+	return nil
+}
+
+func (e *engine) stopServers() {
+	if e.proxy != nil {
+		_ = e.proxy.Close()
+	}
+	if e.ai != nil {
+		_ = e.ai.Close()
+	}
+}
+
+func token() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// cacheRoot is shared across runs; installs that write to it hold its lock.
+func (e *engine) cacheRoot() string {
+	if d := firstNonEmpty(e.opt.CacheDir, os.Getenv("LOCAL_CI_CACHE_DIR")); d != "" {
+		return d
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(d, "local-ci")
+	}
+	return ""
+}
+
+func (e *engine) jobDirs(name string) (log, out string, err error) {
+	base := filepath.Join(e.runDir, "jobs", store.Slug(name))
+	out = filepath.Join(base, "out")
+	if err = os.MkdirAll(out, 0o755); err != nil {
+		return "", "", err
+	}
+	return filepath.Join(base, "log.txt"), out, nil
+}
+
+// job runs one command job with at most one retry.
+func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
+	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.cfg.Image(j), Platform: j.Platform}
+	if j.Platform != "" && !strings.HasSuffix(j.Platform, "/"+runtime.GOARCH) {
+		r.Emulated = true
+	}
+	ex := e.exec
+	var vmCfg *config.VM
+	if j.VM != "" {
+		v := e.cfg.VMs[j.VM]
+		vmCfg = &v
+		ex = VMExec{}
+	}
+	if ex == nil {
+		r.Status, r.Runner, r.Reason = report.StatusError, "-", e.execErr.Error()
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.execErr.Error(), Next: "local-ci doctor"}}
+		return r
+	}
+	r.Runner = ex.Name()
+	if !e.inContainer() && vmCfg == nil {
+		r.Image = ""
+	} else if vmCfg == nil {
+		e.mu.Lock()
+		e.rec.Images[j.Name] = r.Image
+		e.mu.Unlock()
+	}
+	logPath, out, err := e.jobDirs(j.Name)
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return r
+	}
+	r.LogPath, r.OutDir = logPath, out
+	if j.Install != "" && vmCfg == nil {
+		if ok, msg, env := e.install(ctx, j); !ok {
+			r.Status = report.StatusFail
+			if env {
+				r.Status = report.StatusError
+			}
+			r.Reason = "dependency install failed"
+			r.Failures = []report.Failure{{Job: j.Name, Check: "install", Message: msg, Next: "local-ci explain install"}}
+			return r
+		}
+	}
+	env, err := e.jobEnv(j)
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "local-ci explain secrets"}}
+		return r
+	}
+	start := time.Now()
+	attempts := 0
+	var firstFailTests map[string]bool
+	for {
+		attempts++
+		code, parsed, status, reason := e.attempt(ctx, ex, j, env, vmCfg, logPath, out, attempts)
+		r.ExitCode, r.Status, r.Reason = code, status, reason
+		r.Failures, r.Tests = parsed.Failures, parsed.Tests
+		if status == report.StatusFail && attempts == 1 && j.Retries > 0 && ctx.Err() == nil {
+			firstFailTests = failedTests(parsed)
+			continue
+		}
+		if attempts == 2 && status == report.StatusPass {
+			r.Status = report.StatusFlaky
+			r.Reason = "failed on the first attempt, passed on the retry"
+			for t := range firstFailTests {
+				r.FlakyTests = append(r.FlakyTests, t)
+			}
+			sort.Strings(r.FlakyTests)
+		}
+		break
+	}
+	r.Attempts = attempts
+	r.DurationMS = time.Since(start).Milliseconds()
+	return r
+}
+
+func failedTests(p report.Parsed) map[string]bool {
+	m := map[string]bool{}
+	for _, t := range p.Tests {
+		if t.Status == "fail" {
+			m[t.Name] = true
+		}
+	}
+	return m
+}
+
+func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map[string]string, vmCfg *config.VM, logPath, out string, n int) (int, report.Parsed, string, string) {
+	if n > 1 {
+		_ = os.RemoveAll(out)
+		_ = os.MkdirAll(out, 0o755)
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return -1, report.Parsed{}, report.StatusError, err.Error()
+	}
+	if n > 1 {
+		fmt.Fprintf(f, "\n----- local-ci: retry (attempt %d) -----\n", n)
+	}
+	mw := e.masker.NewWriter(f)
+	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
+	defer cancel()
+	script := j.Run
+	if j.Tool != "" {
+		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
+	}
+	outPath := out
+	if e.inContainer() && vmCfg == nil {
+		outPath = "/out"
+	}
+	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out,
+		Script: strings.ReplaceAll(script, "$LOCAL_CI_OUT", outPath), Env: env, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
+	if e.inContainer() && vmCfg == nil {
+		spec.Caches = e.cacheRoot()
+	}
+	if spec.Network == "registry" && e.proxy != nil {
+		tok := token()
+		e.proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
+		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(e.proxy.Addr())
+		e.tagJob(tok, j.Name)
+	}
+	if j.Network == "open" && e.proxy != nil {
+		spec.Network = "open"
+	}
+	code, err := ex.Exec(jctx, spec)
+	_ = mw.Flush()
+	f.Close()
+	logBytes, _ := os.ReadFile(logPath)
+	logText := report.StripANSI(string(logBytes))
+	if n > 1 {
+		if i := strings.LastIndex(logText, "----- local-ci: retry"); i >= 0 {
+			logText = logText[i:]
+		}
+	}
+	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText,
+		JUnit: report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}),
+		SARIF: report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)})}
+	switch {
+	case errors.Is(jctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
+		p := report.Parse(j.Parser, in, true)
+		p.Failures = append([]report.Failure{{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .local-ci.yml (a human edit)"}}, p.Failures...)
+		return -1, p, report.StatusTimeout, "timed out"
+	case ctx.Err() != nil:
+		return -1, report.Parsed{}, report.StatusCancelled, "run cancelled or tier budget exhausted"
+	case err != nil:
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "local-ci doctor"}}}, report.StatusError, err.Error()
+	case code == 127:
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "command or tool not found: " + lastLine(logText), Next: "local-ci doctor; install the tool in the image, or set image:"}}}, report.StatusError, "tool not found"
+	}
+	failed := code != 0
+	p := report.Parse(j.Parser, in, failed)
+	for i := range p.Failures {
+		p.Failures[i].Message = e.masker.String(p.Failures[i].Message)
+		for k := range p.Failures[i].Log {
+			p.Failures[i].Log[k] = e.masker.String(p.Failures[i].Log[k])
+		}
+	}
+	if failed && j.Network != "" && j.Network != "none" && networkFailure(logText) {
+		// The job could not reach the network it was allowed; fixing code will not help.
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "network unreachable: " + networkLine(logText), Next: "local-ci doctor; check the proxy, DNS and certificates"}}}, report.StatusError, "network unreachable"
+	}
+	if failed {
+		return code, p, report.StatusFail, fmt.Sprintf("exit %d", code)
+	}
+	// A test job whose JUnit report shows failures fails even if the command
+	// exited 0 (some runners swallow failures).
+	for _, t := range p.Tests {
+		if t.Status == "fail" {
+			return code, p, report.StatusFail, "report lists failed tests"
+		}
+	}
+	p.Failures = nil
+	return code, p, report.StatusPass, ""
+}
+
+var jobTokens sync.Map
+
+func (e *engine) tagJob(tok, job string) { jobTokens.Store(tok, job) }
+
+func portOf(addr string) string {
+	if i := strings.LastIndex(addr, ":"); i >= 0 {
+		return addr[i+1:]
+	}
+	return addr
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}
+
+func (e *engine) networkFor(j config.Job) string {
+	if len(j.Services) > 0 && e.network != "" {
+		return "internal:" + e.network
+	}
+	switch j.Network {
+	case "registry", "open":
+		// Without a proxy (a host that forbids listening) a host-runner job uses
+		// the host's own route; containers never get here without one.
+		return "registry"
+	}
+	return "none"
+}
+
+func (e *engine) jobEnv(j config.Job) (map[string]string, error) {
+	env := map[string]string{}
+	for k, v := range j.Env {
+		env[k] = v
+	}
+	if e.ai != nil {
+		for k, v := range e.ai.Env(e.hostAddr) {
+			env[k] = v
+		}
+	}
+	if len(j.Services) > 0 {
+		env["LOCAL_CI_SERVICE_PASSWORD"] = e.servicePassword()
+		for _, s := range j.Services {
+			env[strings.ToUpper(s)+"_HOST"] = s
+		}
+	}
+	if len(j.Secrets) > 0 {
+		res := &secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}
+		vals, err := res.Resolve(j.Secrets)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range vals {
+			e.masker.Add(v)
+			env[k] = v
+		}
+	}
+	return env, nil
+}
+
+func (e *engine) servicePassword() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.svcPass == "" {
+		e.svcPass = token()
+		e.masker.Add(e.svcPass)
+	}
+	return e.svcPass
+}
+
+// install runs a package's dependency install once per run, with registry
+// network, holding the shared cache lock so concurrent runs do not corrupt it.
+func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string, env bool) {
+	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
+	e.instMu.Lock()
+	ir := e.installs[key]
+	if ir == nil {
+		ir = &installResult{}
+		e.installs[key] = ir
+	}
+	e.instMu.Unlock()
+	ir.once.Do(func() {
+		name := "_install:" + firstNonEmpty(j.Dir, "root") + ":" + strings.Fields(j.Install)[0]
+		logPath, out, err := e.jobDirs(name)
+		if err != nil {
+			ir.msg, ir.env = err.Error(), true
+			return
+		}
+		ir.log = logPath
+		cache := e.cacheRoot()
+		var lock *store.Lock
+		if cache != "" {
+			_ = os.MkdirAll(cache, 0o755)
+			lock, err = store.AcquireFile(filepath.Join(cache, ".lock-"+store.Slug(e.cfg.Image(j))), 15*time.Minute, 2*time.Hour)
+			if err != nil {
+				ir.msg, ir.env = err.Error(), true
+				return
+			}
+			defer lock.Release()
+		}
+		f, err := os.Create(logPath)
+		if err != nil {
+			ir.msg, ir.env = err.Error(), true
+			return
+		}
+		mw := e.masker.NewWriter(f)
+		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		if e.inContainer() {
+			spec.Caches = cache
+		}
+		if e.proxy == nil {
+			p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()])
+			if err == nil {
+				e.mu.Lock()
+				if e.proxy == nil {
+					e.proxy = p
+				} else {
+					_ = p.Close()
+				}
+				e.mu.Unlock()
+			}
+		}
+		if e.proxy != nil {
+			tok := token()
+			e.proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
+			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(e.proxy.Addr())
+		}
+		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
+		defer cancel()
+		code, err := e.exec.Exec(ictx, spec)
+		_ = mw.Flush()
+		f.Close()
+		switch {
+		case err != nil:
+			ir.msg, ir.env = err.Error(), IsEnvironment(err)
+		case code == 127:
+			ir.msg, ir.env = "package manager not found in the image: "+strings.Fields(j.Install)[0], true
+		case code != 0:
+			b, _ := os.ReadFile(logPath)
+			ir.msg = fmt.Sprintf("`%s` exited %d: %s (log: %s)", j.Install, code, lastLine(report.StripANSI(string(b))), logPath)
+		default:
+			ir.ok = true
+		}
+	})
+	return ir.ok, ir.msg, ir.env
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// ---------- services ----------
+
+var readiness = map[string][]string{
+	"postgres": {"pg_isready", "-U", "postgres"},
+	"mysql":    {"mysqladmin", "ping", "-h", "127.0.0.1", "--silent"},
+	"redis":    {"redis-cli", "ping"},
+	"mongo":    {"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"},
+}
+
+func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
+	c, ok := e.exec.(Container)
+	if !ok {
+		return
+	}
+	need := map[string]bool{}
+	for _, j := range jobs {
+		for _, s := range j.Services {
+			need[s] = true
+		}
+	}
+	if len(need) == 0 {
+		return
+	}
+	run := c.Run
+	if run == nil {
+		run = defaultCLI
+	}
+	net := "lci-" + strings.ToLower(e.rec.ID)
+	if code, _ := run(ctx, io.Discard, c.Bin, "network", "create", "--internal", net); code != 0 {
+		return
+	}
+	e.network = net
+	pass := e.servicePassword()
+	for s := range need {
+		svc, ok := e.cfg.Services[s]
+		if !ok {
+			svc = config.ServiceImages[s]
+		}
+		args := []string{"run", "-d", "--rm", "--name", net + "-svc-" + s, "--label", "local-ci.run=" + e.rec.ID, "--network", net, "--network-alias", s}
+		if svc.Tmpfs != "" {
+			args = append(args, "--tmpfs", svc.Tmpfs)
+		}
+		for _, kv := range sortedEnv(svc.Env) {
+			args = append(args, "-e", strings.ReplaceAll(kv, "$LOCAL_CI_SERVICE_PASSWORD", pass))
+		}
+		args = append(args, svc.Image)
+		_, _ = run(ctx, io.Discard, c.Bin, args...)
+	}
+	for s := range need {
+		probe, ok := readiness[s]
+		if !ok {
+			continue
+		}
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) && ctx.Err() == nil {
+			code, _ := run(ctx, io.Discard, c.Bin, append([]string{"exec", net + "-svc-" + s}, probe...)...)
+			if code == 0 {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (e *engine) stopServices() {
+	c, ok := e.exec.(Container)
+	if !ok || e.network == "" {
+		return
+	}
+	run := c.Run
+	if run == nil {
+		run = defaultCLI
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var out strings.Builder
+	_, _ = run(ctx, &out, c.Bin, "ps", "-q", "--filter", "label=local-ci.run="+e.rec.ID)
+	for _, id := range strings.Fields(out.String()) {
+		_, _ = run(ctx, io.Discard, c.Bin, "rm", "-f", id)
+	}
+	_, _ = run(ctx, io.Discard, c.Bin, "network", "rm", e.network)
+}
+
+// ---------- verdict and output ----------
+
+func (e *engine) exitCode(rctx, parent context.Context) exitcode.Code {
+	var codes []exitcode.Code
+	for _, v := range e.rec.Guardrails {
+		if !v.Approved {
+			codes = append(codes, exitcode.Guardrail)
+		}
+	}
+	for _, j := range e.rec.Jobs {
+		switch j.Status {
+		case report.StatusFail:
+			codes = append(codes, exitcode.CheckFailed)
+		case report.StatusError:
+			codes = append(codes, exitcode.Environment)
+		case report.StatusTimeout:
+			codes = append(codes, exitcode.Timeout)
+		case report.StatusGuardrail:
+			codes = append(codes, exitcode.Guardrail)
+		case report.StatusCancelled:
+			if errors.Is(rctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+				codes = append(codes, exitcode.Timeout)
+			} else {
+				codes = append(codes, exitcode.Cancelled)
+			}
+		}
+	}
+	if parent.Err() != nil {
+		codes = append(codes, exitcode.Cancelled)
+	}
+	return exitcode.Worst(codes...)
+}
+
+func (e *engine) write(agent report.AgentReport) error {
+	if err := store.WriteJSON(filepath.Join(e.runDir, "record.json"), e.rec); err != nil {
+		return err
+	}
+	if err := store.WriteJSON(filepath.Join(e.runDir, "report.json"), agent); err != nil {
+		return err
+	}
+	if err := report.JUnit(filepath.Join(e.runDir, "junit.xml"), e.rec); err != nil {
+		return err
+	}
+	if err := report.SARIF(filepath.Join(e.runDir, "results.sarif"), e.rec, version.Version); err != nil {
+		return err
+	}
+	var sb strings.Builder
+	report.Human(&sb, e.rec, func(_, s string) string { return s })
+	if err := os.WriteFile(filepath.Join(e.runDir, "summary.txt"), []byte(sb.String()), 0o644); err != nil {
+		return err
+	}
+	if err := e.st.SetLast(e.rec.ID); err != nil {
+		return err
+	}
+	if e.rec.ExitCode == 0 && !e.rec.Selection.Partial && e.rec.Branch != "" {
+		return e.st.SetLastPassing(e.rec.Tier, e.rec.Branch, e.rec.ID)
+	}
+	return nil
+}
+
+// LookPath is a seam for builtins that shell out to optional scanners.
+var LookPath = exec.LookPath
+
+func insideContainer() bool {
+	for _, p := range []string{"/.dockerenv", "/run/.containerenv"} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// networkErrors are transport failures, not check results. Matched only on jobs
+// that were granted network access, and only against the last lines of the log.
+var networkErrors = []string{"x509: ", "no such host", "connection refused", "network is unreachable", "i/o timeout", "TLS handshake timeout", "Could not resolve host", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "Temporary failure in name resolution", "local-ci egress blocked"}
+
+func networkFailure(log string) bool { return networkLine(log) != "" }
+
+func networkLine(log string) string {
+	lines := strings.Split(strings.TrimSpace(log), "\n")
+	if len(lines) > 15 {
+		lines = lines[len(lines)-15:]
+	}
+	for _, l := range lines {
+		for _, m := range networkErrors {
+			if strings.Contains(l, m) {
+				if len(l) > 200 {
+					l = l[:200]
+				}
+				return strings.TrimSpace(l)
+			}
+		}
+	}
+	return ""
+}

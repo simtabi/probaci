@@ -1,0 +1,22 @@
+# os / editor / tooling
+.DS_Store
+*.swp
+.idea/
+.vscode/
+.claude/
+
+# build output: only the release matrix is tracked
+/build/*
+!/build/targets.txt
+**/build/dist/
+
+# Go
+*.test
+/vendor/
+
+# local-ci run state (recordings, approvals and the Dockerfile are tracked)
+/.local-ci/runs/
+/.local-ci/last
+/.local-ci/passing/
+/.local-ci/locks/
+/.local-ci/hook-state
