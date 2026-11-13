@@ -1,5 +1,5 @@
 # docker buildx bake -f image/docker-bake.hcl            # build all variants locally
-# docker buildx bake -f image/docker-bake.hcl --push     # publish (only on an approved release)
+# docker buildx bake -f image/docker-bake.hcl --push     # publish (frozen: releases publish no image)
 variable "REGISTRY" { default = "ghcr.io/simtabi/local-ci" }
 variable "VERSION"  { default = "dev" }
 

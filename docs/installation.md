@@ -2,6 +2,14 @@
 
 local-ci is one static Go binary with no runtime dependency.
 
+## Download
+
+Each release on [GitHub](https://github.com/simtabi/local-ci/releases) carries `local-ci_<os>_<arch>` (`.exe` on Windows) and a `.tar.gz` (`.zip` on Windows) per platform, `local-ci_macos_universal` for Apple Silicon and Intel, and `checksums.txt`. None has been published yet. Check a download before running it:
+
+```sh
+cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
+```
+
 ## From source
 
 ```sh
@@ -10,7 +18,7 @@ make -C ~/src/local-ci build
 install -m 0755 ~/src/local-ci/build/local-ci ~/.local/bin/local-ci
 ```
 
-Pin a version by checking out a tag before building. Binary releases, the Homebrew cask and the published image are on hold (see [release](release.md)); the configuration for them exists and is tested, but nothing is published yet.
+Pin a version by checking out a tag before building. Binaries are published on the GitHub release and nowhere else (see [release](release.md)): the Homebrew cask and the `ghcr.io` image that were configured are frozen and never published.
 
 ## What else to install
 
@@ -31,6 +39,8 @@ Pin a version by checking out a tag before building. Binary releases, the Homebr
 ```sh
 docker buildx bake -f image/docker-bake.hcl
 ```
+
+The image is built locally; a release does not publish it to `ghcr.io`.
 
 Inside the image jobs run on its host runner (`LOCAL_CI_ISOLATION=host` is honoured only inside a container): the image is the sandbox. See [sandbox](sandbox.md).
 

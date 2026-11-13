@@ -1,6 +1,6 @@
 # Release
 
-Tag-driven, and on hold. A `vX.Y.Z` tag records a version; binaries, the Homebrew cask and the multi-arch image are built from it only when dispatched by hand with a confirmation. Until binary releases are approved, local-ci is built from source.
+Tag-driven. Pushing a `vX.Y.Z` tag builds local-ci's binaries and publishes them as GitHub release assets, and nowhere else: no Homebrew, Scoop, Winget, image or `go install` path. The Homebrew cask and the multi-arch image push this repository used to configure are frozen; neither was ever published.
 
 ## Two tags per release
 
@@ -9,21 +9,26 @@ Tag-driven, and on hold. A `vX.Y.Z` tag records a version; binaries, the Homebre
 | `vX.Y.Z` | GoReleaser, `git describe`, people | the release |
 | `src/vX.Y.Z` | the Go module proxy | Go resolves a module in `src/` only through a tag with that prefix |
 
-The release workflow creates the alias on the same commit and refuses if it already points elsewhere. Tags are final: never moved, deleted or reused; a bad version is retracted and the next one fixes it.
+The shared release workflow creates the alias on the same commit, and leaves an alias already on GitHub alone. Tags are final: never moved, deleted or reused; a bad version is retracted and the next one fixes it.
 
 ## Cut a release
 
 1. Move `[Unreleased]` in `CHANGELOG.md` into a dated `## [X.Y.Z]` section.
-2. `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. This publishes nothing.
-3. Only for a version the owner approved:
+2. Tag and push, for final code only (a pushed tag publishes, and tags are final):
 
    ```bash
-   gh workflow run release.yml --repo simtabi/local-ci --ref vX.Y.Z -f confirm=release-go
+   git -C ~/src/local-ci tag -a vX.Y.Z -m vX.Y.Z && git -C ~/src/local-ci push origin vX.Y.Z
    ```
 
-   `vX.Y.Z` must already be a tag on GitHub. The run builds darwin, linux and windows binaries for amd64 and arm64 plus a macOS universal binary (`src/.goreleaser.yaml`), checksums, a build-provenance attestation, the Homebrew cask in `simtabi/homebrew-tap` (needs `TAP_GITHUB_TOKEN`), and the `tools`, `go`, `node`, `python` and `php` images for linux/amd64 and linux/arm64. It publishes for real.
+3. To build the release for a tag already on GitHub (a first release of an older tag, or a re-run), request it:
 
-`src/release_workflow_test.go` fails if `release.yml` gains any automatic trigger or loses the confirmation. `make snapshot` builds every archive locally without publishing.
+   ```bash
+   gh workflow run release.yml --repo simtabi/local-ci -f tag=vX.Y.Z
+   ```
+
+`.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: darwin, linux and windows binaries for amd64 and arm64 plus a macOS universal binary, bare and archived, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
+
+`src/release_workflow_test.go` fails if `release.yml` gains another trigger or stops calling the shared workflow, and if `src/.goreleaser.yaml` gains a block that publishes anywhere else. `make snapshot` builds every archive locally into `build/dist/` without publishing.
 
 ---
 
