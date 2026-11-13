@@ -15,7 +15,7 @@ cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
 ```sh
 git clone https://github.com/simtabi/local-ci ~/src/local-ci
 make -C ~/src/local-ci build
-install -m 0755 ~/src/local-ci/build/local-ci ~/.local/bin/local-ci
+install -m 0755 ~/src/local-ci/build/macos/local-ci ~/.local/bin/local-ci   # build/linux/ on Linux
 ```
 
 Pin a version by checking out a tag before building. Binaries are published on the GitHub release and nowhere else (see [release](release.md)): the Homebrew cask and the `ghcr.io` image that were configured are frozen and never published.
@@ -34,13 +34,15 @@ Pin a version by checking out a tag before building. Binaries are published on t
 
 ## The image
 
-`image/Dockerfile` builds `ghcr.io/simtabi/local-ci:tools` (local-ci, gitleaks, syft, trivy, hadolint, shellcheck, shfmt) for linux/amd64 and linux/arm64, plus `go`, `node`, `python` and `php` variants:
+`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, shellcheck, shfmt). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
 
 ```sh
-docker buildx bake -f image/docker-bake.hcl
+make -C ~/src/local-ci tools-image                     # CONTAINER=podman to build it with Podman
 ```
 
-The image is built locally; a release does not publish it to `ghcr.io`.
+A job that needs it before it exists stops with an environment error that prints that command. Configurations written before 2026-11-13 name `ghcr.io/simtabi/local-ci:tools`, which was never published; local-ci reads that name as `localhost/local-ci:tools`.
+
+The multi-arch build of every variant (`tools`, `go`, `node`, `python`, `php`, for linux/amd64 and linux/arm64) is `make image` (`docker buildx bake -f image/docker-bake.hcl`). No release publishes any of them.
 
 Inside the image jobs run on its host runner (`LOCAL_CI_ISOLATION=host` is honoured only inside a container): the image is the sandbox. See [sandbox](sandbox.md).
 

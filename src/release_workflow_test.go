@@ -138,3 +138,29 @@ func TestCIHasNoPushTrigger(t *testing.T) {
 		}
 	}
 }
+
+// GoReleaser writes into an ignored scratch dist, never into build/: build/
+// holds one folder per OS and nothing else (src/internal/tools/buildlayout),
+// and flatdist copies only the binaries and archives out of the scratch dist.
+func TestGoReleaserDistIsScratchNotBuild(t *testing.T) {
+	raw, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Dist string `yaml:"dist"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Dist != ".cache/goreleaser" {
+		t.Fatalf("src/.goreleaser.yaml dist is %q; want .cache/goreleaser, the scratch dir flatdist reads and .gitignore ignores", cfg.Dist)
+	}
+	ignore, err := os.ReadFile("../.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^/\.cache/$`).Match(ignore) {
+		t.Fatal(".gitignore does not ignore /.cache/, GoReleaser's scratch dist")
+	}
+}

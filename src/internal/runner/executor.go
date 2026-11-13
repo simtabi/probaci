@@ -233,6 +233,10 @@ func (c Container) Args(s Spec) []string {
 	for _, kv := range sortedEnv(s.Env) {
 		args = append(args, "-e", kv)
 	}
+	if s.Image == config.ToolsImage {
+		// Built on this machine only; a pull would go looking for a registry.
+		args = append(args, "--pull", "never")
+	}
 	return append(args, s.Image, "sh", "-c", "mkdir -p \"$HOME\" && "+s.Script)
 }
 
@@ -252,6 +256,11 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	if s.Image == "" {
 		return -1, envErr("job %s has no image; set image: or images.<key> in .local-ci.yml", s.Job)
+	}
+	if s.Image == config.ToolsImage {
+		if code, err := run(ctx, io.Discard, c.Bin, "image", "inspect", s.Image); err != nil || code != 0 {
+			return -1, envErr("job %s needs the local-ci tools image %s, which is built on this machine and never pulled; build it once with: %s", s.Job, s.Image, config.ToolsImageBuild)
+		}
 	}
 	code, err := run(ctx, s.Stdout, c.Bin, c.Args(s)...)
 	if ctx.Err() != nil {

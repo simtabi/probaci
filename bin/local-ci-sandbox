@@ -21,7 +21,13 @@ project=$(cd "$1" && pwd); shift
 [ $# -gt 0 ] || set -- bash
 
 rt=${LOCAL_CI_RUNTIME:-docker}
-image=${LOCAL_CI_IMAGE:-ghcr.io/simtabi/local-ci:tools}
+# The tools image is built on this machine (make tools-image), never pulled.
+image=${LOCAL_CI_IMAGE:-localhost/local-ci:tools}
+if ! "$rt" image inspect "$image" >/dev/null 2>&1; then
+  echo "local-ci-sandbox: $image is not on this machine; it is built locally, never pulled:" >&2
+  echo "  make -C $(cd "$(dirname "$0")/.." && pwd) tools-image" >&2
+  exit 2
+fi
 id=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8)
 net=lci-sbx-$id
 proxy=lci-sbx-$id-proxy
@@ -34,7 +40,7 @@ allow=()
 IFS=',' read -r -a extra <<<"${LOCAL_CI_ALLOW:-}"
 for h in "${extra[@]}"; do [ -n "$h" ] && allow+=(--allow "$h"); done
 "$rt" run -d --rm --name "$proxy" --cap-drop ALL --security-opt no-new-privileges --read-only \
-  --memory 128m --cpus 0.5 "$image" local-ci egress-proxy --listen 0.0.0.0:3128 "${allow[@]}" >/dev/null
+  --memory 128m --cpus 0.5 --pull never "$image" local-ci egress-proxy --listen 0.0.0.0:3128 "${allow[@]}" >/dev/null
 "$rt" network connect "$net" "$proxy"
 
 sock=()
@@ -50,4 +56,4 @@ exec "$rt" run --rm "${tty[@]}" --name "lci-sbx-$id" --network "$net" \
   --pids-limit 2048 --cpus "${LOCAL_CI_CPUS:-4}" --memory "${LOCAL_CI_MEMORY:-8g}" \
   -e HTTPS_PROXY="http://$proxy:3128" -e HTTP_PROXY="http://$proxy:3128" \
   -e https_proxy="http://$proxy:3128" -e http_proxy="http://$proxy:3128" -e NO_PROXY=localhost,127.0.0.1 \
-  -v "$project:/work" -w /work "${sock[@]}" "$image" "$@"
+  -v "$project:/work" -w /work "${sock[@]}" --pull never "$image" "$@"

@@ -44,7 +44,7 @@ jobs:
         run: |
           make build
           code=0
-          ./build/local-ci run --tier pre-push --json --quiet > "${RUNNER_TEMP}/report.json" || code=$?
+          ./build/linux/local-ci run --tier pre-push --json --quiet > "${RUNNER_TEMP}/report.json" || code=$?
           cat "${RUNNER_TEMP}/report.json"
           exit "${code}"
       - name: Cross-compile every release target

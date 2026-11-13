@@ -1,6 +1,6 @@
 # Sandbox
 
-The local-ci image doubles as an agent sandbox.
+The local-ci tools image doubles as an agent sandbox. It is built on this machine, never pulled: run `make tools-image` in a local-ci checkout first, and the launcher stops with that command if the image is missing.
 
 ```sh
 bin/local-ci-sandbox ~/code/shop                                   # a shell

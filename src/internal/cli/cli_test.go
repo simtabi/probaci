@@ -150,3 +150,27 @@ func TestInitWritesEverythingOnce(t *testing.T) {
 		}
 	}
 }
+
+// The Dockerfile init writes copies local-ci from the tools image built on
+// this machine, and never names a registry for it (owner, 2026-11-13).
+func TestInitDockerfileUsesTheLocalToolsImage(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.CopyFixture(t, "laravel")
+	if out, code := lci(t, dir, "init", "--json"); code != 0 {
+		t.Fatalf("init: %d %s", code, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".local-ci", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nFROM localhost/local-ci:tools AS localci\n") || !strings.Contains(string(b), "make -C ~/src/local-ci tools-image") {
+		t.Fatalf("the generated Dockerfile must build from localhost/local-ci:tools and say how to build it:\n%s", b)
+	}
+	if strings.Contains(string(b), "ghcr.io") {
+		t.Fatalf("the generated Dockerfile names ghcr.io:\n%s", b)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(dir, ".local-ci.yml"))
+	if strings.Contains(string(cfg), "ghcr.io/simtabi/local-ci") {
+		t.Fatalf("the generated config names the registry tools image:\n%s", cfg)
+	}
+}

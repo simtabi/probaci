@@ -24,8 +24,28 @@ var DefaultImages = map[string]string{
 	"terraform": "hashicorp/terraform:1.13@sha256:6bbb82d575aa7bd4f0a2c6e3a0838ab9590426c08a71d7a2783643f01004d356",
 	"alpine":    "alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",
 	// tools is local-ci's own image (image/Dockerfile): linters and scanners on Debian slim.
-	"tools": "ghcr.io/simtabi/local-ci:tools",
+	"tools": ToolsImage,
 }
+
+// ToolsImage is local-ci's own tools image, built on this machine from a
+// local-ci checkout (ToolsImageBuild) and never pulled: binaries ship on the
+// GitHub release only, so no registry carries it (owner, 2026-11-13). The
+// localhost/ name has no registry behind it, and the container runner passes
+// --pull never for it and checks it exists before a job starts.
+const ToolsImage = "localhost/local-ci:tools"
+
+// ToolsImageBuild is the command that builds ToolsImage, run in a local-ci
+// checkout: `make tools-image` (image/Dockerfile's tools stage, this host's
+// platform, loaded into the local image store).
+const ToolsImageBuild = "git clone https://github.com/simtabi/local-ci ~/src/local-ci && make -C ~/src/local-ci tools-image"
+
+// LegacyToolsImage was the tools image's default until 2026-11-13. It was
+// never published, and configs that `local-ci init` wrote before then still
+// name it, so Config.Image reads it as ToolsImage: nothing pulls it.
+//
+// Deprecated: kept only so those configs keep working; use ToolsImage. It can
+// go once no supported config names it (not before local-ci v1.0.0).
+const LegacyToolsImage = "ghcr.io/simtabi/local-ci:tools"
 
 // RuntimeImages are the recommended final stages for a project's own Dockerfile.
 var RuntimeImages = map[string]string{

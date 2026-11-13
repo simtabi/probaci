@@ -15,8 +15,8 @@ Download the binary for your platform from the [GitHub release](https://github.c
 
 ```sh
 git clone https://github.com/simtabi/local-ci ~/src/local-ci
-make -C ~/src/local-ci build      # -> build/local-ci
-install -m 0755 ~/src/local-ci/build/local-ci ~/.local/bin/local-ci
+make -C ~/src/local-ci build      # -> build/<os>/local-ci (build/macos/ on a Mac)
+install -m 0755 ~/src/local-ci/build/macos/local-ci ~/.local/bin/local-ci   # build/linux/ on Linux
 local-ci doctor
 ```
 

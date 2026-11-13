@@ -492,17 +492,20 @@ func (c *Config) TierBudget(tier string) time.Duration {
 	return d
 }
 
-// Image resolves an image key or reference.
+// Image resolves an image key or reference. The legacy tools image reference
+// resolves to the locally built ToolsImage, so an older config never pulls it.
 func (c *Config) Image(j Job) string {
 	ref := j.Image
 	if ref == "" {
 		ref = "base"
 	}
 	if v, ok := c.Images[ref]; ok && v != "" {
-		return v
+		ref = v
+	} else if v, ok := DefaultImages[ref]; ok && v != "" {
+		ref = v
 	}
-	if v, ok := DefaultImages[ref]; ok && v != "" {
-		return v
+	if ref == LegacyToolsImage {
+		return ToolsImage
 	}
 	return ref
 }
