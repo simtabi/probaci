@@ -28,7 +28,7 @@ The shared release workflow creates the alias on the same commit, and leaves an 
 
 `.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: darwin, linux and windows binaries for amd64 and arm64 plus a macOS universal binary, bare and archived, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
 
-`src/release_workflow_test.go` fails if `release.yml` gains another trigger or stops calling the shared workflow, and if `src/.goreleaser.yaml` gains a block that publishes anywhere else. `make snapshot` builds every archive locally into `build/dist/` without publishing.
+`src/release_workflow_test.go` fails if `release.yml` gains another trigger or stops calling the shared workflow, and if `src/.goreleaser.yaml` gains a block that publishes anywhere else. `make snapshot` builds every binary and archive locally without publishing: GoReleaser writes into the ignored `.cache/goreleaser/`, and `src/internal/tools/flatdist` copies the binaries into `build/<os>/` and the archives into `build/archives/`, each with a `checksums.txt` (`make cross` stops at the binaries). `make check-build` fails if `build/` holds anything else.
 
 ---
 

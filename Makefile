@@ -1,10 +1,16 @@
 # local-ci - dev front door. Run from the repository root:  make <target>
 #
 # The Go module is src/ (go.mod lives there), so every go command runs as
-# `go -C src`. Build output belongs to the repository and lands in build/.
+# `go -C src`. Build output lands in build/, one folder per OS and nothing
+# else: the host build is build/<os>/local-ci (macos, not darwin), and
+# `make check-build` fails on anything else (src/internal/tools/buildlayout).
 MODULE  := src
-BIN     := build/local-ci
+HOST_GOOS := $(shell go env GOOS)
+HOST_OS := $(if $(filter darwin,$(HOST_GOOS)),macos,$(HOST_GOOS))
+EXE     := $(if $(filter windows,$(HOST_GOOS)),.exe,)
+BIN     := build/$(HOST_OS)/local-ci$(EXE)
 PKG     := ./cmd/local-ci
+CHECK_BUILD := go -C $(MODULE) run ./internal/tools/checkbuild -dir ../build
 
 export GOPRIVATE ?= github.com/simtabi/*
 export GONOSUMDB ?= github.com/simtabi/*
@@ -12,11 +18,12 @@ export GONOSUMDB ?= github.com/simtabi/*
 VERSION := $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/simtabi/local-ci/src/internal/version.Version=$(VERSION)
 
-.PHONY: build test vet fmt fmt-check lint schemas ci self image snapshot
+.PHONY: build test vet fmt fmt-check lint schemas ci self image tools-image cross snapshot check-build
 
 build:
-	@mkdir -p build
+	@mkdir -p $(dir $(BIN))
 	go -C $(MODULE) build -trimpath -ldflags "$(LDFLAGS)" -o ../$(BIN) $(PKG)
+	@$(CHECK_BUILD) -min 2
 
 test:
 	go -C $(MODULE) test -count=1 ./...
@@ -48,6 +55,27 @@ self: build
 image:
 	docker buildx bake -f image/docker-bake.hcl
 
-# A local release dry run: every archive, nothing published. Output: build/dist/.
+# GoReleaser snapshots, nothing published. GoReleaser writes into its scratch
+# dist, .cache/goreleaser; flatdist copies only what ships out of it and
+# removes the rest:
+#   cross    -> build/<os>/local-ci_<os>_<arch>[.exe] (plus the macOS universal
+#               binary) and build/checksums.txt over them, as <os>/<file>, so
+#               verify with: cd build && shasum -a 256 -c checksums.txt
+#   snapshot -> the same, plus build/archives/: the .tar.gz/.zip archives and
+#               their checksums.txt. The local release dry run.
+GORELEASER_SNAPSHOT := goreleaser release --snapshot --clean --config $(MODULE)/.goreleaser.yaml --skip=publish,sign,sbom
+
+cross:
+	@command -v goreleaser >/dev/null || { echo "goreleaser v2 is required: https://goreleaser.com/install/"; exit 2; }
+	$(GORELEASER_SNAPSHOT)
+	go -C $(MODULE) run ./internal/tools/flatdist -root ..
+	@$(CHECK_BUILD) -min 12
+
 snapshot:
-	goreleaser release --snapshot --clean --config $(MODULE)/.goreleaser.yaml
+	@command -v goreleaser >/dev/null || { echo "goreleaser v2 is required: https://goreleaser.com/install/"; exit 2; }
+	$(GORELEASER_SNAPSHOT)
+	go -C $(MODULE) run ./internal/tools/flatdist -root .. -archives
+	@$(CHECK_BUILD) -min 20
+
+check-build:
+	@$(CHECK_BUILD)

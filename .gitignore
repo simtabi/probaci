@@ -9,6 +9,8 @@
 /build/*
 !/build/targets.txt
 **/build/dist/
+# GoReleaser's scratch dist (src/.goreleaser.yaml); flatdist empties it into build/
+/.cache/
 
 # Go
 *.test

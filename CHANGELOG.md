@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `confirm=release-go` dispatch. The Homebrew cask and the `ghcr.io` image push are removed from
   the release and frozen (neither was ever published), and the macOS universal binary is now
   published, bare and as a `.tar.gz`, as the docs already said.
+- Build output follows the per-OS layout: `make build` writes `build/<os>/local-ci` (it was
+  `build/local-ci`), GoReleaser writes into the ignored `.cache/goreleaser/` instead of
+  `build/dist/`, and the new `make cross` and `make snapshot` copy the binaries into `build/<os>/`
+  and the archives into `build/archives/`, each with a `checksums.txt`
+  (`src/internal/tools/flatdist`). `make check-build` (`src/internal/tools/buildlayout`) fails
+  on anything else in `build/`, and `make build`, `cross` and `snapshot` run it.
 
 ### Added
 

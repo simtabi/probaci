@@ -9,7 +9,10 @@
 # carried until 2026-11-13 was never published, and stays frozen.
 version: 2
 project_name: local-ci
-dist: build/dist
+# A scratch directory, ignored, never build/: a release uploads straight from
+# it, and `make cross` / `make snapshot` copy only the binaries (and archives)
+# out of it into build/{os}/ and build/archives/ (src/internal/tools/flatdist).
+dist: .cache/goreleaser
 
 before:
   hooks:

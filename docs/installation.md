@@ -15,7 +15,7 @@ cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
 ```sh
 git clone https://github.com/simtabi/local-ci ~/src/local-ci
 make -C ~/src/local-ci build
-install -m 0755 ~/src/local-ci/build/local-ci ~/.local/bin/local-ci
+install -m 0755 ~/src/local-ci/build/macos/local-ci ~/.local/bin/local-ci   # build/linux/ on Linux
 ```
 
 Pin a version by checking out a tag before building. Binaries are published on the GitHub release and nowhere else (see [release](release.md)): the Homebrew cask and the `ghcr.io` image that were configured are frozen and never published.
