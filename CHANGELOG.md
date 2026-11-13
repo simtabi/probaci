@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Releases: a pushed `vX.Y.Z` tag, or `gh workflow run release.yml -f tag=vX.Y.Z`, now builds and
+  publishes the binaries on the GitHub release, and nowhere else. `release.yml` calls
+  simtabi/.github's shared `go-release.yml` under the `release` environment, replacing the
+  `confirm=release-go` dispatch. The Homebrew cask and the `ghcr.io` image push are removed from
+  the release and frozen (neither was ever published), and the macOS universal binary is now
+  published, bare and as a `.tar.gz`, as the docs already said.
+
 ### Added
 
 - `local-ci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,

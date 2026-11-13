@@ -1,8 +1,8 @@
 # simtabi/local-ci
 
-<!-- One badge, not the usual four: local-ci has no registry release yet (binary
-     releases are on hold and it is built from source), and no CI run exists until
-     the repository is published, so a Tests or Static analysis badge would have no target. -->
+<!-- One badge, not the usual four: local-ci has no release yet (binaries are
+     published on the GitHub release only, and none has been cut), and no CI run exists
+     until the repository is published, so a Tests or Static analysis badge would have no target. -->
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > Run a project's full CI locally, in clean containers and VMs, so nothing is pushed until it passes, with a compact, cheat-resistant interface built for AI coding agents.
@@ -11,7 +11,7 @@ Works on macOS (Apple Silicon and Intel), Linux and Windows, with Docker, OrbSta
 
 ## Install
 
-local-ci is built from source: binary releases are on hold, so there is no download or package-manager channel yet. You need Go (the version `src/go.mod` names), `git` and `make`.
+Download the binary for your platform from the [GitHub release](https://github.com/simtabi/local-ci/releases) once one is published, and check it against that release's `checksums.txt`; there is no package-manager or `go install` channel. Or build from source, which needs Go (the version `src/go.mod` names), `git` and `make`:
 
 ```sh
 git clone https://github.com/simtabi/local-ci ~/src/local-ci
@@ -67,7 +67,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 - [Guardrails](docs/guardrails.md) — what counts as weakening a check, and human approvals
 - [AI and paid APIs](docs/ai.md) — offline replay, local models, the capped eval job, goldens
 - [Trust after push](docs/trust.md) — commit statuses, the trimmed remote workflow, branch protection, cost
-- [Release](docs/release.md) — how a release is cut (dispatch only)
+- [Release](docs/release.md) — how a release is cut (a version tag, or on request)
 
 ### Reference
 

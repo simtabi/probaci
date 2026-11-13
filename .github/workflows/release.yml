@@ -1,88 +1,45 @@
+# Release: build local-ci's binaries and publish them on its GitHub release, and
+# nowhere else (no `go install` path, Homebrew, Scoop, Winget, image or any other
+# channel; owner, 2026-11-13). The pipeline is simtabi/.github's shared
+# go-release.yml, driven by src/.goreleaser.yaml; this file only says when, and
+# runs it under the `release` environment as before.
+#
+#   git push origin vX.Y.Z                                              builds and publishes vX.Y.Z
+#   gh workflow run release.yml --repo simtabi/local-ci -f tag=vX.Y.Z  the same, for a tag already pushed
+#
+# Push a version tag only for final code: tags are final, and a pushed tag
+# publishes. The shared workflow also pushes the src/vX.Y.Z module tag, which
+# matches no trigger here. The ghcr.io images are no longer published from here
+# (image/ still builds them locally: make image). src/release_workflow_test.go
+# fails if this gains another trigger or stops calling the shared workflow.
 name: Release
 
-# Nothing here starts on a tag push. Pushing vX.Y.Z records a version and
-# publishes nothing; a release is dispatched by hand against that tag, with an
-# explicit confirmation, and refuses to run without both:
-#
-#   gh workflow run release.yml --repo simtabi/local-ci --ref vX.Y.Z -f confirm=release-go
-#
-# src/release_workflow_test.go fails if this file gains an automatic trigger or
-# loses the confirmation. Binary releases are on hold until the owner approves
-# one (docs/release.md); until then local-ci is built from source.
 on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
   workflow_dispatch:
     inputs:
-      confirm:
-        description: Type release-go to build and publish binaries, the Homebrew cask and the image for this tag
+      tag:
+        description: 'An existing vX.Y.Z tag to build and publish'
         required: true
         type: string
 
+permissions: {}
+
+# One run per tag, never cancelled: two runs must not publish the same release.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-permissions:
-  contents: read
-
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    environment: release
-    timeout-minutes: 45
+  release:
     permissions:
       contents: write
-      packages: write
       id-token: write
       attestations: write
-    steps:
-      - name: Refuse without confirmation or a release tag
-        env:
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          if [ "${CONFIRM}" != "release-go" ]; then
-            echo "::error::confirm must be release-go; nothing was published"; exit 1
-          fi
-          case "${GITHUB_REF}" in
-            refs/tags/v[0-9]*) ;;
-            *) echo "::error::dispatch this on a vX.Y.Z tag (--ref vX.Y.Z), not ${GITHUB_REF}"; exit 1 ;;
-          esac
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
-      - name: Module alias tag (src/vX.Y.Z on the same commit; tags are final)
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          alias="src/${TAG}"; head="$(git rev-parse "${TAG}^{commit}")"
-          if git rev-parse -q --verify "refs/tags/${alias}" >/dev/null; then
-            [ "$(git rev-parse "${alias}^{commit}")" = "${head}" ] || { echo "::error::${alias} is on another commit"; exit 1; }
-          else
-            git tag "${alias}" "${head}" && git push origin "refs/tags/${alias}"
-          fi
-      - name: Release notes from the CHANGELOG section
-        run: src/scripts/extract-changelog.sh "${GITHUB_REF_NAME}" > "${RUNNER_TEMP}/notes.md"
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --clean --config src/.goreleaser.yaml --release-notes ${{ runner.temp }}/notes.md
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-      - uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: build/dist/*.tar.gz
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Multi-arch image (linux/amd64 and linux/arm64)
-        env:
-          VERSION: ${{ github.ref_name }}
-        run: docker buildx bake -f image/docker-bake.hcl --push
+    uses: simtabi/.github/.github/workflows/go-release.yml@941f7b7ecce5dc8af6daedfc7496dd4367c70877  # simtabi/.github#28
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      environment: release

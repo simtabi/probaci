@@ -1,7 +1,12 @@
-# GoReleaser config. Run from the repository root:
+# GoReleaser config for the GitHub release, the only place local-ci's binaries
+# are published. simtabi/.github's shared go-release.yml runs it from the
+# repository root on a pushed vX.Y.Z tag or a dispatch naming one
+# (.github/workflows/release.yml):
 #   goreleaser release --clean --config src/.goreleaser.yaml
-# Releases are dispatched by hand only (.github/workflows/release.yml); pushing a
-# tag builds nothing. `make snapshot` is the local dry run.
+# `make snapshot` is the local dry run. No Homebrew, Scoop, Winget, image or
+# other channel: src/release_workflow_test.go fails on such a block, and the
+# shared workflow refuses one at release time. The Homebrew cask this config
+# carried until 2026-11-13 was never published, and stays frozen.
 version: 2
 project_name: local-ci
 dist: build/dist
@@ -29,11 +34,11 @@ universal_binaries:
 
 archives:
   - id: bare
-    ids: [local-ci]
+    ids: [local-ci, local-ci-macos]  # the universal binary is its own id
     formats: [binary]
     name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}'
   - id: archive
-    ids: [local-ci]
+    ids: [local-ci, local-ci-macos]  # the universal binary is its own id
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -49,18 +54,6 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
-
-homebrew_casks:
-  - name: local-ci
-    ids: [archive]
-    repository:
-      owner: simtabi
-      name: homebrew-tap
-      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
-    homepage: https://opensource.simtabi.com/products/simtabi/local-ci
-    description: Run a project's full CI locally, in containers and VMs, before pushing
-    license: MIT
-    skip_upload: auto
 
 release:
   github:

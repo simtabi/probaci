@@ -2,36 +2,118 @@ package src_test
 
 import (
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
-// A Go release must never start by itself: release.yml may only be dispatched
-// by hand, and must refuse to run without the release-go confirmation.
-func TestReleaseRunsOnlyOnAConfirmedDispatch(t *testing.T) {
+// A release builds on a pushed version tag, or on request naming one, and
+// publishes to the GitHub release only (owner, 2026-11-13). release.yml is a
+// thin caller of simtabi/.github's shared go-release.yml: a branch push,
+// pull_request, schedule or release trigger, or a pipeline of its own, fails.
+func TestReleaseRunsOnAVersionTagOrOnRequest(t *testing.T) {
 	raw, err := os.ReadFile("../.github/workflows/release.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wf struct {
-		On map[string]struct {
-			Inputs map[string]any `yaml:"inputs"`
+		On struct {
+			Push *struct {
+				Tags     []string `yaml:"tags"`
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+			Dispatch *struct {
+				Inputs map[string]struct {
+					Required bool `yaml:"required"`
+				} `yaml:"inputs"`
+			} `yaml:"workflow_dispatch"`
 		} `yaml:"on"`
+		Jobs map[string]struct {
+			Uses  string            `yaml:"uses"`
+			With  map[string]string `yaml:"with"`
+			Steps []any             `yaml:"steps"`
+		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(raw, &wf); err != nil {
 		t.Fatal(err)
 	}
-	if len(wf.On) != 1 {
-		t.Fatalf("release.yml must have exactly one trigger, workflow_dispatch; has %d", len(wf.On))
+	var all struct {
+		On   map[string]any `yaml:"on"`
+		Jobs map[string]any `yaml:"jobs"`
 	}
-	d, ok := wf.On["workflow_dispatch"]
-	if !ok || d.Inputs["confirm"] == nil {
-		t.Fatal("release.yml must be workflow_dispatch with a confirm input")
+	if err := yaml.Unmarshal(raw, &all); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"${CONFIRM}" != "release-go"`) || !strings.Contains(string(raw), "refs/tags/v[0-9]*") {
-		t.Fatal("release.yml must refuse without confirm=release-go on a v* tag")
+	var triggers []string
+	for k := range all.On {
+		triggers = append(triggers, k)
+	}
+	sort.Strings(triggers)
+	if strings.Join(triggers, ",") != "push,workflow_dispatch" {
+		t.Fatalf("release.yml triggers %v, want exactly push (version tags) and workflow_dispatch", triggers)
+	}
+	push, _ := all.On["push"].(map[string]any)
+	for k := range push {
+		if k != "tags" {
+			t.Fatalf("release.yml push has %q; it must push-trigger on version tags only, never a branch", k)
+		}
+	}
+	if wf.On.Push == nil || len(wf.On.Push.Tags) == 0 {
+		t.Fatal("release.yml has no version tag filter")
+	}
+	for _, tag := range wf.On.Push.Tags {
+		if !strings.HasPrefix(tag, "v[0-9]+.") {
+			t.Errorf("tag filter %q is not a version tag", tag)
+		}
+	}
+	if wf.On.Dispatch == nil {
+		t.Fatal("release.yml has no workflow_dispatch")
+	}
+	if in, ok := wf.On.Dispatch.Inputs["tag"]; !ok || !in.Required {
+		t.Fatal("release.yml has no required tag input on workflow_dispatch")
+	}
+	if len(all.Jobs) != 1 {
+		t.Fatalf("release.yml has %d jobs, want one: release", len(all.Jobs))
+	}
+	job, ok := wf.Jobs["release"]
+	if !ok || !regexp.MustCompile(`^simtabi/\.github/\.github/workflows/go-release\.yml@[0-9a-f]{40}$`).MatchString(job.Uses) {
+		t.Fatalf("the release job must call simtabi/.github's shared go-release.yml pinned to a commit; it uses %q", job.Uses)
+	}
+	if len(job.Steps) > 0 {
+		t.Error("the release job runs steps of its own; the pipeline belongs in the shared workflow")
+	}
+	if job.With["tag"] != "${{ inputs.tag || github.ref_name }}" {
+		t.Errorf("the release job passes tag %q", job.With["tag"])
+	}
+}
+
+// The GitHub release is the only channel: go.md's list of GoReleaser blocks
+// that publish anywhere else.
+var otherChannels = []string{
+	"brews", "homebrew_casks", "scoops", "winget", "chocolateys", "aurs", "aur_sources",
+	"snapcrafts", "flatpaks", "nix", "dockers", "dockers_v2", "docker_manifests", "docker_signs",
+	"kos", "krews", "npms", "cloudsmiths", "furies", "publishers", "blobs", "uploads", "artifactories",
+}
+
+func TestGoReleaserPublishesNowhereElse(t *testing.T) {
+	raw, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg["release"]; !ok {
+		t.Fatal("src/.goreleaser.yaml has no release block; the GitHub release is the channel")
+	}
+	for _, k := range otherChannels {
+		if _, ok := cfg[k]; ok {
+			t.Errorf("src/.goreleaser.yaml publishes through %q; binaries go to the GitHub release only", k)
+		}
 	}
 }
 
