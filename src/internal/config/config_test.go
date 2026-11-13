@@ -135,3 +135,30 @@ func TestFind(t *testing.T) {
 		t.Fatalf("got %s %s %v", p, root, err)
 	}
 }
+
+// The tools image is built locally and never pulled: its name has no registry
+// host, and the old, never-published registry name resolves to it.
+func TestToolsImageIsLocal(t *testing.T) {
+	if config.DefaultImages["tools"] != config.ToolsImage {
+		t.Fatalf("DefaultImages[tools] = %q, want config.ToolsImage", config.DefaultImages["tools"])
+	}
+	if !strings.HasPrefix(config.ToolsImage, "localhost/") {
+		t.Fatalf("ToolsImage %q must be a localhost/ name, which no registry serves", config.ToolsImage)
+	}
+	if !strings.Contains(config.ToolsImageBuild, "tools-image") {
+		t.Fatalf("ToolsImageBuild %q does not build the tools image", config.ToolsImageBuild)
+	}
+	cases := map[string]*config.Config{
+		"the default":             {},
+		"a config naming the key": {Images: map[string]string{"tools": config.ToolsImage}},
+		"an older config":         {Images: map[string]string{"tools": config.LegacyToolsImage}},
+	}
+	for name, c := range cases {
+		if got := c.Image(config.Job{Image: "tools"}); got != config.ToolsImage {
+			t.Errorf("%s: tools resolves to %q, want %q", name, got, config.ToolsImage)
+		}
+	}
+	if got := (&config.Config{}).Image(config.Job{Image: config.LegacyToolsImage}); got != config.ToolsImage {
+		t.Errorf("a job naming the legacy image resolves to %q", got)
+	}
+}

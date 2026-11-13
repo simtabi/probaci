@@ -376,6 +376,46 @@ func TestContainerExecStatuses(t *testing.T) {
 	}
 }
 
+// The tools image is built on this machine, never pulled: the run passes
+// --pull never, and a missing image stops the job with the build command
+// instead of a pull.
+func TestToolsImageIsNeverPulled(t *testing.T) {
+	c := runner.Container{Bin: "docker"}
+	spec := runner.Spec{RunID: "R1", Job: "shellcheck", Image: config.ToolsImage, Work: "/w", Out: "/o", Script: "true", Network: "none"}
+	args := strings.Join(c.Args(spec), " ")
+	if !strings.Contains(args, "--pull never "+config.ToolsImage+" sh -c") {
+		t.Fatalf("the tools image must run with --pull never: %s", args)
+	}
+	if other := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "j", Image: "golang@sha256:abc", Work: "/w", Out: "/o", Network: "none"}), " "); strings.Contains(other, "--pull") {
+		t.Fatalf("a registry image keeps the runtime's pull policy: %s", other)
+	}
+
+	var calls [][]string
+	present := false
+	fake := func(ctx context.Context, w io.Writer, name string, args ...string) (int, error) {
+		calls = append(calls, args)
+		if args[0] == "image" && args[1] == "inspect" && !present {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	c = runner.Container{Bin: "docker", Run: fake}
+	spec.Stdout = io.Discard
+	_, err := c.Exec(context.Background(), spec)
+	if !runner.IsEnvironment(err) || !strings.Contains(err.Error(), "make -C ~/src/local-ci tools-image") {
+		t.Fatalf("a missing tools image must be an environment error naming the build: %v", err)
+	}
+	for _, call := range calls {
+		if call[0] == "run" || call[0] == "pull" {
+			t.Fatalf("nothing may run or pull before the image exists: %v", calls)
+		}
+	}
+	present, calls = true, nil
+	if code, err := c.Exec(context.Background(), spec); code != 0 || err != nil || len(calls) != 2 || calls[1][0] != "run" {
+		t.Fatalf("a present tools image must run: %d %v %v", code, err, calls)
+	}
+}
+
 func TestNoRuntimeIsEnvironmentError(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()

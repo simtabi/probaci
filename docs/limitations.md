@@ -16,7 +16,7 @@ What local-ci cannot do yet, and what it would take.
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
 | The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
 | `status post` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
-| Binaries ship on the GitHub release only, so the `ghcr.io/simtabi/local-ci:tools` image is not published by a release (the Homebrew cask and the image push are frozen); the init-generated Dockerfile still refers to that image by tag, so it must be built locally (`make image`) | an owner decision on where the tools image comes from; then pin it by digest in `DefaultImages` |
+| The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
 | Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
 | macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |

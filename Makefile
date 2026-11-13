@@ -55,6 +55,14 @@ self: build
 image:
 	docker buildx bake -f image/docker-bake.hcl
 
+# The tools image local-ci's container jobs, `local-ci init`'s Dockerfile and
+# bin/local-ci-sandbox use: built on this machine for its own platform and
+# loaded into the local image store, never pulled (config.ToolsImage).
+# CONTAINER=podman builds it with Podman.
+CONTAINER ?= docker
+tools-image:
+	$(CONTAINER) build --target tools --build-arg VERSION=$(VERSION) -t localhost/local-ci:tools -f image/Dockerfile .
+
 # GoReleaser snapshots, nothing published. GoReleaser writes into its scratch
 # dist, .cache/goreleaser; flatdist copies only what ships out of it and
 # removes the rest:

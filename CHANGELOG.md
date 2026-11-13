@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `confirm=release-go` dispatch. The Homebrew cask and the `ghcr.io` image push are removed from
   the release and frozen (neither was ever published), and the macOS universal binary is now
   published, bare and as a `.tar.gz`, as the docs already said.
+- The tools image is built locally and never pulled: it is `localhost/local-ci:tools`, built with
+  `make tools-image`, and container jobs run it with `--pull never` after checking it exists,
+  stopping with the build command when it does not. `local-ci init`'s Dockerfile and
+  `bin/local-ci-sandbox` use the same name. Configs that still name the old
+  `ghcr.io/simtabi/local-ci:tools` (never published) resolve to the local image.
 - Build output follows the per-OS layout: `make build` writes `build/<os>/local-ci` (it was
   `build/local-ci`), GoReleaser writes into the ignored `.cache/goreleaser/` instead of
   `build/dist/`, and the new `make cross` and `make snapshot` copy the binaries into `build/<os>/`

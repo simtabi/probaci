@@ -146,7 +146,13 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 		}
 		for k, ref := range cfg.Images {
-			if ref != "" && !strings.Contains(ref, "@sha256:") && !strings.HasPrefix(ref, "ghcr.io/simtabi/local-ci") {
+			if ref != "" && cfg.Image(config.Job{Image: k}) == config.ToolsImage {
+				if ref != config.ToolsImage {
+					add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " was never published; local-ci uses the locally built " + config.ToolsImage, Fix: "set images." + k + ": " + config.ToolsImage + " in .local-ci.yml"})
+				}
+				continue
+			}
+			if ref != "" && !strings.Contains(ref, "@sha256:") {
 				add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
 			}
 		}
