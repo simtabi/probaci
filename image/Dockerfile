@@ -68,7 +68,7 @@ CMD ["local-ci", "--help"]
 
 # Ecosystem variants layer a digest-pinned toolchain under the same tools, so a
 # Go project does not carry Node and vice versa. Selected with --target.
-FROM golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385 AS go
+FROM golang:1.27-trixie@sha256:c47c3fda018d13d43a6bf5ebac3e5bba8a23a35782aa4faf531afaf47c64c39f AS go
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
@@ -77,7 +77,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446 AS node
+FROM node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS node
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -88,7 +88,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM python:3.13-slim-trixie@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1 AS python
+FROM python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS python
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -98,7 +98,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM php:8.4-cli-trixie@sha256:7e7413ed31b8c42b31c939cc83b3758b1cd618f7bf3803f5a0c39f98d4adcbee AS php
+FROM php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9 AS php
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 COPY --from=composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c /usr/bin/composer /usr/local/bin/composer
