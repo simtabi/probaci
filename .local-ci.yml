@@ -76,6 +76,20 @@ jobs:
     network: registry
     # Built with the module's own toolchain: a govulncheck binary compiled by an
     # older Go cannot load a newer standard library.
+    #
+    # This command is deliberately unchanged, and the fix for its flakiness sits
+    # in go.mod instead. Fetching the tool here meant reaching proxy.golang.org
+    # and sum.golang.org through the egress proxy on every run, which failed
+    # intermittently ("remote error: tls: ...") and took the whole pipeline red
+    # with it -- it passed on eded4a7 and failed on 294ca3e with this same
+    # config. x/vuln is now a `tool` dependency of the module, so it is in
+    # go.sum, so setup-go's module cache already holds it when this job runs and
+    # `go run` resolves it without a fetch. Only vuln.go.dev is still needed,
+    # for the vulnerability database itself, which is why the network stays
+    # `registry` rather than `none`.
+    #
+    # The version appears twice -- here and in go.mod -- so
+    # src/govulncheck_pin_test.go fails if the two ever disagree.
     run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
   - name: secret-scan
     kind: secrets

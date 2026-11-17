@@ -359,10 +359,6 @@ func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
 		r.Reason = "no goldens configured"
 		return
 	}
-	outDir := filepath.Join(e.work, g.Outputs)
-	if alt := e.findOutDir(g.Outputs); alt != "" {
-		outDir = alt
-	}
 	expDir := filepath.Join(e.work, g.Expect)
 	var schema *jsonschema.Schema
 	if g.Schema != "" {
@@ -389,6 +385,22 @@ func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
 	if len(exp) == 0 {
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Expect, Message: "no golden files found; an empty golden set checks nothing"})
 		return
+	}
+	// Resolved against the golden names, not by directory name alone: every job
+	// is given a jobs/<slug>/out directory whether it writes anything or not, so
+	// searching for any directory called "out" matched whichever one sorted
+	// first -- usually an empty one belonging to an unrelated job -- and reported
+	// every output as "output not produced". Which job won that race depended on
+	// scheduling, so the failure came and went.
+	wanted := make([]string, len(exp))
+	for i, ef := range exp {
+		wanted[i] = filepath.Base(ef)
+	}
+	outDir := filepath.Join(e.work, g.Outputs)
+	if !dirHasAny(outDir, wanted) {
+		if alt := e.findOutDir(g.Outputs, wanted); alt != "" {
+			outDir = alt
+		}
 	}
 	for _, ef := range exp {
 		name := filepath.Base(ef)
@@ -431,16 +443,30 @@ func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
 	}
 }
 
-func (e *engine) findOutDir(rel string) string {
+// findOutDir looks for a job output directory named after rel that actually
+// holds at least one of want. A directory of the right name but without any of
+// the expected files is not a hit: every job has one, so matching on the name
+// alone picks an empty stranger.
+func (e *engine) findOutDir(rel string, want []string) string {
 	var hit string
 	base := filepath.Base(rel)
 	_ = filepath.WalkDir(filepath.Join(e.runDir, "jobs"), func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.IsDir() && d.Name() == base && hit == "" {
+		if err == nil && d.IsDir() && d.Name() == base && hit == "" && dirHasAny(p, want) {
 			hit = p
 		}
 		return nil
 	})
 	return hit
+}
+
+// dirHasAny reports whether dir holds at least one of the named files.
+func dirHasAny(dir string, names []string) bool {
+	for _, n := range names {
+		if fileExists(filepath.Join(dir, n)) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalize(b []byte) string {

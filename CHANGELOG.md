@@ -8,6 +8,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The `self` job is green again: three failures, three unrelated causes.** Every pull request in
+  this repository was red, and the Dependabot PR was the only one of four across the estate that
+  could not merge. None of the three was a flaky runner.
+  - **The golden check read the wrong directory.** `findOutDir` searched the run for any directory
+    named `out`, but every job is given a `jobs/<slug>/out` whether it writes anything or not, so
+    the walk matched whichever sorted first -- in the llm-app fixture the empty `jobs/egress/out`,
+    since `egress` sorts before `summarise` -- and reported a perfectly good output as "output not
+    produced". Which job won that race depended on scheduling, so the failure came and went. It now
+    resolves against the golden file names and ignores a directory that holds none of them; a job
+    writing to `$LOCAL_CI_OUT` is still found. Five tests cover it in
+    `internal/runner/golden_outdir_internal_test.go`, three of which go red against the old code.
+    They need no listener, unlike `TestLLMAppRunsOfflineFromRecordings`, which was the only previous
+    coverage of this path and skips wherever local port binding is refused.
+  - **A test asserted on a directory local-ci deliberately does not stage.**
+    `TestNothingPullsTheRegistryToolsImage` walked `../.local-ci`, but `internal/runner/snapshot.go`
+    skips `.local-ci` (with `.git`, `vendor`, `build` and friends) when it snapshots the tree for a
+    job, so running this suite *through local-ci* -- which is how CI runs it -- failed the whole
+    test with `lstat ../.local-ci: no such file or directory`. That root is now optional, the other
+    two stay required, and each root must contribute files, so an absent directory cannot quietly
+    shrink what the test inspects.
+  - **The vulnerability scan fetched its own tool through the egress proxy.** Reaching
+    `proxy.golang.org` and `sum.golang.org` from inside the job failed intermittently
+    (`remote error: tls: ...`): it passed on `eded4a7` and failed on `294ca3e` with identical
+    config. `golang.org/x/vuln` is now a `tool` dependency, so it is in `go.sum` and therefore in
+    setup-go's module cache before the job starts, and `go run` resolves it without a fetch. The
+    command in `.local-ci.yml` is **byte-identical** on purpose: the `config-weakened` guardrail
+    flags any change to a job's command and has no approval path, so editing it would fail every
+    run until the change reached main. The network stays `registry`, because the scan still fetches
+    the vulnerability database from `vuln.go.dev`. Adding the tool dependency moved `x/sync`,
+    `x/sys`, `x/text` and `x/tools` up and added `x/telemetry`.
+  - The version is now pinned in two places, go.mod and `.local-ci.yml`, so
+    `src/govulncheck_pin_test.go` fails if they disagree or if the tool directive is dropped --
+    either would silently restore the fetch this change removes.
+
 - `release.yml` calls simtabi/.github's shared `go-release.yml` at its `v1.0.0` release (`767e0c0`), pinned as `@<commit>  # v1.0.0` so Dependabot can advance the commit and the tag comment together. The release adds optional inputs only (`node-version` among them) and changes nothing a caller passes.
 - Releases: a pushed `vX.Y.Z` tag, or `gh workflow run release.yml -f tag=vX.Y.Z`, now builds and
   publishes the binaries on the GitHub release, and nowhere else. `release.yml` calls
