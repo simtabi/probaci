@@ -63,6 +63,8 @@ release:
     owner: simtabi
     name: local-ci
   mode: replace
+  # A tag with a pre-release suffix (v0.2.0-rc.1) is published as a pre-release, not as the latest release.
+  prerelease: auto
 
-changelog:
-  disable: true
+# No changelog block: the shared release workflow passes the tag's CHANGELOG section with --release-notes, and
+# `changelog: disable: true` also drops those notes (simtabi/browser-foreman's v0.1.0-rc.1 published empty).
