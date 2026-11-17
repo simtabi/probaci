@@ -43,6 +43,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     either would silently restore the fetch this change removes.
 
 - `release.yml` calls simtabi/.github's shared `go-release.yml` at its `v0.1.1` release (`c885f55`), pinned as `@<commit>  # v0.1.1` so Dependabot can advance the commit and the tag comment together. The release adds optional inputs only (`node-version` among them) and changes nothing a caller passes. It was pinned to `767e0c0` (commented `v1.0.0`, a tag that does not exist) until 2026-11-17; a reset of that repository left `767e0c0` on no branch, so GitHub could not load the workflow at all ("workflow was not found") and no tag could start a release.
+- Releases carry their notes and mark pre-releases: `src/.goreleaser.yaml` disabled the changelog, which also drops the CHANGELOG section the shared workflow passes with `--release-notes` (simtabi/browser-foreman's v0.1.0-rc.1 published with an empty description that way), and had no `prerelease: auto`, so an rc tag would become the latest release. `TestGoReleaserKeepsTheNotesAndMarksPreReleases` fails on either.
 - Releases: a pushed `vX.Y.Z` tag, or `gh workflow run release.yml -f tag=vX.Y.Z`, now builds and
   publishes the binaries on the GitHub release, and nowhere else. `release.yml` calls
   simtabi/.github's shared `go-release.yml` under the `release` environment, replacing the

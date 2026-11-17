@@ -164,3 +164,20 @@ func TestGoReleaserDistIsScratchNotBuild(t *testing.T) {
 		t.Fatal(".gitignore does not ignore /.cache/, GoReleaser's scratch dist")
 	}
 }
+
+// The release carries the tag's CHANGELOG section, which the shared workflow passes with --release-notes, and a
+// pre-release tag is published as a pre-release. `changelog: disable: true` drops those notes, and without
+// `prerelease: auto` an rc tag becomes the latest release (simtabi/browser-foreman's v0.1.0-rc.1 had both).
+func TestGoReleaserKeepsTheNotesAndMarksPreReleases(t *testing.T) {
+	raw, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(raw)
+	if regexp.MustCompile(`(?m)^changelog:\s*\n\s+disable:\s*true`).MatchString(cfg) {
+		t.Error("src/.goreleaser.yaml disables the changelog, which also drops the release notes the shared workflow passes")
+	}
+	if !regexp.MustCompile(`(?m)^release:\s*\n(?:\s+.*\n)*?\s+prerelease:\s*auto\b`).MatchString(cfg) {
+		t.Error("src/.goreleaser.yaml's release block needs `prerelease: auto`, so an rc tag is not published as the latest release")
+	}
+}
