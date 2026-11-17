@@ -4,10 +4,10 @@ Where this file is silent, the [Simtabi security policy](https://github.com/simt
 
 ## Reporting a vulnerability
 
-The preferred channel is GitHub private vulnerability reporting: open a private report at
-<https://github.com/simtabi/local-ci/security/advisories/new>. The report stays attached to the
-repository, with a draft advisory and a CVE request path. Email **security@simtabi.com** if you do
-not use GitHub.
+Email **security@simtabi.com**. This repository is private, and GitHub private vulnerability
+reporting is not available on a private repository, so there is no "Report a vulnerability" button
+on its Security tab — email is the only channel here. If this repository is ever made public,
+enable private vulnerability reporting and make it the preferred channel.
 
 Do **not** open a public issue for a security report.
 
