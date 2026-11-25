@@ -3,6 +3,7 @@ package incus_test
 import (
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -178,13 +179,19 @@ func TestResolveHost(t *testing.T) {
 	f := &fake{rules: []rule{
 		{prefix: "ssh -G incus", out: "user runner\nhostname incus\nidentityfile ~/.ssh/k\nproxycommand authama ssh vm proxy incus\n"},
 		{prefix: "ssh -G bare", out: "user me\nhostname bare\nidentityfile ~/.ssh/id_ed25519\n"},
+		{prefix: "ssh -G Zz-NoSuchHost", out: "user me\nhostname zz-nosuchhost\nidentityfile ~/.ssh/id_rsa\nidentityfile ~/.ssh/id_ed25519\n"},
 	}}
 	r := incus.Runner{Run: f.run()}
-	if d, id, _ := r.ResolveHost(context.Background(), "incus"); !d || id != "~/.ssh/k" {
-		t.Fatalf("a ProxyCommand host is defined: %v %q", d, id)
+	if d, ids, _ := r.ResolveHost(context.Background(), "incus"); !d || len(ids) != 1 || ids[0] != "~/.ssh/k" {
+		t.Fatalf("a ProxyCommand host is defined: %v %q", d, ids)
 	}
 	if d, _, _ := r.ResolveHost(context.Background(), "bare"); d {
 		t.Fatal("a host ssh would reach by its bare name is not defined")
+	}
+	// ssh -G lowercases the hostname, so an alias with capitals and no Host
+	// block must still read as undefined.
+	if d, ids, _ := r.ResolveHost(context.Background(), "Zz-NoSuchHost"); d || len(ids) != 2 {
+		t.Fatalf("an undefined mixed-case alias read as defined: %v %v", d, ids)
 	}
 }
 
@@ -247,5 +254,20 @@ func TestClassifySSH(t *testing.T) {
 		if got := incus.ClassifySSH(in); got != want {
 			t.Errorf("%q: got %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestFirstPublicKeySkipsIdentitiesWithoutAPub(t *testing.T) {
+	dir := t.TempDir()
+	missing, present := dir+"/id_rsa", dir+"/id_ed25519"
+	if err := os.WriteFile(present+".pub", []byte("ssh-ed25519 AAAA present\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, file, err := incus.FirstPublicKey([]string{missing, present})
+	if err != nil || key != "ssh-ed25519 AAAA present" || file != present+".pub" {
+		t.Fatalf("got %q %q %v", key, file, err)
+	}
+	if _, _, err := incus.FirstPublicKey([]string{missing}); err == nil || !strings.Contains(err.Error(), "--key") {
+		t.Fatalf("no readable key must say how to pass one: %v", err)
 	}
 }

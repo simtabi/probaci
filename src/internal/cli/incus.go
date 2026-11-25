@@ -23,7 +23,8 @@ func cmdVMIncus(g *globals) *cobra.Command {
 		Use:   "find",
 		Short: "Probe VMPal's Linux VMs and rank them as an Incus and Docker engine",
 		Long: `find lists VMPal's Linux VMs, reads what each running one has (Incus, Docker,
-SSH, the account's groups) as root through VMPal, and ranks them. It changes nothing.
+SSH, the account's groups) as root through VMPal, and ranks them. It changes nothing in
+any VM; only --start, with --vm, starts that VM when it is off.
 A VM that already runs Incus and Docker ranks first; a name containing "incus" breaks ties.`,
 		Example: "  local-ci vm incus find --json",
 		Args:    cobra.NoArgs,
@@ -76,7 +77,8 @@ On this machine it then checks that ssh --alias works, creates the Docker contex
 ssh://<alias> when it is missing, and reads both engines' versions. It does not write
 ~/.ssh: when the SSH host is missing or its host-key pin is stale, the report gives
 the command that fixes it (authama's when authama is installed) and the exit status
-is 4. --dry-run prints the plan and changes nothing. Running setup twice changes
+is 4. --dry-run prints the plan and changes nothing: it never starts a VM, even with
+--start. Running setup twice changes
 nothing the second time.`,
 		Example: "  local-ci vm incus setup --alias incus\n  local-ci vm incus setup --vm 'Incus Test (Ubuntu)' --start --dry-run --json",
 		Args:    cobra.NoArgs,
@@ -87,20 +89,23 @@ nothing the second time.`,
 			ctx, cancel := context.WithTimeout(c.Context(), 45*time.Minute)
 			defer cancel()
 			r := incus.Runner{}
-			defined, identity, err := r.ResolveHost(ctx, alias)
+			defined, identities, err := r.ResolveHost(ctx, alias)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
-			pubkey := ""
+			pubkey, keyNote := "", ""
 			switch {
 			case keyPath != "":
 				if pubkey, err = incus.PublicKey(strings.TrimSuffix(keyPath, ".pub")); err != nil {
 					return exitcode.New(exitcode.Usage, "--key: %v", err)
 				}
 			case defined:
-				pubkey, _ = incus.PublicKey(identity) // a host without a readable key still gets set up; the check reports it
+				var keyErr error
+				if pubkey, _, keyErr = incus.FirstPublicKey(identities); keyErr != nil {
+					keyNote = "no key to authorize: " + keyErr.Error() // the rest of the guest is still set up
+				}
 			}
-			cands, err := r.Find(ctx, vmName, user, pubkey, start)
+			cands, err := r.Find(ctx, vmName, user, pubkey, start && !dryRun) // a dry run starts nothing
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
@@ -124,12 +129,18 @@ nothing the second time.`,
 				}
 			}
 			doc["probe"] = best.Probe
+			if keyNote != "" {
+				doc["key_note"] = keyNote
+			}
 			var host incus.HostCheck
 			if !dryRun {
 				_, dockerErr := exec.LookPath("docker")
 				host = r.CheckHost(ctx, alias, defined, dockerErr == nil)
 				_, authamaErr := exec.LookPath("authama")
 				host.Fixes = incus.Fixes(host, best.VM, best.Probe, authamaErr == nil)
+				if keyNote != "" {
+					host.Fixes = append(host.Fixes, keyNote)
+				}
 				doc["host"] = host
 			}
 			if err := printer(g).Emit(doc, func(w io.Writer) {

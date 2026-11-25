@@ -340,7 +340,7 @@ func Plan(p *Probe, pubkey string) ([]Step, error) {
 		})
 	}
 	if !p.SSHActive {
-		steps = append(steps, Step{Name: "enable ssh", Why: "this machine reaches the engine over SSH", Script: "systemctl enable --now ssh"})
+		steps = append(steps, Step{Name: "enable ssh", Why: "this machine reaches the engine over SSH", Script: "systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd"})
 	}
 	if !p.DockerActive {
 		steps = append(steps, Step{Name: "enable docker", Why: "the Docker context needs the daemon", Script: "systemctl enable --now docker"})
@@ -401,12 +401,14 @@ type HostCheck struct {
 	Fixes         []string `json:"fixes,omitempty"`
 }
 
-// ResolveHost reads what ssh would use for alias. A host is defined when ssh
-// would not just connect to the bare alias (a HostName or ProxyCommand is set).
-func (r Runner) ResolveHost(ctx context.Context, alias string) (defined bool, identity string, err error) {
+// ResolveHost reads what ssh would use for alias: whether a host is defined
+// (ssh would not just connect to the bare alias, because a HostName or
+// ProxyCommand is set) and every IdentityFile it would try, in order. ssh -G
+// prints the hostname lowercased, so the comparison ignores case.
+func (r Runner) ResolveHost(ctx context.Context, alias string) (defined bool, identities []string, err error) {
 	var out bytes.Buffer
 	if err := r.run()(ctx, "", nil, &out, "ssh", "-G", alias); err != nil {
-		return false, "", fmt.Errorf("ssh -G %s: %w", alias, err)
+		return false, nil, fmt.Errorf("ssh -G %s: %w", alias, err)
 	}
 	host, proxy := "", ""
 	for _, l := range strings.Split(out.String(), "\n") {
@@ -417,12 +419,22 @@ func (r Runner) ResolveHost(ctx context.Context, alias string) (defined bool, id
 		case "proxycommand":
 			proxy = val
 		case "identityfile":
-			if identity == "" {
-				identity = val
-			}
+			identities = append(identities, val)
 		}
 	}
-	return host != alias || (proxy != "" && proxy != "none"), identity, nil
+	return !strings.EqualFold(host, alias) || (proxy != "" && proxy != "none"), identities, nil
+}
+
+// FirstPublicKey returns the first identity whose .pub can be read. ssh lists
+// its default identities (id_rsa first) even for a host that names none, so
+// the first entry is not necessarily a key that exists.
+func FirstPublicKey(identities []string) (key, file string, err error) {
+	for _, id := range identities {
+		if k, err := PublicKey(id); err == nil {
+			return k, id + ".pub", nil
+		}
+	}
+	return "", "", fmt.Errorf("none of %s has a readable .pub; pass --key", strings.Join(identities, ", "))
 }
 
 // PublicKey reads identity + ".pub", expanding a leading ~.

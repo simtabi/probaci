@@ -15,12 +15,12 @@ local-ci vm incus setup [--alias incus] [--vm <name|id>] [--user <account>] [--k
 | `--user` | the account VMPal signs in as (`vmpal info`) | the guest account the SSH host logs in as |
 | `--start` | off | start the `--vm` VM when it is not running (never one nobody named) |
 | `--alias` | `incus` | the SSH host this machine reaches the engine as, and the Docker context's name |
-| `--key` | the SSH host's `IdentityFile` plus `.pub` | the public key to authorize in the guest |
-| `--dry-run` | off | print the plan and change nothing |
+| `--key` | the first of the SSH host's `IdentityFile`s whose `.pub` exists | the public key to authorize in the guest; with none, the rest is set up and the report says so |
+| `--dry-run` | off | print the plan and change nothing; it never starts a VM, even with `--start` |
 
 ## How a VM is chosen
 
-`find` lists VMPal's Linux VMs (`vmpal list --json`) and reads each running one as root through `vmpal exec --admin`, which needs no SSH, so a guest whose SSH is off or whose host key changed can still be read and repaired. It changes nothing. Each VM scores:
+`find` lists VMPal's Linux VMs (`vmpal list --json`) and reads each running one as root through `vmpal exec --admin`, which needs no SSH, so a guest whose SSH is off or whose host key changed can still be read and repaired. It changes nothing in any VM; only `--start`, with `--vm`, starts that VM when it is off. Each VM scores:
 
 | Fact | Points |
 |---|---|
@@ -37,7 +37,7 @@ The highest score wins. A tie is an error that asks for `--vm`, so the choice ne
 Only what the probe found missing, in this order, each as root:
 
 1. install `openssh-server`, `docker.io` and `incus` with apt (Debian and Ubuntu guests; any other guest that lacks a package is refused with the list to install by hand);
-2. `systemctl enable --now ssh`;
+2. `systemctl enable --now ssh` (or `sshd`, its name outside Debian);
 3. `systemctl enable --now docker`;
 4. `incus admin init --minimal`, when Incus has no storage pool;
 5. add the account to `docker` and `incus-admin`. **Both groups are root-equivalent in the guest**;
@@ -49,7 +49,7 @@ A guest that already has everything gets no steps, so running `setup` twice chan
 
 | Check | Result | What it does |
 |---|---|---|
-| `ssh -G <alias>` | defined or not | a host is defined when it sets a `HostName` other than the alias, or a `ProxyCommand` |
+| `ssh -G <alias>` | defined or not | a host is defined when it sets a `HostName` other than the alias (compared without case, since ssh lowercases it), or a `ProxyCommand` |
 | `ssh <alias> true` | `ok`, `host-key-changed`, `auth-failed`, `unreachable`, `undefined` | read from ssh's own message |
 | `docker context inspect <alias>` | `ok`, `created`, `missing`, `wrong-endpoint`, `no-docker` | creates `ssh://<alias>` when SSH works and the context is missing; never rewrites one that points elsewhere |
 | `docker --context <alias> version` | the server version | |
