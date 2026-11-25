@@ -370,7 +370,11 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	go func() {
 		pw.CloseWithError(run(ctx, "", nil, pw, ssh[0], append(ssh[1:], "tar -czf - -C "+wd+"/out .")...))
 	}()
-	_ = untar(pr, s.Out)
+	if err := untar(pr, s.Out); err != nil {
+		// Unblock the copy-out command if untar stopped reading early.
+		_ = pr.CloseWithError(err)
+		return code, envErr("copy %s/out back from %s: %v", wd, s.VM.Name, err)
+	}
 	return code, nil
 }
 
