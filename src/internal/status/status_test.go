@@ -97,3 +97,19 @@ func TestWorkflowAndCost(t *testing.T) {
 		t.Fatalf("estimates: %+v", est)
 	}
 }
+
+func TestSendRefusesARepoOrShaThatIsNotOne(t *testing.T) {
+	p := status.Build(passing(strings.Repeat("a", 40)), "local-ci/pre-push")
+	c := status.Client{BaseURL: "http://127.0.0.1:9"} // refused before any request, so no token
+	for _, tc := range [][2]string{
+		{"acme/app?x=1", "abc123"},
+		{"acme/../orgs/x", "abc123"},
+		{"acme", "abc123"},
+		{"acme/app", "abc123/../../x"},
+		{"acme/app", "not-a-sha"},
+	} {
+		if _, err := c.Send(context.Background(), tc[0], tc[1], p); err == nil || !strings.Contains(err.Error(), "not a") {
+			t.Errorf("Send(%q, %q) must be refused before any request, got %v", tc[0], tc[1], err)
+		}
+	}
+}

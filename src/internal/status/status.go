@@ -124,13 +124,20 @@ func Token() (string, error) {
 		}
 	}
 	if p, err := exec.LookPath("gh"); err == nil {
-		out, err := exec.Command(p, "auth", "token").Output()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, p, "auth", "token").Output()
 		if err == nil && len(bytes.TrimSpace(out)) > 0 {
 			return string(bytes.TrimSpace(out)), nil
 		}
 	}
 	return "", errors.New("no GitHub token: set GITHUB_TOKEN or sign in with `gh auth login`")
 }
+
+var (
+	repoRe = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	shaRe  = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
+)
 
 // Client posts statuses.
 type Client struct {
@@ -141,6 +148,12 @@ type Client struct {
 
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
+	if !repoRe.MatchString(repo) {
+		return 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
+	}
+	if !shaRe.MatchString(sha) {
+		return 0, fmt.Errorf("%q is not a commit SHA", sha)
+	}
 	b, _ := json.Marshal(p)
 	base := c.BaseURL
 	if base == "" {
