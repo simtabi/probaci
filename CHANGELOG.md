@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A job's `dir` must stay inside the project, and no image may start with `-`.** `dir` went into
+  `filepath.Join(snapshot, dir)` unchecked, so `dir: ../other` or `dir: /etc` ran the job outside
+  the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
+  a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
+  loading.**
 - **The `self` job is green again: three failures, three unrelated causes.** Every pull request in
   this repository was red, and the Dependabot PR was the only one of four across the estate that
   could not merge. None of the three was a flaky runner.
