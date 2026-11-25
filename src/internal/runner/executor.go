@@ -348,7 +348,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	// The remote shell is sh on Linux/macOS guests; Windows guests are expected to
 	// have Git for Windows' sh on PATH (vm/packer/windows provisions it).
-	qwd, qout := shellQuote(wd), shellQuote(wd+"/out")
+	qwd, qout := remotePath(wd), remotePath(wd+"/out")
 	prep := fmt.Sprintf("rm -rf %s && mkdir -p %s && tar -xzf - -C %s", qwd, qout, qwd)
 	if err := run(ctx, "", tarball, s.Stdout, ssh[0], append(ssh[1:], prep)...); err != nil {
 		return -1, envErr("copy into %s: %v", s.VM.Name, err)
@@ -361,7 +361,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	if s.Subdir != "" {
 		dir = wd + "/" + s.Subdir
 	}
-	script := fmt.Sprintf("cd %s && export LOCAL_CI_OUT=%s CI=true; %s %s", shellQuote(dir), qout, strings.Join(envs, " "), s.Script)
+	script := fmt.Sprintf("cd %s && export LOCAL_CI_OUT=%s CI=true; %s %s", remotePath(dir), qout, strings.Join(envs, " "), s.Script)
 	err = run(ctx, "", nil, s.Stdout, ssh[0], append(ssh[1:], script)...)
 	code := 0
 	var ee *vm.ExitError
@@ -381,6 +381,18 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 		return code, envErr("copy %s/out back from %s: %v", wd, s.VM.Name, err)
 	}
 	return code, nil
+}
+
+// remotePath quotes p for the guest's shell, keeping a leading ~ expandable so
+// workdir: ~/ci still means the guest user's home.
+func remotePath(p string) string {
+	switch {
+	case p == "~":
+		return `"$HOME"`
+	case strings.HasPrefix(p, "~/"):
+		return `"$HOME"/` + shellQuote(p[2:])
+	}
+	return shellQuote(p)
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

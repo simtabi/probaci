@@ -84,3 +84,13 @@ func TestVMExecQuotesWorkdirAndSubdirForTheRemoteShell(t *testing.T) {
 		t.Fatalf("remote commands:\n%s\nwant\n%s", strings.Join(f.remote, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestVMExecKeepsATildeWorkdirInTheGuestsHome(t *testing.T) {
+	f := &fakeVM{outTar: tgz(t, nil, "./").Bytes()}
+	if _, err := (VMExec{Run: f.run()}).Exec(context.Background(), vmSpec(t, "~/ci", "")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.remote[0], `rm -rf "$HOME"/'ci' && mkdir -p "$HOME"/'ci/out'`) || !strings.HasPrefix(f.remote[1], `cd "$HOME"/'ci' && export LOCAL_CI_OUT="$HOME"/'ci/out'`) {
+		t.Fatalf("remote commands: %q", f.remote)
+	}
+}
