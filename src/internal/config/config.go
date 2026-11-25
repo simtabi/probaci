@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -385,10 +386,11 @@ func insideProject(dir string) bool {
 	if dir == "" {
 		return true
 	}
-	if filepath.IsAbs(dir) || filepath.VolumeName(dir) != "" || strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, `\`) {
+	if filepath.IsAbs(dir) || filepath.VolumeName(dir) != "" || strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, `\`) || (len(dir) > 1 && dir[1] == ':') {
 		return false
 	}
-	d := filepath.ToSlash(filepath.Clean(filepath.FromSlash(dir)))
+	// A backslash is a separator on Windows guests, so treat it as one here too.
+	d := path.Clean(strings.ReplaceAll(dir, `\`, "/"))
 	return d != ".." && !strings.HasPrefix(d, "../")
 }
 

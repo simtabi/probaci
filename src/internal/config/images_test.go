@@ -35,4 +35,3 @@ func TestToolsImageStagesMatchTheJobDefaults(t *testing.T) {
 		}
 	}
 }
-

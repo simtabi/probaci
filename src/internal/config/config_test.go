@@ -67,6 +67,8 @@ func TestParseRejects(t *testing.T) {
 		"not yaml":          "version: [1\n",
 		"dir escapes":       "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: ../other}\n",
 		"dir escapes later": "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: pkg/../../other}\n",
+		"dir backslash":     "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: '..\\x'}\n",
+		"dir drive":         "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: 'C:/x'}\n",
 		"dir absolute":      "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: /etc}\n",
 		"image is a flag":   "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, image: --privileged}\n",
 		"images is a flag":  "version: 1\nimages: {node: --privileged}\njobs: []\n",
