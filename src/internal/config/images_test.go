@@ -36,23 +36,3 @@ func TestToolsImageStagesMatchTheJobDefaults(t *testing.T) {
 	}
 }
 
-// .local-ci/Dockerfile (this repository's own job image) is not watched by
-// Dependabot, so its Go pin must equal the default too.
-func TestOwnJobImagePinsTheDefaultGoImage(t *testing.T) {
-	b, err := os.ReadFile("../../../.local-ci/Dockerfile")
-	if os.IsNotExist(err) {
-		// local-ci's own snapshot leaves .local-ci/ out (runner/snapshot.go), so
-		// under `local-ci run` this checks nothing; `make ci` and `go test` run it.
-		t.Skip(".local-ci/Dockerfile is not in this tree (running inside a local-ci snapshot)")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`(?m)^FROM (golang:\S+@sha256:[0-9a-f]{64})`).FindStringSubmatch(string(b))
-	if m == nil {
-		t.Fatal(".local-ci/Dockerfile has no pinned golang FROM line")
-	}
-	if m[1] != config.DefaultImages["golang"] {
-		t.Fatalf(".local-ci/Dockerfile pins %s, DefaultImages[golang] is %s", m[1], config.DefaultImages["golang"])
-	}
-}

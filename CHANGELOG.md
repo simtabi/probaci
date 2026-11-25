@@ -14,8 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
   loading.**
 - **Job defaults use the tools image's pins:** node:26, python:3.15 and php:8.5 (from Dependabot #3)
-  in place of node:24, python:3.13 and php:8.4. Tests fail when `image/Dockerfile`'s stages or
-  `.local-ci/Dockerfile`'s Go pin disagree with `src/internal/config/images.go`.
+  in place of node:24, python:3.13 and php:8.4. A test fails when `image/Dockerfile`'s stages
+  disagree with `src/internal/config/images.go`.
 
 ### Fixed
 
