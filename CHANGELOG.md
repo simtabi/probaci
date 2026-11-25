@@ -64,6 +64,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `local-ci vm incus find` and `local-ci vm incus setup`: find a VMPal Linux VM to serve as a remote
+  Incus and Docker engine, rank the running ones (Incus initialised, Docker, SSH, an `incus` name;
+  a tie asks for `--vm`), and set the chosen one up as root through `vmpal exec --admin`, which needs
+  no SSH: install `openssh-server`, `docker.io` and `incus` when missing (Debian and Ubuntu), turn on
+  ssh and docker, run `incus admin init --minimal`, add the account to `docker` and `incus-admin`,
+  and authorize the SSH host's public key. It then checks `ssh <alias>`, creates the Docker context
+  `ssh://<alias>` when missing, and reads both engines' versions. It never writes `~/.ssh`: a missing
+  host or a stale host-key pin is reported with the fix (authama's command when installed, with the
+  guest's real fingerprints) and exit 4. A finished guest gets no steps, so a second run changes
+  nothing. See `docs/tools/incus.md`.
 - `local-ci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,
   uv, poetry, pipenv), Go, Rust, Java/Kotlin (Maven, Gradle), .NET, Ruby, Swift, Dart/Flutter,
   Elixir, Terraform/Helm/Pulumi/Ansible, Dockerfiles and shell; monorepo workspaces (pnpm/npm/yarn/

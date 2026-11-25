@@ -276,7 +276,7 @@ named in .local-ci.yml afterwards (docs/vms.md).`,
 		one("start", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Start(ctx, v) }),
 		one("reset", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Reset(ctx, v) }),
 		one("stop", func(ctx context.Context, p vm.Provider, v config.VM) error { return p.Stop(ctx, v) }),
-		list)
+		list, cmdVMIncus(g))
 	return c
 }
 
