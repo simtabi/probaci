@@ -1,6 +1,6 @@
 # Commands and exit codes
 
-Sixteen commands, each with `--help`, examples and `--json`.
+Fifteen commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|

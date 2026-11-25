@@ -13,6 +13,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
   a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
   loading.**
+- **Job defaults use the tools image's pins:** node:26, python:3.15 and php:8.5 (from Dependabot #3)
+  in place of node:24, python:3.13 and php:8.4. Tests fail when `image/Dockerfile`'s stages or
+  `.local-ci/Dockerfile`'s Go pin disagree with `src/internal/config/images.go`.
+
+### Fixed
+
+- **VM jobs now copy their outputs back.** The guest sends `$LOCAL_CI_OUT` as
+  `tar -czf - -C <wd>/out .`, whose first entry is `./`; `untar` refused it as an escape and
+  `VMExec` dropped the error, so no VM job's reports ever reached the host. A failed copy-back is
+  now an environment error.
+- **VM paths are quoted** for the remote shell: the workdir and the job's `dir` went into `rm -rf`,
+  `cd` and `tar -C` unquoted.
+- **A data race on the registry proxy:** parallel installs read the proxy outside the engine lock
+  while another set it (`go test -race` reported it); it is now read and started under the lock.
+- **`status post` refuses a repository that is not `owner/name` or a SHA that is not hex**, before
+  any request (`acme/../orgs/x` was sent as a path). `gh auth token` (10s) and `lefthook install`
+  (1m) are bounded.
+- A builtin job whose log could not be written is an error, and `clean --containers` reports a
+  failed `rm -f`.
+- Docs: `commands.md` said sixteen commands (there are fifteen; a test now compares it with the
+  command tree); the exit-code lists in the README and getting-started gained 2, 7 and 70; the
+  four `LOCAL_CI_*` environment variables are documented in `docs/configuration.md`.
 - **The `self` job is green again: three failures, three unrelated causes.** Every pull request in
   this repository was red, and the Dependabot PR was the only one of four across the estate that
   could not merge. None of the three was a flaky runner.

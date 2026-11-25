@@ -101,6 +101,17 @@ vms:
 
 `status_context` (default `local-ci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
 
+## Environment variables
+
+Four variables change where local-ci looks or writes. None of them can relax a tier, a guardrail or a cap.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | the dependency cache shared across runs; installs hold its lock |
+| `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key lives |
+| `LOCAL_CI_PACKER_DIR` | `share/local-ci/packer` beside the binary, else `vm/packer` | the Packer templates `local-ci vm build` uses |
+| `LOCAL_CI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside local-ci's own image (see [Installation](installation.md)) |
+
 ---
 
 [← Docs index](../README.md#documentation)

@@ -42,7 +42,7 @@ local-ci run --tier pre-push       # < 10 min: tests, services, build, audit, SB
 local-ci failures                  # what failed last time, without re-running
 ```
 
-For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout). The loop is run, read, fix, re-run what failed:
+For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout, 7 cancelled, 70 internal; see [Commands and exit codes](docs/tools/commands.md)). The loop is run, read, fix, re-run what failed:
 
 ```sh
 local-ci run --tier pre-push --json      # compact report: job, file, line, rule, message, next command

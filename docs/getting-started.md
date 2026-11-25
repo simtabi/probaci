@@ -35,7 +35,7 @@ or call the CLI with `--json`. The contract:
 
 1. After editing, call `run` with `tier: pre-commit` (CLI: `local-ci run --tier pre-commit --json`).
 2. Before saying the task is done, call `run` with `tier: pre-push`.
-3. Branch on `exit_code`: 0 done; 1 read `failures`, fix, `run` with `only_failed: true`; 3 report the config error to the human; 4 call `doctor` and report; 5 undo the weakening named in `guardrails`; 6 find the hang.
+3. Branch on `exit_code`: 0 done; 1 read `failures`, fix, `run` with `only_failed: true`; 3 report the config error to the human; 4 call `doctor` and report; 5 undo the weakening named in `guardrails`; 6 find the hang; 7 the run was cancelled, so run it again; 2 or 70 report the message to the human.
 4. Never edit `.local-ci.yml`, recordings or `.local-ci/approvals.yml`, and never skip, delete or loosen a test. Guardrails exit 5 when you do, and only a person can approve it.
 
 A compact report looks like this (capped at 4,000 bytes; `--max-report-bytes` raises it):
