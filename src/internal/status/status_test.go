@@ -105,11 +105,27 @@ func TestSendRefusesARepoOrShaThatIsNotOne(t *testing.T) {
 		{"acme/app?x=1", "abc123"},
 		{"acme/../orgs/x", "abc123"},
 		{"acme", "abc123"},
+		{"acme/..", "abc123"},
+		{"acme/.", "abc123"},
 		{"acme/app", "abc123/../../x"},
 		{"acme/app", "not-a-sha"},
 	} {
 		if _, err := c.Send(context.Background(), tc[0], tc[1], p); err == nil || !strings.Contains(err.Error(), "not a") {
 			t.Errorf("Send(%q, %q) must be refused before any request, got %v", tc[0], tc[1], err)
 		}
+	}
+}
+
+func TestSendAcceptsADotRepository(t *testing.T) {
+	testutil.RequireListen(t)
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	p := status.Build(passing(strings.Repeat("a", 40)), "local-ci/pre-push")
+	if _, err := (status.Client{BaseURL: srv.URL}).Send(context.Background(), "acme/.github", "abc123", p); err != nil || path != "/repos/acme/.github/statuses/abc123" {
+		t.Fatalf("acme/.github is a real repository name: %v %s", err, path)
 	}
 }

@@ -148,7 +148,7 @@ type Client struct {
 
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
-	if !repoRe.MatchString(repo) {
+	if !repoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
 		return 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
 	}
 	if !shaRe.MatchString(sha) {
