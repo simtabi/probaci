@@ -13,7 +13,7 @@ import (
 
 type okExec struct{}
 
-func (okExec) Name() string                             { return "fake" }
+func (okExec) Name() string                            { return "fake" }
 func (okExec) Exec(context.Context, Spec) (int, error) { return 0, nil }
 
 // Parallel jobs with different installs each start or reuse the registry
