@@ -348,7 +348,8 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	// The remote shell is sh on Linux/macOS guests; Windows guests are expected to
 	// have Git for Windows' sh on PATH (vm/packer/windows provisions it).
-	prep := fmt.Sprintf("rm -rf %[1]s && mkdir -p %[1]s/out && tar -xzf - -C %[1]s", wd)
+	qwd, qout := shellQuote(wd), shellQuote(wd+"/out")
+	prep := fmt.Sprintf("rm -rf %s && mkdir -p %s && tar -xzf - -C %s", qwd, qout, qwd)
 	if err := run(ctx, "", tarball, s.Stdout, ssh[0], append(ssh[1:], prep)...); err != nil {
 		return -1, envErr("copy into %s: %v", s.VM.Name, err)
 	}
@@ -356,7 +357,11 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	for _, kv := range sortedEnv(s.Env) {
 		envs = append(envs, "export "+shellQuote(kv)+";")
 	}
-	script := fmt.Sprintf("cd %s/%s && export LOCAL_CI_OUT=%s/out CI=true; %s %s", wd, s.Subdir, wd, strings.Join(envs, " "), s.Script)
+	dir := wd
+	if s.Subdir != "" {
+		dir = wd + "/" + s.Subdir
+	}
+	script := fmt.Sprintf("cd %s && export LOCAL_CI_OUT=%s CI=true; %s %s", shellQuote(dir), qout, strings.Join(envs, " "), s.Script)
 	err = run(ctx, "", nil, s.Stdout, ssh[0], append(ssh[1:], script)...)
 	code := 0
 	var ee *vm.ExitError
@@ -368,7 +373,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(run(ctx, "", nil, pw, ssh[0], append(ssh[1:], "tar -czf - -C "+wd+"/out .")...))
+		pw.CloseWithError(run(ctx, "", nil, pw, ssh[0], append(ssh[1:], "tar -czf - -C "+qout+" .")...))
 	}()
 	if err := untar(pr, s.Out); err != nil {
 		// Unblock the copy-out command if untar stopped reading early.

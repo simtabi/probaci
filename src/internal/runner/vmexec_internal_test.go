@@ -69,3 +69,18 @@ func TestVMExecReportsAFailedCopyBack(t *testing.T) {
 		t.Fatalf("a broken copy-back must be an environment error, got %v", err)
 	}
 }
+
+func TestVMExecQuotesWorkdirAndSubdirForTheRemoteShell(t *testing.T) {
+	f := &fakeVM{outTar: tgz(t, nil, "./").Bytes()}
+	if _, err := (VMExec{Run: f.run()}).Exec(context.Background(), vmSpec(t, "/tmp/ci dir;x", "my pkg")); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`rm -rf '/tmp/ci dir;x' && mkdir -p '/tmp/ci dir;x/out' && tar -xzf - -C '/tmp/ci dir;x'`,
+		`cd '/tmp/ci dir;x/my pkg' && export LOCAL_CI_OUT='/tmp/ci dir;x/out' CI=true;  make test`,
+		`tar -czf - -C '/tmp/ci dir;x/out' .`,
+	}
+	if strings.Join(f.remote, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("remote commands:\n%s\nwant\n%s", strings.Join(f.remote, "\n"), strings.Join(want, "\n"))
+	}
+}
