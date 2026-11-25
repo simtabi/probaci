@@ -42,7 +42,7 @@ local-ci run --tier pre-push       # < 10 min: tests, services, build, audit, SB
 local-ci failures                  # what failed last time, without re-running
 ```
 
-For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout). The loop is run, read, fix, re-run what failed:
+For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout, 7 cancelled, 70 internal; see [Commands and exit codes](docs/tools/commands.md)). The loop is run, read, fix, re-run what failed:
 
 ```sh
 local-ci run --tier pre-push --json      # compact report: job, file, line, rule, message, next command
@@ -76,6 +76,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
+- [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it
 - [Sandbox](docs/sandbox.md) — the agent image as a sandbox
 - [Research](docs/research.md) — the facts checked on 2026-11-04 and what they decided
 - [Troubleshooting](docs/troubleshooting.md)

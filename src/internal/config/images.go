@@ -4,14 +4,16 @@ package config
 // its multi-arch index, so arm64 and amd64 hosts resolve the same tag to their own
 // architecture. Resolved from the registries on 2026-11-04 (docs/images.md has the
 // command). Debian slim (glibc) is the default; see docs/images.md for when Alpine
-// (musl) is safe.
+// (musl) is safe. node, python and php follow image/Dockerfile's stages, which
+// Dependabot updates (node:26, python:3.15, php:8.5 from Dependabot #3, 2026-11-17);
+// TestToolsImageStagesMatchTheJobDefaults keeps the two in step.
 var DefaultImages = map[string]string{
 	"base":      "debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4",
 	"golang":    "golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385",
-	"node":      "node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2f3c9879d49d6b446",
+	"node":      "node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc",
 	"bun":       "oven/bun:1-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4",
-	"python":    "python:3.13-slim-trixie@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1",
-	"php":       "php:8.4-cli-trixie@sha256:7e7413ed31b8c42b31c939cc83b3758b1cd618f7bf3803f5a0c39f98d4adcbee",
+	"python":    "python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928",
+	"php":       "php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9",
 	"composer":  "composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c",
 	"rust":      "rust:1-slim-trixie@sha256:ea0999ff67355d958b8799b6751c879a6d770076d26047dca66f6e51e77930d3",
 	"temurin":   "eclipse-temurin:21-jdk@sha256:ebfbb18d11ff163ee83b21258acf12248af48d22a0fdfdc68fa1a1516c05976a",

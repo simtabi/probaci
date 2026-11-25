@@ -1,6 +1,6 @@
 # Commands and exit codes
 
-Sixteen commands, each with `--help`, examples and `--json`.
+Fifteen commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|
@@ -16,6 +16,8 @@ Sixteen commands, each with `--help`, examples and `--json`.
 | `vm build <template>` | `packer init` and `packer build` on `vm/packer/<template>`; `--only` |
 | `vm start\|reset\|stop <name>` | lifecycle of a VM declared in the config |
 | `vm list` | VMs known to installed providers and declared in the config |
+| `vm incus find` | rank VMPal's Linux VMs as an Incus and Docker engine; `--vm`, `--user`, `--start` ([Incus engine VMs](incus.md)) |
+| `vm incus setup` | install and turn on what the chosen VM lacks, then check SSH, the Docker context and both engines; `--alias`, `--key`, `--dry-run` |
 | `mcp` | the MCP server on stdio |
 | `agent-docs [path]` | the marked section in AGENTS.md and CLAUDE.md |
 | `doctor [path]` | environment checks with fixes |

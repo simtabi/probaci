@@ -8,6 +8,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A job's `dir` must stay inside the project, and no image may start with `-`.** `dir` went into
+  `filepath.Join(snapshot, dir)` unchecked, so `dir: ../other` or `dir: /etc` ran the job outside
+  the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
+  a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
+  loading.**
+- **Job defaults use the tools image's pins:** node:26, python:3.15 and php:8.5 (from Dependabot #3)
+  in place of node:24, python:3.13 and php:8.4. A test fails when `image/Dockerfile`'s stages
+  disagree with `src/internal/config/images.go`.
+
+### Fixed
+
+- **VM jobs now copy their outputs back.** The guest sends `$LOCAL_CI_OUT` as
+  `tar -czf - -C <wd>/out .`, whose first entry is `./`; `untar` refused it as an escape and
+  `VMExec` dropped the error, so no VM job's reports ever reached the host. A failed copy-back is
+  now an environment error.
+- **VM paths are quoted** for the remote shell: the workdir and the job's `dir` went into `rm -rf`,
+  `cd` and `tar -C` unquoted.
+- **A data race on the registry proxy:** parallel installs read the proxy outside the engine lock
+  while another set it (`go test -race` reported it); it is now read and started under the lock.
+- **`status post` refuses a repository that is not `owner/name` or a SHA that is not hex**, before
+  any request (`acme/../orgs/x` was sent as a path). `gh auth token` (10s) and `lefthook install`
+  (1m) are bounded.
+- A builtin job whose log could not be written is an error, and `clean --containers` reports a
+  failed `rm -f`.
+- Docs: `commands.md` said sixteen commands (there are fifteen; a test now compares it with the
+  command tree); the exit-code lists in the README and getting-started gained 2, 7 and 70; the
+  four `LOCAL_CI_*` environment variables are documented in `docs/configuration.md`.
 - **The `self` job is green again: three failures, three unrelated causes.** Every pull request in
   this repository was red, and the Dependabot PR was the only one of four across the estate that
   could not merge. None of the three was a flaky runner.
@@ -64,6 +91,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `local-ci vm incus find` and `local-ci vm incus setup`: find a VMPal Linux VM to serve as a remote
+  Incus and Docker engine, rank the running ones (Incus initialised, Docker, SSH, an `incus` name;
+  a tie asks for `--vm`), and set the chosen one up as root through `vmpal exec --admin`, which needs
+  no SSH: install `openssh-server`, `docker.io` and `incus` when missing (Debian and Ubuntu), turn on
+  ssh and docker, run `incus admin init --minimal`, add the account to `docker` and `incus-admin`,
+  and authorize the SSH host's public key. It then checks `ssh <alias>`, creates the Docker context
+  `ssh://<alias>` when missing, and reads both engines' versions. It never writes `~/.ssh`: a missing
+  host or a stale host-key pin is reported with the fix (authama's command when installed, with the
+  guest's real fingerprints) and exit 4. A finished guest gets no steps, so a second run changes
+  nothing. See `docs/tools/incus.md`.
 - `local-ci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,
   uv, poetry, pipenv), Go, Rust, Java/Kotlin (Maven, Gradle), .NET, Ruby, Swift, Dart/Flutter,
   Elixir, Terraform/Helm/Pulumi/Ansible, Dockerfiles and shell; monorepo workspaces (pnpm/npm/yarn/

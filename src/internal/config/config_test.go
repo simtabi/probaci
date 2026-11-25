@@ -65,6 +65,14 @@ func TestParseRejects(t *testing.T) {
 		"bad duration":      "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, timeout: soon}\n",
 		"eval unbounded":    "version: 1\njobs: []\nai:\n  eval: {enabled: true, run: x, max_usd: 0, max_requests: 1, timeout: 1m}\n",
 		"not yaml":          "version: [1\n",
+		"dir escapes":       "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: ../other}\n",
+		"dir escapes later": "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: pkg/../../other}\n",
+		"dir backslash":     "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: '..\\x'}\n",
+		"dir drive":         "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: 'C:/x'}\n",
+		"dir absolute":      "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: /etc}\n",
+		"image is a flag":   "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, image: --privileged}\n",
+		"images is a flag":  "version: 1\nimages: {node: --privileged}\njobs: []\n",
+		"service flag":      "version: 1\nservices: {db: {image: -v/:/host}}\njobs: []\n",
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -160,5 +168,14 @@ func TestToolsImageIsLocal(t *testing.T) {
 	}
 	if got := (&config.Config{}).Image(config.Job{Image: config.LegacyToolsImage}); got != config.ToolsImage {
 		t.Errorf("a job naming the legacy image resolves to %q", got)
+	}
+}
+
+func TestParseAcceptsPackageDirsInsideTheProject(t *testing.T) {
+	for _, d := range []string{"", ".", "pkg", "apps/web", "./apps/web", "apps/web/../api"} {
+		raw := "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: '" + d + "'}\n"
+		if _, err := config.Parse([]byte(raw), "x"); err != nil {
+			t.Errorf("dir %q should load: %v", d, err)
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -359,8 +360,38 @@ func (c *Config) check() error {
 		if j.Timeout != "" && !durRe.MatchString(j.Timeout) {
 			return fmt.Errorf("job %q: timeout %q is not a duration like 90s or 10m", j.Name, j.Timeout)
 		}
+		if !insideProject(j.Dir) {
+			return fmt.Errorf("job %q: dir %q must be a path inside the project, relative to its root", j.Name, j.Dir)
+		}
+		if strings.HasPrefix(j.Image, "-") {
+			return fmt.Errorf("job %q: image %q is not an image reference", j.Name, j.Image)
+		}
+	}
+	for k, v := range c.Images {
+		if strings.HasPrefix(v, "-") {
+			return fmt.Errorf("images: %s %q is not an image reference", k, v)
+		}
+	}
+	for k, sv := range c.Services {
+		if strings.HasPrefix(sv.Image, "-") {
+			return fmt.Errorf("services: %s image %q is not an image reference", k, sv.Image)
+		}
 	}
 	return nil
+}
+
+// insideProject reports whether dir, as a job's package directory, stays inside
+// the snapshot: relative, and never climbing above the root once cleaned.
+func insideProject(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if filepath.IsAbs(dir) || filepath.VolumeName(dir) != "" || strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, `\`) || (len(dir) > 1 && dir[1] == ':') {
+		return false
+	}
+	// A backslash is a separator on Windows guests, so treat it as one here too.
+	d := path.Clean(strings.ReplaceAll(dir, `\`, "/"))
+	return d != ".." && !strings.HasPrefix(d, "../")
 }
 
 func (c *Config) applyDefaults() {

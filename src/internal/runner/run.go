@@ -530,13 +530,14 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	if e.inContainer() && vmCfg == nil {
 		spec.Caches = e.cacheRoot()
 	}
-	if spec.Network == "registry" && e.proxy != nil {
+	proxy := e.currentProxy()
+	if spec.Network == "registry" && proxy != nil {
 		tok := token()
-		e.proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
-		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(e.proxy.Addr())
+		proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
+		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		e.tagJob(tok, j.Name)
 	}
-	if j.Network == "open" && e.proxy != nil {
+	if j.Network == "open" && proxy != nil {
 		spec.Network = "open"
 	}
 	code, err := ex.Exec(jctx, spec)
@@ -705,22 +706,10 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		if e.inContainer() {
 			spec.Caches = cache
 		}
-		if e.proxy == nil {
-			p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()])
-			if err == nil {
-				e.mu.Lock()
-				if e.proxy == nil {
-					e.proxy = p
-				} else {
-					_ = p.Close()
-				}
-				e.mu.Unlock()
-			}
-		}
-		if e.proxy != nil {
+		if proxy := e.installProxy(); proxy != nil {
 			tok := token()
-			e.proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
-			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(e.proxy.Addr())
+			proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
+			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		}
 		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 		defer cancel()
@@ -740,6 +729,27 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		}
 	})
 	return ir.ok, ir.msg, ir.env
+}
+
+// currentProxy returns the proxy if one is running, without starting one.
+func (e *engine) currentProxy() *egress.Proxy {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.proxy
+}
+
+// installProxy returns the registry proxy installs share, starting it on first
+// use. Parallel installs call it at once, so the pointer is read and set only
+// under e.mu. A proxy that cannot start leaves installs without one, as before.
+func (e *engine) installProxy() *egress.Proxy {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.proxy == nil {
+		if p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()]); err == nil {
+			e.proxy = p
+		}
+	}
+	return e.proxy
 }
 
 func firstNonEmpty(s ...string) string {

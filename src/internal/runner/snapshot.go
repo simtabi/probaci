@@ -169,14 +169,22 @@ func untar(r io.Reader, dest string) error {
 			return err
 		}
 		target := filepath.Join(dest, filepath.FromSlash(h.Name))
-		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) {
+		root := filepath.Clean(dest)
+		if target == root && h.Typeflag == tar.TypeDir {
+			continue // the "./" entry `tar -C dir .` writes first is dest itself
+		}
+		if !strings.HasPrefix(target, root+string(os.PathSeparator)) {
 			return fmt.Errorf("tar entry escapes destination: %s", h.Name)
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			_ = os.MkdirAll(target, 0o755)
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
 		case tar.TypeReg:
-			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
 			f, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 			if err != nil {
 				return err

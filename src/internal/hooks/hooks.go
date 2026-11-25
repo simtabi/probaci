@@ -3,12 +3,14 @@
 package hooks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/simtabi/local-ci/src/internal/gitx"
 )
@@ -79,7 +81,7 @@ func Install(root, manager string) (*Result, error) {
 		res.Written = append(res.Written, p)
 		if _, err := exec.LookPath("lefthook"); err != nil {
 			res.Notes = append(res.Notes, "lefthook is not on PATH; install it, then run `lefthook install`")
-		} else if out, err := exec.Command("lefthook", "-C", root, "install").CombinedOutput(); err != nil {
+		} else if out, err := lefthookInstall(root); err != nil {
 			res.Notes = append(res.Notes, "lefthook install: "+strings.TrimSpace(string(out)))
 		}
 		return res, nil
@@ -134,4 +136,12 @@ func Uninstall(root string) (*Result, error) {
 		res.Notes = append(res.Notes, "run `lefthook uninstall` to remove lefthook's own hook shims")
 	}
 	return res, nil
+}
+
+// lefthookInstall runs `lefthook install`, bounded so a hung lefthook cannot
+// hang local-ci.
+func lefthookInstall(root string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return exec.CommandContext(ctx, "lefthook", "-C", root, "install").CombinedOutput()
 }
