@@ -46,6 +46,10 @@ Provisioning installs only git, curl, tar and OpenSSH, adds the public key, lock
 
 The Linux templates render their installer files with Packer's `templatefile()`. The Windows `autounattend.xml` still carries a `REPLACED_AT_BUILD` placeholder password that you must substitute before building, and the macOS template's `parallels-ipsw` fields follow the plugin docs but have not been validated: run `packer validate` first. Xcode needs an Apple ID, so install it by hand once and snapshot after.
 
+## Incus and Docker engine VMs
+
+A VMPal Linux VM can also serve as a remote Incus and Docker engine. `local-ci vm incus setup` finds the best one, installs what it lacks and checks SSH and the Docker context; see [Incus engine VMs](tools/incus.md).
+
 ## Licensing
 
 - **Windows:** an unactivated Windows 11 guest works for CI with a watermark and limited personalisation; Windows Server evaluation media runs 180 days. Use licences your organisation owns beyond that.
