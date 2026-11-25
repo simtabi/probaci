@@ -12,7 +12,8 @@ local-ci decides whether other people's work passed, so its own rules are strict
 4. Open a pull request into `main`. Nothing reaches `main` any other way.
 
 The Go module is `src/`. Run Go as `go -C src …` or through the Makefile; a bare `go test ./...`
-at the repository root finds no packages and passes.
+at the repository root finds no packages and passes. `make ci` (format, vet, then the tests under
+`-race`, about 11 seconds) is the quick gate; `make lint` and `local-ci run --tier full` complete it.
 
 ## Rules for code
 

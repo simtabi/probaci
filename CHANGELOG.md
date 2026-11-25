@@ -19,6 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy
+  race fixed in #5 passed every plain run. CI's own test job is defined in the protected
+  `.local-ci.yml`, so adding `-race` there is a person's edit.
 - **VM jobs now copy their outputs back.** The guest sends `$LOCAL_CI_OUT` as
   `tar -czf - -C <wd>/out .`, whose first entry is `./`; `untar` refused it as an escape and
   `VMExec` dropped the error, so no VM job's reports ever reached the host. A failed copy-back is
