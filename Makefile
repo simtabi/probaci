@@ -25,8 +25,10 @@ build:
 	go -C $(MODULE) build -trimpath -ldflags "$(LDFLAGS)" -o ../$(BIN) $(PKG)
 	@$(CHECK_BUILD) -min 2
 
+# -race: the runner starts installs and jobs in parallel, and a race there
+# (the registry proxy, 2026-11-25) passed every plain test run.
 test:
-	go -C $(MODULE) test -count=1 ./...
+	go -C $(MODULE) test -race -count=1 ./...
 
 vet:
 	go -C $(MODULE) vet ./...

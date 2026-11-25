@@ -1,0 +1,6 @@
+approvals:
+  - path: .local-ci.yml
+    rule: config-weakened
+    sha256: 73bb5cf789aa2db4ad057f05ac919533c5ef11f6c0610e3433929f04e056c4a4
+    reason: "test job gains -race: a stronger check"
+    by: Imani Manyara
