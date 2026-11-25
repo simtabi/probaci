@@ -432,7 +432,9 @@ func pruneContainers(c *cobra.Command, dry bool) (int, string) {
 	}
 	ids := strings.Fields(string(out))
 	if !dry && len(ids) > 0 {
-		_ = exec.CommandContext(ctx, bin, append([]string{"rm", "-f"}, ids...)...).Run()
+		if err := exec.CommandContext(ctx, bin, append([]string{"rm", "-f"}, ids...)...).Run(); err != nil {
+			return 0, bin + " rm -f failed: " + err.Error()
+		}
 	}
 	nets, _ := exec.CommandContext(ctx, bin, "network", "ls", "-q", "--filter", "name=lci-").Output()
 	if !dry {

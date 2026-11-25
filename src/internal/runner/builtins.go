@@ -56,7 +56,9 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 		r.Status, r.Reason = report.StatusError, "unknown builtin "+j.Builtin
 	}
 	if logPath != "" {
-		_ = os.WriteFile(logPath, []byte(e.masker.String(log.String())), 0o644)
+		if err := os.WriteFile(logPath, []byte(e.masker.String(log.String())), 0o644); err != nil {
+			r.Status, r.Reason = report.StatusError, "could not write the job log: "+err.Error()
+		}
 	}
 	if len(r.Failures) > 0 && r.Status == report.StatusPass {
 		r.Status = report.StatusFail
