@@ -31,3 +31,6 @@ pin-digests.log
 .idea/
 .vscode/
 .DS_Store
+
+# Local session audit report, kept out of the repository.
+/AUDIT.md
