@@ -17,9 +17,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   toolchain in a comment, because it has to move whenever `.go-version` crosses a minor.
 - `release.yml` calls simtabi/.github's shared `go-release.yml` at its `v0.1.0` release (`b3388da`), pinned as `@<commit>  # v0.1.0` so Dependabot can advance the commit and the tag comment together. v0.1.0 replaces the withdrawn `v1.0.0` and `v1.0.1`: it adds optional inputs only (`node-version` among them), fetches every owned org's Go modules from git rather than proxy.golang.org, and changes nothing a caller passes.
 - `make check-build` asserts how many files it inspected in `build/`, not only that nothing is out of place: `make build` passes a floor of 2 (`targets.txt` and the binary) and `make cross` and `make dist` one per target plus `targets.txt` and `checksums.txt`, through `BUILD_LAYOUT_MIN`, so a check that reads an empty or wrong directory fails instead of passing.
-- Building probaci needs Go 1.26, and CI runs on it. Go 1.25 has ten standard-library
-  vulnerabilities fixed only in 1.26, which the web UI's `net/http` server reaches; `golang.org/x/net`
-  moves to v0.60.0 for the same reason, and gosec to v2.30.0.
+- The web UI's `net/http` server reaches standard-library vulnerabilities that only newer Go
+  releases fix, which is why probaci builds on the Go floor in the first entry above;
+  `golang.org/x/net` moves to v0.60.0 for the same reason, and gosec to v2.30.0.
 - Binaries ship on the GitHub release only. A release builds on a pushed `vX.Y.Z` tag (or a
   `vX.Y.Z-rc.N` pre-release), or on request for a tag already pushed
   (`gh workflow run release.yml --repo simtabi/probaci -f tag=vX.Y.Z`). `release.yml` is now a thin
@@ -78,6 +78,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and audit containers start in that directory. `vendor/`, `testdata/`, `node_modules/` and
   directories starting with `.` or `_` are never taken for the module. probaci's own self-test
   reported `languages=[]` before this, and CI now asserts it detects Go.
+- `probaci serve` shows each line of a stage's output on its own line, with its own time and source,
+  when a tool hands over several lines at once, and its run history keeps the newest 100 runs on
+  disk, as many as the Runs page lists, instead of growing without end.
 
 ## [0.1.0] - 2026-06-18
 

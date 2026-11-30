@@ -27,9 +27,6 @@ type stopper struct {
 // Stop asks Serve to shut down, as Ctrl-C does. Safe to call more than once.
 func (s *Server) Stop() { s.stop.once.Do(func() { close(s.stop.ch) }) }
 
-// Stopped is closed once Stop has been called.
-func (s *Server) Stopped() <-chan struct{} { return s.stop.ch }
-
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
