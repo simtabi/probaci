@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/result"
+	"github.com/simtabi/probaci/src/internal/stage"
 )
 
 // pages is every page a signed-in browser can open, with one run recorded so
@@ -183,7 +184,7 @@ func TestARunRecordsEveryStageAndItsOutput(t *testing.T) {
 	if run.Status != RunFailed {
 		t.Errorf("status %q, want failed", run.Status)
 	}
-	if n := run.Counts(); n[result.StatusPass] != 2 || n[result.StatusFail] != 2 {
+	if n := counts(run); n[result.StatusPass] != 2 || n[result.StatusFail] != 2 {
 		t.Errorf("counts %v, want 2 pass and 2 fail", n)
 	}
 	if len(run.Lines) != 4 {
@@ -370,5 +371,63 @@ func TestDurationsReadAsTheyShould(t *testing.T) {
 		if got := dur(d); got != want {
 			t.Errorf("dur(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// counts tallies a run's stage outcomes across every repository.
+func counts(r Run) map[result.Status]int {
+	out := map[result.Status]int{}
+	for _, repo := range r.Repos {
+		for _, st := range repo.Stages {
+			out[st.Status]++
+		}
+	}
+	return out
+}
+
+// A line of output that holds several lines becomes one entry per line.
+func TestMultiLineOutputBecomesOneLinePerEntry(t *testing.T) {
+	g := newRegistry("", time.Now)
+	r := &Run{changed: make(chan struct{})}
+	g.observe(r, stage.Event{Repo: "/w/a", Stage: "lint", Status: result.StatusRunning, Line: "one\r\ntwo\nthree\n"})
+	if len(r.Lines) != 3 || r.Lines[0].Text != "one" || r.Lines[2].Text != "three" || r.Lines[2].Seq != 3 {
+		t.Fatalf("lines %+v, want one, two, three", r.Lines)
+	}
+}
+
+// The history directory keeps the newest maxHistory runs, and leaves files
+// that are not runs alone.
+func TestHistoryIsPrunedToTheNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < maxHistory+5; i++ {
+		id := newRunID(base.Add(time.Duration(i) * time.Minute))
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := newRegistry(dir, time.Now)
+	g.save(newRunID(base.Add(time.Hour*24)), []byte("{}"))
+	entries, _ := os.ReadDir(dir)
+	runs, oldest := 0, ""
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && validRunID(id) {
+			runs++
+			if oldest == "" || id < oldest {
+				oldest = id
+			}
+		}
+	}
+	if runs != maxHistory {
+		t.Errorf("%d runs kept, want %d", runs, maxHistory)
+	}
+	if want := newRunID(base.Add(6 * time.Minute))[:15]; oldest[:15] != want {
+		t.Errorf("oldest kept %s, want the run from %s", oldest, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "notes.json")); err != nil {
+		t.Error("prune removed a file that is not a run")
 	}
 }

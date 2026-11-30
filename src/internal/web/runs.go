@@ -86,17 +86,6 @@ func (r Run) Duration(now time.Time) time.Duration {
 	return end.Sub(r.Started).Round(time.Second)
 }
 
-// Counts tallies the stage outcomes across every repository.
-func (r Run) Counts() map[result.Status]int {
-	out := map[result.Status]int{}
-	for _, repo := range r.Repos {
-		for _, st := range repo.Stages {
-			out[st.Status]++
-		}
-	}
-	return out
-}
-
 // registry holds the runs: at most one in progress, the rest finished.
 type registry struct {
 	mu     sync.Mutex
@@ -231,12 +220,16 @@ func (g *registry) observe(r *Run, e stage.Event) {
 	defer g.mu.Unlock()
 	switch {
 	case e.Line != "":
-		if len(r.Lines) >= maxLines {
-			r.Dropped++
-			break
+		// A tool can hand over several lines at once; keep one entry per line so
+		// each carries its own time and source on the run page.
+		for _, text := range strings.Split(strings.TrimRight(e.Line, "\r\n"), "\n") {
+			if len(r.Lines) >= maxLines {
+				r.Dropped++
+				continue
+			}
+			r.seq++
+			r.Lines = append(r.Lines, LogLine{Seq: r.seq, Time: g.now(), Repo: e.Repo, Stage: e.Stage, Text: strings.TrimRight(text, "\r")})
 		}
-		r.seq++
-		r.Lines = append(r.Lines, LogLine{Seq: r.seq, Time: g.now(), Repo: e.Repo, Stage: e.Stage, Text: e.Line})
 	case e.Result != nil:
 		st := stageOf(r, e.Repo, e.Stage)
 		st.Status = e.Result.Status
@@ -325,6 +318,28 @@ func (g *registry) save(id string, body []byte) {
 		return
 	}
 	_ = os.Rename(tmp, filepath.Join(g.dir, id+".json"))
+	g.prune()
+}
+
+// prune keeps the newest maxHistory runs on disk, as many as the Runs page
+// lists. Run IDs start with their UTC time, so name order is age order; a file
+// whose name is not a run ID is left alone.
+func (g *registry) prune() {
+	entries, err := os.ReadDir(g.dir)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && !e.IsDir() && validRunID(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for len(ids) > maxHistory {
+		_ = os.Remove(filepath.Join(g.dir, ids[0]+".json"))
+		ids = ids[1:]
+	}
 }
 
 // notify wakes every event stream waiting on r. Callers hold g.mu.
