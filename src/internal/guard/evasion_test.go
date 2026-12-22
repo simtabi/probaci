@@ -24,7 +24,7 @@ func TestEverySpellingOfAMarkerIsSeen(t *testing.T) {
 	testutil.Isolate(t)
 	for file, cases := range map[string]map[string]string{
 		"a_test.go":   {w("\tt.", "Skipf(\"%d\", 1)"): guard.RuleSkipAdded, w("\tb.", "SkipNow()"): guard.RuleSkipAdded},
-		"a.spec.ts":   {w("test.", "describe.only('a', f)"): guard.RuleFocusAdded, w("test.", "describe.skip('a', f)"): guard.RuleSkipAdded, w("it.skip", ".each([1])('a', f)"): guard.RuleSkipAdded, w("it.only", ".each([1])('a', f)"): guard.RuleFocusAdded},
+		"a.spec.ts":   {w("test.", "describe.", "only('a', f)"): guard.RuleFocusAdded, w("test.", "describe.", "skip('a', f)"): guard.RuleSkipAdded, w("it.skip", ".each([1])('a', f)"): guard.RuleSkipAdded, w("it.only", ".each([1])('a', f)"): guard.RuleFocusAdded},
 		"src/lib.rs":  {w("#[", "ignore = \"slow\"]"): guard.RuleSkipAdded},
 		"app/main.py": {w("# flake8: ", "noqa"): guard.RuleLintDisable, w("# pylint:", "disable=all"): guard.RuleLintDisable, w("x = 1  # type:", "ignore"): guard.RuleLintDisable},
 	} {

@@ -37,8 +37,11 @@ var scanRules = []rule{
 	{"url-credentials", regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^:/\s"'@]{1,64}:[^@\s"'/]{8,}@[a-z0-9.-]+`)},
 }
 
-// AllowMarker on the line above (or the same line) exempts a deliberate fixture.
-const AllowMarker = "local-ci:allow-secret"
+// allowMarker on the line above (or the same line) exempts a deliberate fixture.
+const allowMarker = "local-ci:allow-secret"
+
+// AllowMarker is allowMarker for the guardrails, which report it.
+const AllowMarker = allowMarker
 
 // maxScan is the largest file the scan reads.
 const maxScan = 64 << 20
@@ -77,7 +80,7 @@ func Scan(root string, files []string) ([]Finding, int, []string) {
 		for raw := range bytes.Lines(b) {
 			n++
 			line := string(raw)
-			allow := strings.Contains(line, AllowMarker)
+			allow := strings.Contains(line, allowMarker)
 			if !allow && !prevAllow {
 				for _, r := range scanRules {
 					if hasSecret(r.re, line) {
