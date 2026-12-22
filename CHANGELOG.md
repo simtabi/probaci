@@ -91,6 +91,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The end of a job's output is no longer lost on the host runner.** Two seconds after the job's
   process ended, whatever had not been read was dropped, so a long log on a busy machine could miss
   the lines that say what failed. Output is now read for as long as it keeps coming.
+- **`run --tier pre-commit` works in a folder that is not a git repository.** It asked git what changed and
+  exited 4. It now runs every job of the tier there; `--changed-only` still exits 4.
+- **An imported workflow job sees `GITHUB_ACTIONS`, `GITHUB_JOB` and `GITHUB_WORKFLOW`** when its steps use them.
 - **A misspelt subcommand (`local-ci config nope`) exits 2.** It printed the help and exited 0.
 - **The first commit of a repository is checked.** `pre-commit` and `--changed-only` did not count staged
   files as changed before there was a commit, so every job was skipped and the run passed.

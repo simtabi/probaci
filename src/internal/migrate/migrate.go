@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
@@ -46,7 +49,7 @@ func Apply(file string, det *detect.Result, cfg *config.Config) ([]Unmapped, err
 	if err != nil {
 		return nil, err
 	}
-	m := &migration{det: det, cfg: cfg, old: map[string]any{}}
+	m := &migration{dir: filepath.Dir(file), det: det, cfg: cfg, old: map[string]any{}}
 	switch filepath.Base(file) {
 	case "probaci.json", "ci-local.config.json":
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -71,6 +74,7 @@ func Apply(file string, det *detect.Result, cfg *config.Config) ([]Unmapped, err
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(file), err)
 	}
+	m.others(filepath.Dir(file), filepath.Base(file))
 	for key := range m.old { // whatever nothing above asked for
 		m.note(key, "local-ci has no such setting")
 	}
@@ -79,10 +83,20 @@ func Apply(file string, det *detect.Result, cfg *config.Config) ([]Unmapped, err
 }
 
 type migration struct {
+	dir   string // where the old file is
 	det   *detect.Result
 	cfg   *config.Config
 	old   map[string]any // dotted key to value; a key is deleted once it is dealt with
 	notes []Unmapped
+}
+
+// others lists the old files beside the one that is read.
+func (m *migration) others(dir, read string) {
+	for _, f := range Files {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil && f != read {
+			m.note(f, "only "+read+" was read; run `local-ci config migrate "+f+" --force` to use this one instead")
+		}
+	}
 }
 
 func (m *migration) note(key, reason string) {
@@ -160,9 +174,18 @@ func (m *migration) command(kind, run, install string) {
 	m.cfg.Jobs = append(m.cfg.Jobs, job)
 }
 
-func (m *migration) commands(install, test, lint, audit string) {
+func (m *migration) commands(prefix string) {
+	install, test, lint, audit := m.take(prefix+"install_cmd"), m.take(prefix+"test_cmd"), m.take(prefix+"lint_cmd"), m.take(prefix+"audit_cmd")
 	if test != "" {
 		m.command(detect.KindTest, test, install)
+		why := "it runs as it was written, so its tests are not counted; have it write a JUnit report and name that under junit:"
+		if m.cfg.Coverage != nil {
+			// Nothing says the command writes the report the generated job wrote.
+			m.cfg.Coverage = nil
+			m.dropJobs(func(j config.Job) bool { return j.Builtin == "coverage" })
+			why += "; the coverage check is left out until it writes a coverage report"
+		}
+		m.note(prefix+"test_cmd", why)
 	}
 	if lint != "" {
 		m.command(detect.KindLint, lint, install)
@@ -170,13 +193,19 @@ func (m *migration) commands(install, test, lint, audit string) {
 	if audit != "" {
 		m.command(detect.KindAudit, audit, install)
 	}
-	if install != "" && test == "" && lint == "" && audit == "" {
-		names := m.languageJobs(detect.KindTest)
-		for i := range m.cfg.Jobs {
-			if names[m.cfg.Jobs[i].Name] {
-				m.cfg.Jobs[i].Install = install
-			}
+	if install == "" || test != "" {
+		return
+	}
+	used := lint != "" || audit != ""
+	names := m.languageJobs(detect.KindTest)
+	for i := range m.cfg.Jobs {
+		if names[m.cfg.Jobs[i].Name] {
+			m.cfg.Jobs[i].Install = install
+			used = true
 		}
+	}
+	if !used {
+		m.note(prefix+"install_cmd", "no job needs it; set install: on the one that does")
 	}
 }
 
@@ -187,8 +216,8 @@ const (
 )
 
 func (m *migration) probaci() error {
-	delete(m.old, "version")
-	m.commands(m.take("project.install_cmd"), m.take("project.test_cmd"), m.take("project.lint_cmd"), m.take("project.audit_cmd"))
+	m.refuse("version", "1", "only version 1 is known; check the result with care")
+	m.commands("project.")
 	m.refuse("project.languages", "", "local-ci always detects the languages; edit the jobs instead")
 	m.refuse("members", "", "each project has its own .local-ci.yml; pass their paths to `local-ci run`")
 
@@ -201,12 +230,13 @@ func (m *migration) probaci() error {
 	case "rootless":
 		m.cfg.Runner.Runtime = "docker"
 		m.note("docker.backend", "local-ci uses whatever daemon the docker command reaches; point the docker context at the rootless one")
+	case "", "auto":
+	default:
+		m.note("docker.backend", "local-ci knows docker, podman and nerdctl; set runner.runtime")
 	}
 	m.cfg.Runner.CPUs = first(m.take("docker.resources.cpus"), m.cfg.Runner.CPUs)
-	if mem := m.take("docker.resources.memory"); mem != "" {
-		m.cfg.Runner.Memory = mem
-	}
-	m.refuse("docker.resources.pids_limit", "512", "the limit is fixed at 1024 processes per job")
+	m.memory("docker.resources.memory")
+	m.refuse("docker.resources.pids_limit", "0", "the limit is fixed at 1024 processes per job")
 	m.refuse("docker.pull", "missing", "an image pinned by digest is pulled once and never changes")
 	m.refuse("docker.network", "", "set network: none, registry or open on each job")
 	m.refuse("docker.allow_socket_mount", "false", noSocket)
@@ -214,20 +244,28 @@ func (m *migration) probaci() error {
 	for _, k := range []string{"allow_unsigned", "registry_mirror", "cosign_identity", "cosign_issuer"} {
 		m.refuse("security."+k, "", noImagePolicy)
 	}
-	m.refuse("secrets_file", ".probaci/secrets", noDotenv)
-	m.refuse("env_file", ".env", noDotenv)
+	m.valuesFile("secrets_file", ".probaci/secrets")
+	m.valuesFile("env_file", ".env")
 	m.refuse("tui.theme", "auto", "the terminal view follows the terminal's colours")
 
 	for _, key := range m.keys("platforms.") {
 		name, field, _ := strings.Cut(strings.TrimPrefix(key, "platforms."), ".")
 		switch v := m.take(key); {
-		case field == "enabled" && v == "false":
-			m.dropJobs(func(j config.Job) bool { return j.Name == "workflow-lint-"+name })
-		case field == "base_url" && v != "":
-			m.note(key, "local-ci reads GitHub only")
-		case field == "token_env" && v != "" && v != "GITLAB_TOKEN":
-			m.note(key, "local-ci reads GitHub only, with GITHUB_TOKEN or gh")
-		case field != "enabled" && field != "base_url" && field != "token_env":
+		case !slices.Contains([]string{"github", "gitlab", "bitbucket", "gitea", "azure"}, name):
+			m.note(key, "local-ci has no such setting")
+		case field == "enabled":
+			if v == "false" { // probaci never read this, and checked the platform's files
+				m.note(key, "the platform's CI files are still checked; remove the workflow-lint-"+name+" job to stop that")
+			}
+		case field == "base_url":
+			if v != "" {
+				m.note(key, "local-ci reads GitHub only")
+			}
+		case field == "token_env":
+			if v != "" && (name != "gitlab" || v != "GITLAB_TOKEN") {
+				m.note(key, "local-ci reads GitHub only, with GITHUB_TOKEN or gh")
+			}
+		default:
 			m.note(key, "local-ci has no such setting")
 		}
 	}
@@ -236,6 +274,42 @@ func (m *migration) probaci() error {
 		m.note(key, "set the image under images: and the command in the job's run:")
 	}
 	return m.stages()
+}
+
+// valuesFile lists a file the old tool took values from, and masked, when the
+// project has one or names another than the usual.
+func (m *migration) valuesFile(key, usual string) {
+	name := first(m.take(key), usual)
+	if _, err := os.Stat(filepath.Join(m.dir, name)); name != usual || err == nil {
+		m.note(key, noDotenv+"; local-ci does not know the values in "+name+", so it does not mask them by itself")
+	}
+}
+
+var memoryRe = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?) ?([kmgt]?)i?b?$`)
+
+// memory carries over a limit written in any way docker takes: 512M, 1.5g, 2gb, or bytes.
+func (m *migration) memory(key string) {
+	old := m.take(key)
+	if old == "" {
+		return
+	}
+	p := memoryRe.FindStringSubmatch(strings.ToLower(old))
+	if p == nil {
+		m.note(key, fmt.Sprintf("%q is not an amount of memory; set runner.memory", old))
+		return
+	}
+	n, _ := strconv.ParseFloat(p[1], 64)
+	kib := int64(math.Ceil(n * map[string]float64{"": 1.0 / 1024, "k": 1, "m": 1 << 10, "g": 1 << 20, "t": 1 << 30}[p[2]]))
+	switch {
+	case kib == 0: // no limit
+		m.note(key, "local-ci always sets a limit; set runner.memory")
+	case kib%(1<<20) == 0:
+		m.cfg.Runner.Memory = fmt.Sprintf("%dg", kib>>20)
+	case kib%(1<<10) == 0:
+		m.cfg.Runner.Memory = fmt.Sprintf("%dm", kib>>10)
+	default:
+		m.cfg.Runner.Memory = fmt.Sprintf("%dk", kib)
+	}
 }
 
 func (m *migration) keys(prefix string) []string {
@@ -249,23 +323,47 @@ func (m *migration) keys(prefix string) []string {
 	return out
 }
 
+// allStages are the stages of the old tools, in the order they ran.
+var allStages = []string{"workflow-lint", "secrets", "versions", "lint", "clean-clone", "audit", "sast", "dockerfile-lint", "yaml-lint", "container-scan", "commitlint", "workflow-run"}
+
 func (m *migration) stages() error {
-	list, ok := m.old["stages"].([]any)
+	v, ok := m.old["stages"]
 	delete(m.old, "stages")
-	if !ok {
+	if !ok || v == nil {
 		return nil
 	}
+	list, ok := v.([]any)
+	if !ok {
+		return fmt.Errorf("stages is not a list")
+	}
+	seen := map[string]bool{}
 	for i, s := range list {
 		st, ok := s.(map[string]any)
 		name, _ := st["name"].(string)
 		if !ok || name == "" {
 			return fmt.Errorf("stages[%d] has no name", i)
 		}
-		if o, ok := st["options"].(map[string]any); ok && len(o) > 0 {
-			m.note("stages."+name+".options", "write the options into the job's run: command")
+		for _, k := range slices.Sorted(maps.Keys(st)) {
+			switch o, isMap := st[k].(map[string]any); {
+			case k == "name" || k == "enabled" || k == "options" && (st[k] == nil || isMap && len(o) == 0):
+			case k == "options":
+				m.note("stages."+name+".options", "write the options into the job's run: command")
+			default:
+				m.note("stages."+name+"."+k, "local-ci has no such setting")
+			}
 		}
-		on, _ := st["enabled"].(bool)
+		on, isBool := st["enabled"].(bool)
+		if !isBool && st["enabled"] != nil {
+			return fmt.Errorf("stages[%d].enabled is not true or false", i)
+		}
+		seen[name] = true
 		m.stage(name, on)
+	}
+	// The list is the whole pipeline: what it leaves out did not run.
+	for _, name := range allStages {
+		if len(list) > 0 && !seen[name] {
+			m.stage(name, false)
+		}
 	}
 	return nil
 }
@@ -278,42 +376,55 @@ func (m *migration) stage(name string, on bool) {
 			m.dropJobs(match)
 		}
 	}
-	needs := func(job, why string) {
-		if on && !slices.ContainsFunc(m.cfg.Jobs, func(j config.Job) bool { return j.Name == job }) {
+	needs := func(match func(config.Job) bool, why string) {
+		if on && !slices.ContainsFunc(m.cfg.Jobs, match) {
 			m.note("stages."+name, why)
 		}
 	}
 	switch name {
 	case "detect": // always happens
 	case "workflow-lint":
-		drop(func(j config.Job) bool { return strings.HasPrefix(j.Name, "workflow-lint-") })
+		lint := func(j config.Job) bool { return strings.HasPrefix(j.Name, "workflow-lint-") }
+		drop(lint)
+		needs(lint, "there are no CI files to check")
 	case "secrets":
 		if !on {
 			m.note("stages.secrets", "the secret scan always runs")
 		}
 	case "versions", "yaml-lint", "commitlint":
-		drop(func(j config.Job) bool { return j.Name == name })
-		needs(name, map[string]string{
+		named := func(j config.Job) bool { return j.Name == name }
+		drop(named)
+		needs(named, map[string]string{
 			"versions":   "there is no workflow with a version to compare",
 			"yaml-lint":  "add a yamllint configuration, then a job that runs `yamllint -f parsable .`",
 			"commitlint": "add a commitlint configuration, then a job with builtin: commitlint",
 		}[name])
 	case "lint", "audit":
 		names := m.languageJobs(name)
-		drop(func(j config.Job) bool { return names[j.Name] || j.Name == name })
+		own := func(j config.Job) bool { return names[j.Name] || j.Name == name }
+		drop(own)
+		needs(own, "local-ci found nothing it can "+name+" by itself; add a job with your command")
 	case "clean-clone":
-		if on {
+		if !on {
+			m.note("stages.clean-clone", "it was off, and it was the stage that ran the tests; local-ci runs them, so remove the test job if you do not want that")
+		} else {
 			m.note("stages.clean-clone", "run `local-ci run --committed`, which tests the last commit with every job")
 		}
 	case "sast":
-		drop(func(j config.Job) bool { return j.Kind == detect.KindSAST })
-		needs("sast", "write your own rules in .semgrep.yml, then add a sast job; local-ci ships none")
+		sast := func(j config.Job) bool { return j.Kind == detect.KindSAST }
+		drop(sast)
+		needs(sast, "write your own rules in .semgrep.yml, then add a sast job; local-ci ships none")
 	case "dockerfile-lint":
-		drop(func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") })
+		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") }
+		drop(lint)
+		needs(lint, "there is no Dockerfile")
 	case "container-scan":
-		drop(func(j config.Job) bool { return j.Kind == detect.KindImageScan })
+		scan := func(j config.Job) bool { return j.Kind == detect.KindImageScan }
+		drop(scan)
+		needs(scan, "local-ci scans where there is a Dockerfile; add a job that runs `trivy fs .`")
 	case "workflow-run":
-		drop(func(j config.Job) bool { return strings.HasPrefix(j.Name, "gha:") })
+		drop(imported)
+		needs(imported, "no GitHub workflow has a job local-ci can run")
 	default:
 		m.note("stages."+name, "local-ci has no such stage")
 	}
@@ -323,13 +434,17 @@ func (m *migration) stage(name string, on bool) {
 var legacyStages = map[string]string{"actionlint": "workflow-lint", "act": "workflow-run"}
 
 func (m *migration) legacy() error {
-	m.commands(m.take("install_cmd"), m.take("test_cmd"), m.take("lint_cmd"), m.take("audit_cmd"))
+	m.commands("")
 	m.refuse("remote_url", "", "the repository's own remote is used")
 	m.refuse("secrets_file", "", noDotenv)
 	m.refuse("env_file", "", noDotenv)
-	list, ok := m.old["stages"].([]any)
+	v := m.old["stages"]
 	delete(m.old, "stages")
-	if !ok || len(list) == 0 {
+	list, ok := v.([]any)
+	if !ok && v != nil {
+		return fmt.Errorf("stages is not a list")
+	}
+	if len(list) == 0 {
 		return nil
 	}
 	on := map[string]bool{}
@@ -341,7 +456,7 @@ func (m *migration) legacy() error {
 		on[name] = true
 	}
 	// The list is the whole pipeline: what it leaves out did not run.
-	for _, name := range []string{"workflow-lint", "secrets", "versions", "lint", "clean-clone", "audit", "sast", "dockerfile-lint", "yaml-lint", "container-scan", "commitlint", "workflow-run"} {
+	for _, name := range allStages {
 		m.stage(name, on[name])
 		delete(on, name)
 	}
@@ -361,40 +476,60 @@ func (m *migration) flowforge() error {
 		r.Parallel = v
 	}
 	r.CPUs = first(m.take("cpu_limit"), r.CPUs)
-	r.Memory = first(m.take("memory_limit"), r.Memory)
+	m.memory("memory_limit")
 	if s := m.take("timeout_seconds"); s != "" {
-		if _, err := strconv.Atoi(s); err != nil {
-			return fmt.Errorf("timeout_seconds is %q, not a number", s)
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			return fmt.Errorf("timeout_seconds is %q, not a number of seconds", s)
 		}
 		r.Timeout = s + "s"
+		for i := range m.cfg.Jobs { // it was also the most a workflow's job could ask for
+			if d, err := time.ParseDuration(m.cfg.Jobs[i].Timeout); err == nil && d > time.Duration(n)*time.Second {
+				m.cfg.Jobs[i].Timeout = r.Timeout
+			}
+		}
 	}
 	if img := m.take("runner_image"); img != "" {
 		if m.cfg.Images == nil {
 			m.cfg.Images = map[string]string{}
 		}
 		m.cfg.Images["base"] = img
-	}
-	closed := m.take("network") == "none"
-	if m.take("profile") == "hardened" && m.take("allow_network") != "true" {
-		closed = true
-	}
-	delete(m.old, "allow_network")
-	if closed {
-		for i := range m.cfg.Jobs {
-			if strings.HasPrefix(m.cfg.Jobs[i].Name, "gha:") {
-				m.cfg.Jobs[i].Network = "none"
-			}
+		if slices.ContainsFunc(m.cfg.Jobs, func(j config.Job) bool { return imported(j) && j.Image != "base" }) {
+			m.note("runner_image", "it is images.base, which a workflow's job uses unless it sets up a language; set image: base on the others if they need it")
 		}
+	}
+	network, profile, allow := m.take("network"), m.take("profile"), m.take("allow_network")
+	closed := network == "none" || profile == "hardened" && allow != "true"
+	for i := range m.cfg.Jobs {
+		j := &m.cfg.Jobs[i]
+		if !imported(*j) {
+			continue
+		}
+		if closed {
+			j.Network = "none"
+		}
+		if strings.Contains(j.Run, "FLOWFORGE_ARTIFACTS") {
+			j.Run = `export FLOWFORGE_ARTIFACTS="$LOCAL_CI_OUT"` + "\n" + j.Run
+		}
+	}
+	if !closed && network+allow != "" && slices.ContainsFunc(m.cfg.Jobs, func(j config.Job) bool { return imported(j) && j.Network != "open" }) {
+		m.note("network", "a workflow's job reaches the package registries only; set network: open on one that needs more")
+	}
+	if !slices.Contains([]string{"", "standard", "hardened"}, profile) {
+		m.note("profile", "local-ci has no such profile; set network: and isolation: yourself")
 	}
 	m.refuse("vcs_type", "github", "local-ci detects the version-control system")
 	m.refuse("sandbox", "runc", "local-ci uses the container runtime's own default; choose gVisor or Kata there")
-	m.refuse("pids_limit", "512", "the limit is fixed at 1024 processes per job")
+	m.refuse("pids_limit", "", "the limit is fixed at 1024 processes per job")
 	m.refuse("state_dir", ".flowforge", "runs are kept in .local-ci/runs")
 	m.refuse("workspace", "", "pass the project's path to the command")
 	m.refuse("refresh_hz", "10", "the terminal view updates when something happens")
 	m.refuse("json_output", "false", "pass --json")
 	return nil
 }
+
+// imported reports whether a job comes from a GitHub workflow.
+func imported(j config.Job) bool { return strings.HasPrefix(j.Name, "gha:") }
 
 func first(s ...string) string {
 	for _, v := range s {

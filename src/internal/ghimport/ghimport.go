@@ -9,6 +9,7 @@
 package ghimport
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -312,6 +313,14 @@ func Import(root string) (*Result, error) {
 				job.Timeout = fmt.Sprintf("%dm", j.TimeoutMinutes)
 			}
 			job.Run = jobScript(exports, cmds, job.Dir)
+			for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": id, "GITHUB_WORKFLOW": cmp.Or(wf.Name, ".github/workflows/"+base)} {
+				if strings.Contains(job.Run, name) {
+					if job.Env == nil {
+						job.Env = map[string]string{}
+					}
+					job.Env[name] = v
+				}
+			}
 			for _, m := range secretRe.FindAllStringSubmatch(strings.Join(used, "\n"), -1) {
 				if m[1] != "GITHUB_TOKEN" {
 					job.Secrets = appendUnique(job.Secrets, m[1])

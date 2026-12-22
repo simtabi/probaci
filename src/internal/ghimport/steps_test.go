@@ -48,6 +48,7 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"an exit does not skip later steps", "      - run: exit 0\n      - run: echo reached\n", "reached", ""},
 		{"a later step reads GITHUB_ENV", "      - run: echo \"V=a b\" >> \"$GITHUB_ENV\"\n      - run: echo \"[$V]\"\n", "[a b]", ""},
 		{"GITHUB_ENV with several lines", "      - run: printf 'V<<END\\none=1\\ntwo\\nEND\\nW=3\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$V][$W]\"\n", "[one=1\ntwo][3]", ""},
+		{"the names GitHub gives the run", "      - run: echo \"$GITHUB_ACTIONS $GITHUB_JOB $GITHUB_WORKFLOW\"\n", "true t .github/workflows/ci.yml", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},

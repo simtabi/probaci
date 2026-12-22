@@ -126,7 +126,7 @@ func TestConfigMigrateRefusesAnExistingFile(t *testing.T) {
 	dir := testutil.Repo(t, map[string]string{"probaci.json": `{"project": {"test_cmd": "true"}, "docker": {"enabled": false}, "members": ["x"]}`})
 	out, code := lci(t, dir, "config", "migrate", "--json")
 	doc := oneJSON(t, out)
-	if u, _ := doc["unmapped"].([]any); code != 0 || len(u) != 1 {
+	if u, _ := doc["unmapped"].([]any); code != 0 || len(u) != 2 { // members, and what test_cmd loses
 		t.Fatalf("migrate: exit %d %s", code, out)
 	}
 	if out, code := lci(t, dir, "run", "--job", "test", "--json"); code != 0 {

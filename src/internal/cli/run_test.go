@@ -30,6 +30,13 @@ func TestCommittedRunsTheLastCommit(t *testing.T) {
 	if out, code := lci(t, filepath.Join(sub, "pkg"), "run", "--committed", "--json"); code != 0 {
 		t.Errorf("a project in a subfolder: exit %d %s", code, out)
 	}
+	empty := testutil.Repo(t, map[string]string{"a": "1"})
+	testutil.Git(t, empty, "rm", "-q", "a")
+	testutil.Git(t, empty, "commit", "-q", "-m", "empty")
+	testutil.Write(t, empty, map[string]string{".local-ci.yml": job("true")})
+	if out, code := lci(t, empty, "run", "--committed", "--json"); code != 4 || !strings.Contains(out, "has no files") {
+		t.Errorf("a commit without files: exit %d %s", code, out)
+	}
 	cvs := t.TempDir()
 	testutil.Write(t, cvs, map[string]string{".local-ci.yml": job("true"), "CVS/Root": ""})
 	if out, code := lci(t, cvs, "run", "--committed", "--json"); code != 4 || !strings.Contains(out, "cvs") {
@@ -48,6 +55,12 @@ func TestAProjectUnderAnotherSystemCanPassAndSaysWhatWasNotChecked(t *testing.T)
 	w, _ := doc["warnings"].([]any)
 	if code != 0 || len(w) != 1 || !strings.Contains(w[0].(string), "hg checkout") {
 		t.Errorf("exit %d, warnings %v", code, w)
+	}
+	if out, code := lci(t, dir, "run", "--tier", "pre-commit", "--json"); code != 0 {
+		t.Errorf("pre-commit cannot ask git what changed, so it runs everything: exit %d %s", code, out)
+	}
+	if out, code := lci(t, dir, "run", "--changed-only", "--json"); code != 4 {
+		t.Errorf("--changed-only cannot be done: exit %d %s", code, out)
 	}
 	bare := t.TempDir()
 	testutil.Write(t, bare, map[string]string{".local-ci.yml": job("true")})

@@ -44,7 +44,9 @@ func TestConventionalRules(t *testing.T) {
 		"feat: add it": "", "feat(api)!: add it\n\nBREAKING CHANGE: gone": "",
 		"Add it": "subject-empty type-empty", "feature: add it": "type-enum", "Fix: add it": "type-case type-enum",
 		"fix: Add it": "subject-case", "fix: add it.": "subject-full-stop", "fix: ": "header-trim subject-empty",
-		"fix: " + long: "header-max-length", "fix: a\n\n" + long: "body-max-line-length", "fix: a\n\nhttps://x/" + long: "",
+		"fix: " + long:                    "header-max-length",
+		"fix: " + strings.Repeat("é", 95): "", "fix: " + strings.Repeat("é", 96): "header-max-length",
+		"fix: a\n\n" + long: "body-max-line-length", "fix: a\n\nhttps://x/" + long: "",
 		"fix: a\nbody": "body-leading-blank?", "fix: a\n\nbody\nRefs: x": "footer-leading-blank?",
 		"Merge branch 'x'": "", "fixup! nope": "", "Revert \"x\"": "", "v1.2.3": "",
 	} {

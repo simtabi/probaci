@@ -34,7 +34,7 @@ func githubWith(t *testing.T, log string) *httptest.Server {
 		fmt.Fprint(w, `{"workflow_runs":[{"id":1,"name":"ci","conclusion":"failure"},{"id":2,"name":"ok","conclusion":"success"},{"id":3,"name":"","conclusion":"startup_failure"}]}`)
 	})
 	mux.HandleFunc("GET /repos/acme/app/actions/runs/1/jobs", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"jobs":[{"id":10,"name":"te\u001b[31mst","conclusion":"failure","steps":[{"name":"set up","conclusion":"success"},{"name":"go test","conclusion":"failure"}]},{"id":11,"name":"lint","conclusion":"success"},{"id":12,"name":"gone","conclusion":"failure"}]}`)
+		fmt.Fprint(w, `{"jobs":[{"id":10,"name":"te\u001b[31mst","conclusion":"failure","steps":[{"name":"set up","conclusion":"success"},{"name":"go\u001b[31m test","conclusion":"failure"}]},{"id":11,"name":"lint","conclusion":"success"},{"id":12,"name":"gone","conclusion":"failure"}]}`)
 	})
 	mux.HandleFunc("GET /repos/acme/app/actions/runs/3/jobs", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"jobs":[]}`) })
 	mux.HandleFunc("GET /repos/acme/app/actions/jobs/10/logs", func(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +77,17 @@ func TestFailedLogsAreMaskedCleanedAndShort(t *testing.T) {
 	}
 	if gone := runs[0].Jobs[1]; gone.Note == "" || len(gone.Log) != 0 {
 		t.Errorf("a job without a log: %+v", gone)
+	}
+}
+
+func TestLogsOfSomethingThatIsNoCommitAreNotAskedFor(t *testing.T) {
+	testutil.RequireListen(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("asked for %s", r.URL) }))
+	defer srv.Close()
+	for _, sha := range []string{"", "main", "abc123&status=success", "--help"} {
+		if _, err := (status.Client{BaseURL: srv.URL}).FailedLogs(context.Background(), "a/b", sha, 0, 10, func(s string) string { return s }); err == nil {
+			t.Errorf("%q was taken for a commit", sha)
+		}
 	}
 }
 

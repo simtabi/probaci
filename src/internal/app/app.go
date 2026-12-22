@@ -143,8 +143,8 @@ func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.A
 		in.Tier = "pre-push"
 	}
 	req := plan.Request{Tier: in.Tier, Jobs: in.Jobs, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed}
-	if in.Tier == "pre-commit" {
-		req.ChangedOnly = true // pre-commit is defined as "changed files only"
+	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
+		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
 	}
 	if in.OnlyFailed {
 		last, err := LastRecord(root, "")

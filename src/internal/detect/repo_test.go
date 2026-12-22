@@ -126,7 +126,7 @@ func TestVersionMismatches(t *testing.T) {
 		"go-version: stable": "", "go-version: '${{ matrix.go }}'": "", "go-version: '${{ matrix.old }}'": "sets go-version to 1.20",
 		"go-version: '${{ env.GO }}'": "", "node-version: 22": "", "node-version: '20'": ".nvmrc says v22.1.0",
 		"node-version: '${{ matrix.node }}'": ".nvmrc says v22.1.0",
-		"php-version: '8.4'":                 "", "php-version: '8.2'": "api/composer.json says ^8.3", "python-version: '3.9'": "",
+		"php-version: '8.4'":                 "", "php-version: '8.2'": "api/composer.json says ^8.3", "php-version: '9.0'": "api/composer.json says ^8.3", "python-version: '3.9'": "",
 	} {
 		dir := t.TempDir()
 		testutil.Write(t, dir, project)

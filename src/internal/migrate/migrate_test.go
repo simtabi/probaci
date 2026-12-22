@@ -21,6 +21,11 @@ func convert(t *testing.T, name, body string) (*config.Config, map[string]string
 	t.Helper()
 	dir := t.TempDir()
 	testutil.Write(t, dir, project)
+	return apply(t, dir, name, body)
+}
+
+func apply(t *testing.T, dir, name, body string) (*config.Config, map[string]string) {
+	t.Helper()
 	testutil.Write(t, dir, map[string]string{name: body})
 	if got := migrate.Find(dir); got != filepath.Join(dir, name) {
 		t.Fatalf("found %q", got)
@@ -77,7 +82,7 @@ func TestProbaci(t *testing.T) {
 		t.Errorf("test: %+v", test)
 	}
 	for _, j := range cfg.Jobs {
-		if j.Name != "test" && j.Kind == "test" || strings.HasPrefix(j.Name, "gha:") || strings.HasPrefix(j.Name, "hadolint") || j.Kind == "image-scan" || strings.HasPrefix(j.Name, "workflow-lint") || j.Name == "golangci-lint" || j.Name == "vet" {
+		if j.Name != "test" && j.Kind == "test" || strings.HasPrefix(j.Name, "gha:") || strings.HasPrefix(j.Name, "hadolint") || j.Kind == "image-scan" || j.Name == "golangci-lint" || j.Name == "vet" {
 			t.Errorf("a job the old config had off or replaced is there: %s", j.Name)
 		}
 	}
@@ -87,8 +92,8 @@ func TestProbaci(t *testing.T) {
 	if cfg.Runner.Runtime != "podman" || cfg.Runner.Memory != "3g" || cfg.Runner.CPUs != "2" {
 		t.Errorf("runner: %+v", cfg.Runner)
 	}
-	want := []string{"docker.allow_socket_mount", "docker.pull", "docker.resources.pids_limit", "members", "platforms.gitlab.base_url", "secrets_file",
-		"security.registry_mirror", "security.verify_images", "stages.clean-clone", "stages.sast", "stages.sast.options", "surprise.deep", "tools.eslint.image", "tui.theme"}
+	want := []string{"docker.allow_socket_mount", "docker.pull", "docker.resources.pids_limit", "members", "platforms.github.enabled", "platforms.gitlab.base_url", "project.test_cmd", "secrets_file",
+		"security.registry_mirror", "security.verify_images", "stages.clean-clone", "stages.sast", "stages.sast.options", "stages.secrets", "surprise.deep", "tools.eslint.image", "tui.theme"}
 	var got []string
 	for k := range notes {
 		got = append(got, k)
@@ -104,7 +109,7 @@ func TestLegacyShellTool(t *testing.T) {
 	if jobNamed(cfg, "test") == nil || jobNamed(cfg, "workflow-lint-github") == nil || jobNamed(cfg, "versions") != nil || jobNamed(cfg, "govulncheck") != nil {
 		t.Errorf("jobs: %+v", cfg.Jobs)
 	}
-	if len(notes) != 2 || notes["remote_url"] == "" || notes["stages.nope"] == "" {
+	if len(notes) != 4 || notes["remote_url"] == "" || notes["test_cmd"] == "" || notes["stages.clean-clone"] == "" || notes["stages.nope"] == "" {
 		t.Errorf("listed: %v", notes)
 	}
 }
@@ -126,7 +131,7 @@ func TestFlowForge(t *testing.T) {
 	if gha == 0 {
 		t.Error("the workflow's job is missing")
 	}
-	if len(notes) != 2 || notes["sandbox"] == "" || notes["odd"] == "" {
+	if len(notes) != 3 || notes["sandbox"] == "" || notes["pids_limit"] == "" || notes["odd"] == "" {
 		t.Errorf("listed: %v", notes)
 	}
 }

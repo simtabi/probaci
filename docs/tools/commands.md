@@ -25,7 +25,7 @@ Eighteen commands, each with `--help`, examples and `--json`.
 | `doctor [path]` | environment checks with fixes |
 | `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
 | `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
-| `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over; `--force` |
+| `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
 | `remote logs` | the end of each failed GitHub job's log for HEAD, masked; `--run`, `--lines`, `--api-url` |
