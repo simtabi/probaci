@@ -125,3 +125,94 @@ func TestLocalModelRewritesModel(t *testing.T) {
 		t.Fatalf("local forward: %d %s", c, got)
 	}
 }
+
+// A recording is the answer to one question. It holds no key and no run token, a
+// query that changes the question changes the recording, and a failed call is not one.
+func TestWhatARecordingHolds(t *testing.T) {
+	testutil.RequireListen(t)
+	apiKey := testutil.Hex(t, 16)
+	var asked []string
+	status := http.StatusOK
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RawQuery)
+		w.WriteHeader(status)
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer up.Close()
+	old := aiproxy.Providers[0].Upstream
+	aiproxy.Providers[0].Upstream = up.URL
+	defer func() { aiproxy.Providers[0].Upstream = old }()
+	dir, token := t.TempDir(), testutil.Hex(t, 16)
+	s := start(t, aiproxy.Options{Mode: "offline", Record: true, Dir: dir, Token: token})
+	call := func(query string) int {
+		resp, err := http.Post(s.Env("127.0.0.1")["OPENAI_BASE_URL"]+"/chat/completions"+query, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	status = http.StatusUnauthorized
+	if code := call("?alt=sse&key=" + apiKey); code != http.StatusUnauthorized || s.Stats().Recorded != 0 {
+		t.Fatalf("a refused call: %d, %+v", code, s.Stats())
+	}
+	status = http.StatusOK
+	call("?alt=sse&key=" + apiKey)
+	if st := s.Stats(); st.Recorded != 1 || len(asked) != 2 || asked[1] != "alt=sse&key="+apiKey {
+		t.Fatalf("the query did not go upstream as sent: %q %+v", asked, st)
+	}
+	call("?alt=sse") // the key is no part of the question
+	if st := s.Stats(); st.Replayed != 1 || st.Recorded != 1 {
+		t.Errorf("without the key: %+v", st)
+	}
+	call("") // another kind of answer
+	if st := s.Stats(); st.Recorded != 2 {
+		t.Errorf("another query replayed the first answer: %+v", st)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "openai", "*.json"))
+	if len(files) != 2 {
+		t.Fatalf("recordings: %q", files)
+	}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		var c aiproxy.Cassette
+		if err := json.Unmarshal(b, &c); err != nil || c.Provider != "openai" || !strings.HasPrefix(c.Path, "/v1/chat/completions") {
+			t.Errorf("%v %+v", err, c)
+		}
+		if strings.Contains(string(b), apiKey) || strings.Contains(string(b), token) {
+			t.Error("a recording holds a key or the run's token")
+		}
+	}
+	up.Close()
+	resp, err := http.Post(s.Env("127.0.0.1")["OPENAI_BASE_URL"]+"/models?key="+apiKey, "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusBadGateway || strings.Contains(string(b), apiKey) {
+		t.Errorf("a failed connection: %d, key shown: %v", resp.StatusCode, strings.Contains(string(b), apiKey))
+	}
+}
+
+func TestPromptCacheTokensCountTowardsTheCap(t *testing.T) {
+	testutil.RequireListen(t)
+	answer := ""
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answer) }))
+	defer up.Close()
+	old := aiproxy.Providers[0].Upstream
+	aiproxy.Providers[0].Upstream = up.URL
+	defer func() { aiproxy.Providers[0].Upstream = old }()
+	for usage, want := range map[string]float64{
+		`"input_tokens":1000000`:                                 1,
+		`"input_tokens":0,"cache_creation_input_tokens":1000000`: 1.25,
+		`"input_tokens":0,"cache_read_input_tokens":1000000`:     0.1,
+		`"input_tokens":0,"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000}`: 2,
+	} {
+		answer = `{"usage":{` + usage + `,"output_tokens":0}}`
+		s := start(t, aiproxy.Options{Mode: "live", Dir: t.TempDir(), MaxRequests: 1, MaxUSD: 100, PriceInPerM: 1})
+		post(t, s.Env("127.0.0.1"), body)
+		if got := s.Stats().SpendUSD; got < want-1e-9 || got > want+1e-9 {
+			t.Errorf("%s: $%v, want $%v", usage, got, want)
+		}
+	}
+}

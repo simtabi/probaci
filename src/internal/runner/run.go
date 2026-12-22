@@ -78,6 +78,7 @@ type engine struct {
 	mu       sync.Mutex
 	results  map[string]*report.JobResult
 	installs map[string]*installResult
+	workMu   sync.RWMutex // held for writing while an install changes work
 	instMu   sync.Mutex
 	events   *emitter
 }
@@ -106,6 +107,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
 		// run that ended before its record was written leaves nothing worth keeping.
 		_ = os.RemoveAll(e.work)
+		_ = os.RemoveAll(filepath.Join(e.runDir, "workspaces"))
 		if !recorded {
 			_ = os.RemoveAll(dir)
 		}
@@ -123,32 +125,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	base := guard.ResolveBase(opt.Root, cfg)
 	e.rec.BaseCommit = base.Commit
-	req := opt.Request
-	if req.ChangedOnly && req.Changed == nil {
-		// Without the list every job would be skipped as "not affected".
-		if opt.Staged {
-			req.Changed, err = gitx.Staged(opt.Root)
-		} else if opt.Committed && gitx.IsRepo(opt.Root) {
-			if e.rec.BaseCommit == "" || e.rec.BaseCommit == e.rec.Commit {
-				req.ChangedOnly = false // nothing says what the commit changed
-			} else {
-				req.Changed, err = gitx.Committed(opt.Root, e.rec.BaseCommit)
-			}
-		} else {
-			req.Changed, err = gitx.Changed(opt.Root, e.rec.BaseCommit)
-		}
-		if err != nil {
-			return nil, exitcode.New(exitcode.Environment, "list changed files: %v", err)
-		}
+	req, items, err := choose(opt, cfg, e.rec.Commit, e.rec.BaseCommit)
+	if err != nil {
+		return nil, err
 	}
 	e.opt.Request = req
-	items, err := plan.Select(cfg, req)
-	if err != nil {
-		return nil, exitcode.New(exitcode.Usage, "%v", err)
-	}
-	if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
-		return nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
-	}
 	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
@@ -169,6 +150,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	if fileExists(filepath.Join(opt.Root, ".gitmodules")) {
 		fmt.Fprintln(os.Stderr, "local-ci: git submodules are not part of a run; jobs do not see their files")
+	}
+	if err := e.markOldReports(cfg.Jobs); err != nil {
+		return nil, exitcode.New(exitcode.Environment, "read the snapshot: %v", err)
 	}
 	for _, it := range items {
 		if it.Skip {
@@ -304,6 +288,46 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	recorded = true
 	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
+}
+
+// Plan lists what Run would do with opt, without running or writing anything.
+func Plan(opt Options) ([]plan.Item, error) {
+	commit := ""
+	if gitx.IsRepo(opt.Root) {
+		commit = gitx.HEAD(opt.Root)
+	}
+	_, items, err := choose(opt, opt.Config, commit, guard.ResolveBase(opt.Root, opt.Config).Commit)
+	return items, err
+}
+
+// choose completes the request with the changed files and selects the jobs.
+func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request, []plan.Item, error) {
+	req := opt.Request
+	if req.ChangedOnly && req.Changed == nil {
+		// Without the list every job would be skipped as "not affected".
+		var err error
+		switch {
+		case opt.Staged:
+			req.Changed, err = gitx.Staged(opt.Root)
+		case opt.Committed && gitx.IsRepo(opt.Root) && (base == "" || base == commit):
+			req.ChangedOnly = false // nothing says what the commit changed
+		case opt.Committed && gitx.IsRepo(opt.Root):
+			req.Changed, err = gitx.Committed(opt.Root, base)
+		default:
+			req.Changed, err = gitx.Changed(opt.Root, base)
+		}
+		if err != nil {
+			return req, nil, exitcode.New(exitcode.Environment, "list changed files: %v", err)
+		}
+	}
+	items, err := plan.Select(cfg, req)
+	if err != nil {
+		return req, nil, exitcode.New(exitcode.Usage, "%v", err)
+	}
+	if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
+		return req, nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
+	}
+	return req, items, nil
 }
 
 func capList(l []string, n int) []string {
@@ -530,6 +554,12 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
 		return r
 	}
+	work, drop, err := e.workspace(filepath.Base(filepath.Dir(out)))
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, "copy the project for this job: "+err.Error()
+		return r
+	}
+	defer drop()
 	env, secretEnv, err := e.jobEnv(j)
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
@@ -541,7 +571,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	var firstFailTests map[string]bool
 	for {
 		attempts++
-		code, parsed, status, reason := e.attempt(ctx, ex, j, env, secretEnv, vmCfg, logPath, out, attempts)
+		code, parsed, status, reason := e.attempt(ctx, ex, j, env, secretEnv, vmCfg, logPath, work, out, attempts)
 		r.ExitCode, r.Status, r.Reason = code, status, reason
 		r.Failures, r.Tests = parsed.Failures, parsed.Tests
 		if status == report.StatusFail && attempts == 1 && j.Retries > 0 && ctx.Err() == nil {
@@ -559,6 +589,9 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		break
 	}
 	r.Attempts = attempts
+	if j.JUnit != "" && r.Status == report.StatusPass && len(r.Tests) == 0 {
+		r.Warnings = append(r.Warnings, "the test report lists no tests, so this pass says nothing about them")
+	}
 	r.DurationMS = time.Since(start).Milliseconds()
 	return r
 }
@@ -573,7 +606,7 @@ func failedTests(p report.Parsed) map[string]bool {
 	return m
 }
 
-func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, out string, n int) (int, report.Parsed, string, string) {
+func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, work, out string, n int) (int, report.Parsed, string, string) {
 	if n > 1 {
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
@@ -598,7 +631,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
-	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out,
+	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	if e.inContainer() && vmCfg == nil {
 		spec.Caches = e.cacheDir()
@@ -637,8 +670,11 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
 	var maskErr error
-	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), out); maskErr == nil {
-		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), out)
+	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), work, out); maskErr == nil {
+		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), work, out)
+	}
+	if maskErr == nil {
+		maskErr = e.keepResults(work, out)
 	}
 	if maskErr == nil {
 		maskErr = e.maskOutputs(out)
@@ -693,7 +729,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		missing = p.Unread[0]
 	}
 	if missing != "" {
-		msg := "the report " + missing + " was not written or cannot be read; fix the command or the path in " + config.FileName
+		msg := "the report " + missing + " was not written by this job or cannot be read; fix the command or the path in " + config.FileName
 		return code, report.Parsed{Tests: p.Tests, Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: msg}}}, report.StatusFail, "no readable report"
 	}
 	p.Failures = nil
@@ -882,7 +918,9 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		}
 		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 		defer cancel()
+		e.workMu.Lock()
 		code, err := e.exec.Exec(ictx, spec)
+		e.workMu.Unlock()
 		_ = flush()
 		f.Close()
 		switch {

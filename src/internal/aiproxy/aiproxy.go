@@ -18,10 +18,12 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,6 +148,7 @@ type Cassette struct {
 	Type     string          `json:"content_type"`
 	Body     string          `json:"body"`
 	Recorded string          `json:"recorded"`
+	file     string
 }
 
 // Key identifies a request independent of JSON key order and auth headers.
@@ -154,6 +157,17 @@ func Key(provider, method, path string, body []byte) string {
 	fmt.Fprintf(h, "%s\n%s\n%s\n", provider, method, path)
 	h.Write(canonical(body))
 	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// publicQuery is a query without the parameters that hold a credential, in one order.
+func publicQuery(q neturl.Values) string {
+	for name := range q {
+		switch strings.ToLower(name) {
+		case "key", "api_key", "api-key", "apikey", "access_token", "token", "signature", "sig":
+			q.Del(name)
+		}
+	}
+	return q.Encode()
 }
 
 func canonical(body []byte) []byte {
@@ -190,8 +204,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 2 {
 		rest += parts[1]
 	}
+	// Some providers take the API key and the kind of answer in the query, so it goes
+	// upstream as it came, but only what is not a credential identifies the call.
+	query, saved := "", rest
+	if r.URL.RawQuery != "" {
+		query = "?" + r.URL.RawQuery
+	}
+	if q := publicQuery(r.URL.Query()); q != "" {
+		saved += "?" + q
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
-	key := Key(prov.Name, r.Method, rest, body)
+	key := Key(prov.Name, r.Method, saved, body)
 	path := filepath.Join(s.opt.Dir, prov.Name, key+".json")
 
 	switch s.opt.Mode {
@@ -200,7 +223,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusNotImplemented, "local-ci ai proxy: local mode serves the OpenAI-compatible API only; record "+prov.Name+" responses instead")
 			return
 		}
-		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest, rewriteModel(body, s.opt.LocalModel), "", false)
+		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest+query, rewriteModel(body, s.opt.LocalModel), nil, false)
 		return
 	case "live":
 		if s.opt.MaxUSD > 0 {
@@ -211,7 +234,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusTooManyRequests, msg)
 			return
 		}
-		s.forward(w, r, prov.Upstream+rest, body, path, true)
+		s.forward(w, r, prov.Upstream+rest+query, body, &Cassette{Provider: prov.Name, Path: saved, file: path}, true)
 		return
 	}
 	// offline
@@ -226,13 +249,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opt.Record {
-		s.forward(w, r, prov.Upstream+rest, body, path, false)
+		s.forward(w, r, prov.Upstream+rest+query, body, &Cassette{Provider: prov.Name, Path: saved, file: path}, false)
 		return
 	}
 	s.mu.Lock()
-	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+rest+" key="+key)
+	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+saved+" key="+key)
 	s.mu.Unlock()
-	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, rest, key))
+	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, saved, key))
 }
 
 // checkCap reserves one request, or says why no more may be sent. The request is
@@ -260,7 +283,7 @@ func (s *Server) checkCap() string {
 	return ""
 }
 
-func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, body []byte, save string, meter bool) {
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, body []byte, save *Cassette, meter bool) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, bytes.NewReader(body))
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
@@ -279,6 +302,11 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, bod
 			// The caller hung up after the request went out; it may have been billed.
 			s.stopSpending(r.Method + " " + r.URL.Path + " was cancelled before its answer arrived")
 		}
+		// The message quotes the address, whose query can hold the API key.
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		fail(w, http.StatusBadGateway, "local-ci ai proxy: "+err.Error())
 		return
 	}
@@ -295,14 +323,17 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, bod
 	if meter && r.Method == http.MethodPost && resp.StatusCode < 300 && !strings.HasSuffix(r.URL.Path, "/count_tokens") && (!metered || readErr != nil) {
 		s.stopSpending("the answer to " + r.Method + " " + r.URL.Path + " carried no usage (for an OpenAI chat stream, send stream_options.include_usage)")
 	}
-	if save != "" && resp.StatusCode < 500 {
-		c := Cassette{Provider: strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], Method: r.Method, Path: r.URL.Path, Request: json.RawMessage(canonical(body)), Status: resp.StatusCode, Type: resp.Header.Get("Content-Type"), Body: string(rb), Recorded: time.Now().UTC().Format(time.RFC3339)}
+	// A refused or failed call is not the answer a test should replay from then on.
+	if save != nil && resp.StatusCode < 400 && readErr == nil {
+		c := *save
+		c.Method, c.Request, c.Status = r.Method, json.RawMessage(canonical(body)), resp.StatusCode
+		c.Type, c.Body, c.Recorded = resp.Header.Get("Content-Type"), string(rb), time.Now().UTC().Format(time.RFC3339)
 		if !json.Valid(c.Request) {
 			c.Request = nil
 		}
-		if err := os.MkdirAll(filepath.Dir(save), 0o755); err == nil {
+		if err := os.MkdirAll(filepath.Dir(save.file), 0o755); err == nil {
 			b, _ := json.MarshalIndent(c, "", "  ")
-			if os.WriteFile(save, b, 0o644) == nil {
+			if os.WriteFile(save.file, b, 0o644) == nil {
 				s.mu.Lock()
 				s.stats.Recorded++
 				s.mu.Unlock()
@@ -364,7 +395,7 @@ func usage(body []byte) (in, out float64, ok bool) {
 		for _, c := range []tokenCounts{v.tokenCounts, v.Message, v.Response} {
 			if c.Usage != nil {
 				ok = true
-				in = max(in, c.Usage.PromptTokens, c.Usage.InputTokens)
+				in = max(in, c.Usage.PromptTokens, c.Usage.InputTokens+c.Usage.cached())
 				out = max(out, c.Usage.CompletionTokens, c.Usage.OutputTokens)
 			}
 			if c.Gemini != nil {
@@ -381,17 +412,31 @@ func usage(body []byte) (in, out float64, ok bool) {
 // prompt/completion_tokens; Anthropic and the OpenAI Responses API use
 // input/output_tokens; Gemini uses usageMetadata.
 type tokenCounts struct {
-	Usage *struct {
-		PromptTokens     float64 `json:"prompt_tokens"`
-		CompletionTokens float64 `json:"completion_tokens"`
-		InputTokens      float64 `json:"input_tokens"`
-		OutputTokens     float64 `json:"output_tokens"`
-	} `json:"usage"`
+	Usage  *usageBlock `json:"usage"`
 	Gemini *struct {
 		Prompt     float64 `json:"promptTokenCount"`
 		Candidates float64 `json:"candidatesTokenCount"`
 		Thoughts   float64 `json:"thoughtsTokenCount"`
 	} `json:"usageMetadata"`
+}
+
+type usageBlock struct {
+	PromptTokens     float64 `json:"prompt_tokens"`
+	CompletionTokens float64 `json:"completion_tokens"`
+	InputTokens      float64 `json:"input_tokens"`
+	OutputTokens     float64 `json:"output_tokens"`
+	CacheWrite       float64 `json:"cache_creation_input_tokens"`
+	CacheRead        float64 `json:"cache_read_input_tokens"`
+	CacheCreation    struct {
+		OneHour float64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+// cached is what Anthropic's prompt cache costs, in input tokens: 1.25 for each token
+// written, 2 when it is kept for an hour, and at most 0.1 for each token read
+// (https://platform.claude.com/docs/en/build-with-claude/prompt-caching, 2026-12-22).
+func (u *usageBlock) cached() float64 {
+	return 1.25*u.CacheWrite + 0.75*u.CacheCreation.OneHour + 0.1*u.CacheRead
 }
 
 func rewriteModel(body []byte, model string) []byte {

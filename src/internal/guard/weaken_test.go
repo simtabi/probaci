@@ -75,26 +75,28 @@ func TestEveryWayToWeakenAConfigIsReported(t *testing.T) {
 		"eval price":            swap("max_requests: 5", "max_requests: 5, price_per_mtok_in: 0.0001"),
 		"secret source":         swap("{from: env}", "{from: dotenv}"),
 		"status context":        swap("ci/one", "ci/two"),
+		"jobs share a folder":   swap("timeout: 10m,", "timeout: 10m, workspace: shared,"),
 	} {
 		if len(guard.DiffConfig(o, n)) == 0 {
 			t.Errorf("%s: not reported", name)
 		}
 	}
 	for name, n := range map[string]*config.Config{
-		"paths widened":    swap("[src/**, lib/**]", "[src/**, lib/**, bin/**]"),
-		"paths removed":    swap("paths: [src/**, lib/**], ", ""),
-		"timeout lowered":  swap("timeout: 5m, junit", "timeout: 1m, junit"),
-		"budget lowered":   swap("budget: 10m", "budget: 5m"),
-		"retries lowered":  swap("retries: 1,", "retries: 0,"),
-		"network narrowed": swap("network: registry", "network: none"),
-		"explained":        swap("retries: 1,", "retries: 1, explain: why,"),
-		"tool named":       swap("retries: 1,", "retries: 1, tool: sh,"),
-		"tier added":       swap("tiers: [pre-push]", "tiers: [pre-push, full]"),
-		"job added":        parsed(t, weakenBase+"  - {name: u, kind: lint, tiers: [full], run: 'true'}\n"),
-		"coverage raised":  swap("min: 80", "min: 90"),
-		"eval cap lowered": swap("max_usd: 1", "max_usd: 0.5"),
-		"more parallel":    swap("timeout: 10m,", "timeout: 10m, parallel: 8, cpus: '4', memory: 8g,"),
-		"project renamed":  swap("project: demo", "project: other"),
+		"paths widened":     swap("[src/**, lib/**]", "[src/**, lib/**, bin/**]"),
+		"paths removed":     swap("paths: [src/**, lib/**], ", ""),
+		"timeout lowered":   swap("timeout: 5m, junit", "timeout: 1m, junit"),
+		"budget lowered":    swap("budget: 10m", "budget: 5m"),
+		"retries lowered":   swap("retries: 1,", "retries: 0,"),
+		"network narrowed":  swap("network: registry", "network: none"),
+		"explained":         swap("retries: 1,", "retries: 1, explain: why,"),
+		"tool named":        swap("retries: 1,", "retries: 1, tool: sh,"),
+		"tier added":        swap("tiers: [pre-push]", "tiers: [pre-push, full]"),
+		"job added":         parsed(t, weakenBase+"  - {name: u, kind: lint, tiers: [full], run: 'true'}\n"),
+		"coverage raised":   swap("min: 80", "min: 90"),
+		"eval cap lowered":  swap("max_usd: 1", "max_usd: 0.5"),
+		"more parallel":     swap("timeout: 10m,", "timeout: 10m, parallel: 8, cpus: '4', memory: 8g,"),
+		"own folders named": swap("timeout: 10m,", "timeout: 10m, workspace: isolated,"),
+		"project renamed":   swap("project: demo", "project: other"),
 	} {
 		if v := guard.DiffConfig(o, n); len(v) != 0 {
 			t.Errorf("%s is not a weakening: %+v", name, v)

@@ -284,14 +284,9 @@ func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
 		return
 	}
 	paths := e.findOut(filepath.Base(c.Report))
-	if len(paths) == 0 && c.Report != "" {
-		if p := filepath.Join(e.work, c.Report); inside(p, e.work) {
-			paths = []string{p}
-		}
-	}
 	if len(paths) == 0 {
 		r.Status, r.Reason = report.StatusFail, "no coverage report found"
-		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced; the test job must run and write it", Next: "local-ci explain coverage"}}
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced by a job of this run; the test job must run and write it", Next: "local-ci explain coverage"}}
 		return
 	}
 	// Several packages can each write one. The threshold holds for all, so the
@@ -503,14 +498,18 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 	for _, ev := range e.proxy.Events("") {
 		name := e.tokenJob(ev.Job)
 		fmt.Fprintf(log, "%s %s allowed=%v paid=%v\n", name, ev.Host, ev.Allowed, ev.Paid)
-		if ev.Paid && e.cfg.AI.Egress != "warn" {
-			v := report.Violation{Rule: guard.RulePaidEgress, Message: fmt.Sprintf("job %s tried to reach paid API host %s", name, ev.Host)}
+		if !ev.Paid {
+			continue
+		}
+		msg := fmt.Sprintf("job %s tried to reach paid API host %s", name, ev.Host)
+		switch e.cfg.AI.Egress {
+		case "fail":
 			e.mu.Lock()
-			e.rec.Guardrails = append(e.rec.Guardrails, v)
+			e.rec.Guardrails = append(e.rec.Guardrails, report.Violation{Rule: guard.RulePaidEgress, Message: msg})
 			e.mu.Unlock()
-			if e.cfg.AI.Egress == "fail" {
-				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: guard.RulePaidEgress, Message: v.Message, Next: "local-ci explain egress"})
-			}
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: guard.RulePaidEgress, Message: msg, Next: "local-ci explain egress"})
+		case "warn":
+			r.Warnings = append(r.Warnings, msg+"; the call was refused")
 		}
 	}
 	if len(r.Failures) > 0 {
@@ -601,14 +600,8 @@ func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
 		wanted = append(wanted, name)
 	}
 	sort.Strings(wanted)
-	outDir := filepath.Join(e.work, g.Outputs)
-	if !dirHasAny(outDir, wanted) {
-		if alt := e.findOutDir(g.Outputs, wanted); alt != "" {
-			outDir = alt
-		}
-	}
 	for _, name := range wanted {
-		of := filepath.Join(outDir, name)
+		of := filepath.Join(e.findOutDir(g.Outputs, []string{name}), name)
 		r.Tests = append(r.Tests, report.TestCase{Name: "golden/" + name, Status: "pass"})
 		ti := len(r.Tests) - 1
 		got, err := e.readOutput(of)

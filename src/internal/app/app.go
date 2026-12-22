@@ -150,16 +150,77 @@ func snapshotConfig(root string, disk *config.Config, staged bool) (*config.Conf
 
 // Run executes a tier and returns the compact report and exit code.
 func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.AgentReport, exitcode.Code, error) {
-	if in.Staged && in.Committed {
-		return nil, exitcode.Usage, exitcode.New(exitcode.Usage, "staged and committed name two different snapshots; choose one")
-	}
-	cfg, root, err := Load(in.Path)
+	opt, err := prepare(in)
 	if err != nil {
 		return nil, exitcode.Of(err), err
 	}
+	opt.Events = events
+	res, err := runner.Run(ctx, opt)
+	if err != nil {
+		return nil, exitcode.Of(err), err
+	}
+	return &res.Agent, res.Code, nil
+}
+
+// PlannedJob is a job as a run would treat it.
+type PlannedJob struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Skip    string `json:"skip,omitempty"` // why it would not run
+	Dir     string `json:"dir,omitempty"`
+	Install string `json:"install,omitempty"`
+	Run     string `json:"run,omitempty"`
+	Builtin string `json:"builtin,omitempty"`
+	Image   string `json:"image,omitempty"`
+	VM      string `json:"vm,omitempty"`
+	Network string `json:"network,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+}
+
+// PlanResult is what `run --dry-run` prints.
+type PlanResult struct {
+	DryRun bool         `json:"dry_run"`
+	Tier   string       `json:"tier"`
+	Jobs   []PlannedJob `json:"jobs"`
+}
+
+// Plan says what Run would do with the same input. Nothing runs and nothing is written.
+func Plan(in RunInput) (*PlanResult, error) {
+	opt, err := prepare(in)
+	if err != nil {
+		return nil, err
+	}
+	items, err := runner.Plan(opt)
+	if err != nil {
+		return nil, err
+	}
+	res := &PlanResult{DryRun: true, Tier: opt.Request.Tier, Jobs: []PlannedJob{}}
+	for _, it := range items {
+		j := it.Job
+		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
+		if j.Builtin == "" {
+			p.Timeout = opt.Config.JobTimeout(j).String()
+			if j.VM == "" && opt.Config.Runner.Isolation != "host" {
+				p.Image = opt.Config.Image(j)
+			}
+		}
+		res.Jobs = append(res.Jobs, p)
+	}
+	return res, nil
+}
+
+// prepare loads the config a run uses and turns the input into its options.
+func prepare(in RunInput) (runner.Options, error) {
+	if in.Staged && in.Committed {
+		return runner.Options{}, exitcode.New(exitcode.Usage, "staged and committed name two different snapshots; choose one")
+	}
+	cfg, root, err := Load(in.Path)
+	if err != nil {
+		return runner.Options{}, err
+	}
 	if in.Staged || in.Committed {
 		if cfg, err = snapshotConfig(root, cfg, in.Staged); err != nil {
-			return nil, exitcode.Of(err), err
+			return runner.Options{}, err
 		}
 	}
 	if in.Tier == "" {
@@ -172,15 +233,11 @@ func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.A
 	if in.OnlyFailed {
 		last, err := LastRecord(root, "")
 		if err != nil {
-			return nil, exitcode.Usage, exitcode.New(exitcode.Usage, "%v", err)
+			return runner.Options{}, exitcode.New(exitcode.Usage, "%v", err)
 		}
 		req.Last = last
 	}
-	res, err := runner.Run(ctx, runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes, Events: events})
-	if err != nil {
-		return nil, exitcode.Of(err), err
-	}
-	return &res.Agent, res.Code, nil
+	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
 }
 
 // ProjectRun is one project's part of a run over several.

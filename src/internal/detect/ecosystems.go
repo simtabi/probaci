@@ -558,6 +558,11 @@ type jvmDetector struct{}
 
 func (jvmDetector) Name() string { return "jvm" }
 
+// javaAudit reads the versions from file with trivy, which knows both formats.
+func javaAudit(file string) Check {
+	return Check{Name: "audit", Kind: KindAudit, Run: "trivy fs --scanners vuln --exit-code 1 --severity HIGH,CRITICAL " + file, Tool: "trivy", Image: "tools", Tiers: pp, Network: "registry", Paths: []string{file}}
+}
+
 func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pom := t.Read(join(dir, "pom.xml"))
 	gradle := t.Read(join(dir, "build.gradle")) + t.Read(join(dir, "build.gradle.kts"))
@@ -600,6 +605,15 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks,
 			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
 			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: "build/test-results/test/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
+	}
+	// Neither build tool checks for known vulnerabilities by itself.
+	switch {
+	case pom != "":
+		p.Checks = append(p.Checks, javaAudit("pom.xml"))
+	case len(p.Lockfiles) > 0:
+		p.Checks = append(p.Checks, javaAudit("gradle.lockfile"))
+	default:
+		p.Warnings = append(p.Warnings, "no gradle.lockfile: the dependency audit has nothing to read; turn on dependency locking")
 	}
 	if v := strings.TrimSpace(t.Read(join(dir, ".java-version"))); v != "" {
 		p.VersionFiles[".java-version"] = v

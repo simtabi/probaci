@@ -40,7 +40,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 Every setting is compared with the one at the fork point, with defaults filled in, and a difference is a violation unless it is on this list:
 
 - a new job, a job added to a tier, fewer retries, a narrower network, a shorter timeout or budget, wider or no `paths`;
-- a job's `tool` or `explain`, the project name, `runner.runtime`, `cpus`, `memory` and `parallel`;
+- a job's `tool` or `explain`, the project name, `runner.runtime`, `cpus`, `memory` and `parallel`, or `runner.workspace: isolated`;
 - a higher coverage minimum, a lower `max_test_drop`, more protected paths, agent identities or markers, required signatures;
 - a smaller registry allowlist, more paid hosts, stricter `ai.egress`, `ai.mode: offline`, lower eval caps.
 

@@ -75,6 +75,7 @@ type Runner struct {
 	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist,omitempty"`
 	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
+	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared
 }
 
 // Tier holds a tier's wall-clock budget.
@@ -416,6 +417,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Runner.Timeout == "" {
 		c.Runner.Timeout = "15m"
+	}
+	if c.Runner.Workspace == "" {
+		c.Runner.Workspace = "isolated"
 	}
 	if c.Runner.Parallel == 0 {
 		c.Runner.Parallel = 2

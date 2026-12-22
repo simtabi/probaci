@@ -44,6 +44,12 @@ make -C ~/src/local-ci tools-image                     # CONTAINER=podman to bui
 
 A job that needs it before it exists stops with an environment error that prints that command. Configurations written before 2026-11-13 name `ghcr.io/simtabi/local-ci:tools`, which was never published; local-ci reads that name as `localhost/local-ci:tools`.
 
+To prove that container mode works on this machine, run the check. It builds the tools image, then runs two small projects that try what a job must not be able to do:
+
+```bash
+make -C ~/src/local-ci container-check               # CONTAINER=podman for Podman
+```
+
 The multi-arch build of every variant (`tools`, `go`, `node`, `python`, `php`, for linux/amd64 and linux/arm64) is `make image` (`docker buildx bake -f image/docker-bake.hcl`). No release publishes any of them.
 
 Inside the image jobs run on its host runner (`LOCAL_CI_ISOLATION=host` is honoured only inside a container): the image is the sandbox. See [sandbox](sandbox.md).

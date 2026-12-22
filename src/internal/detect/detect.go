@@ -57,6 +57,7 @@ type Check struct {
 	Tool    string   `json:"tool,omitempty" yaml:"tool,omitempty"`
 	Paths   []string `json:"paths,omitempty" yaml:"paths,omitempty"`
 	Network string   `json:"network,omitempty" yaml:"network,omitempty"`
+	Image   string   `json:"image,omitempty" yaml:"image,omitempty"` // when the tool is not in the package's image
 }
 
 // Package is one detected unit: a directory with one ecosystem.

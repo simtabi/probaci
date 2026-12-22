@@ -1,12 +1,12 @@
 # Commands and exit codes
 
-Eighteen commands, each with `--help`, examples and `--json`.
+Nineteen commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|
 | `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
 | `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force`, `--no-agent-docs` |
-| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`; with several paths, `--parallel-repos` |
+| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing); with several paths, `--parallel-repos` |
 | `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
 | `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
@@ -26,6 +26,7 @@ Eighteen commands, each with `--help`, examples and `--json`.
 | `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
 | `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
 | `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
+| `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
 | `remote logs` | the end of each failed GitHub job's log for HEAD, masked, and how many runs have not finished; `--run`, `--lines`, `--api-url` |

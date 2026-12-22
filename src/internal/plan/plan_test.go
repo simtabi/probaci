@@ -63,3 +63,38 @@ func mustSelect(t *testing.T, r plan.Request) []plan.Item {
 	}
 	return items
 }
+
+// A refused paid call is reported by the egress check, so a config that lets jobs out
+// but declares no check gets one, in every tier.
+func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
+	lint := config.Job{Name: "a", Kind: "lint", Tiers: []string{"pre-commit"}, Run: "true"}
+	with := func(f func(*config.Job)) config.Job { j := lint; f(&j); return j }
+	for name, c := range map[string]struct {
+		jobs []config.Job
+		want string
+	}{
+		"nothing gets out":  {[]config.Job{lint}, ""},
+		"network":           {[]config.Job{with(func(j *config.Job) { j.Network = "registry" })}, "egress"},
+		"install":           {[]config.Job{with(func(j *config.Job) { j.Install = "npm ci" })}, "egress"},
+		"the name is taken": {[]config.Job{with(func(j *config.Job) { j.Name, j.Network = "egress", "open" })}, "egress-builtin"},
+	} {
+		items, err := plan.Select(&config.Config{Jobs: c.jobs}, plan.Request{Tier: "pre-commit"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, it := range items {
+			if it.Job.Builtin == "egress" && !it.Skip {
+				got = it.Job.Name
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	own := config.Job{Name: "mine", Builtin: "egress", Tiers: []string{"full"}}
+	items, _ := plan.Select(&config.Config{Jobs: []config.Job{with(func(j *config.Job) { j.Network = "open" }), own}}, plan.Request{Tier: "pre-commit"})
+	if n := len(items); n != 3 { // the two, and guardrails
+		t.Errorf("a declared check was added again: %d items", n)
+	}
+}

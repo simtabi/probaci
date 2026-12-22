@@ -30,6 +30,12 @@ func Generate(res *detect.Result) *Config {
 				Name: ch.Name, Kind: ch.Kind, Tiers: ch.Tiers, Dir: p.Dir, Run: ch.Run, Builtin: ch.Builtin,
 				Image: img, Parser: ch.Parser, JUnit: ch.JUnit, SARIF: ch.SARIF, Paths: ch.Paths, Tool: ch.Tool, Network: ch.Network,
 			}
+			if ch.Image != "" {
+				j.Image = ch.Image
+				if v := DefaultImages[ch.Image]; v != "" {
+					c.Images[ch.Image] = v
+				}
+			}
 			for _, dep := range p.DependsOn {
 				j.AffectedBy = append(j.AffectedBy, dep+"/**")
 			}
@@ -40,7 +46,7 @@ func Generate(res *detect.Result) *Config {
 				j.Network = "none"
 			}
 			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem == "node" || p.Ecosystem == "php"
-			if p.Install != "" && needsDeps {
+			if p.Install != "" && needsDeps && ch.Image == "" {
 				j.Install = p.Install
 			}
 			if j.Kind == detect.KindTest && len(p.Services) > 0 {

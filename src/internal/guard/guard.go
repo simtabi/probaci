@@ -818,8 +818,11 @@ func diffRunner(add addFunc, o, n *config.Config) {
 			add("%s budget raised from %s to %s", t, was, now)
 		}
 	}
+	if o.Runner.Workspace != "shared" && n.Runner.Workspace == "shared" {
+		add("jobs share one copy of the project again (runner workspace changed to shared)")
+	}
 	// The timeout counts through the jobs that use it; the rest is only speed.
-	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel") {
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace") {
 		add("runner %s changed", f)
 	}
 }

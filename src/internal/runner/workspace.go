@@ -1,0 +1,109 @@
+package runner
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/report"
+)
+
+// workspace gives a job its own copy of the project, taken after its install, so
+// what one job writes cannot change what another one tests. drop removes it.
+func (e *engine) workspace(slug string) (dir string, drop func(), err error) {
+	if e.cfg.Runner.Workspace == "shared" {
+		return e.work, func() {}, nil
+	}
+	dir = filepath.Join(e.runDir, "workspaces", slug)
+	drop = func() { _ = os.RemoveAll(dir) }
+	e.workMu.RLock() // an install may be writing to the original
+	defer e.workMu.RUnlock()
+	if err := cloneTree(e.work, dir); err != nil {
+		drop()
+		return "", nil, err
+	}
+	return dir, drop, nil
+}
+
+// beforeRun is the time given to reports and model outputs that came with the
+// project, so they are not mistaken for something a job of this run wrote.
+var beforeRun = time.Date(1980, 1, 2, 0, 0, 0, 0, time.UTC)
+
+// written reports whether a job of this run wrote p.
+func written(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.ModTime().Equal(beforeRun)
+}
+
+// markOldReports marks every report and model output the snapshot already holds.
+func (e *engine) markOldReports(jobs []config.Job) error {
+	var old []string
+	for _, j := range jobs {
+		old = append(old, report.ExpandReports(filepath.Join(e.work, j.Dir), []string{j.JUnit, j.SARIF})...)
+	}
+	if c := e.cfg.Coverage; c != nil && c.Report != "" {
+		old = append(old, filepath.Join(e.work, c.Report))
+	}
+	if g := e.cfg.AI.Goldens; g != nil {
+		files, _ := filepath.Glob(filepath.Join(e.work, g.Outputs, "*"))
+		old = append(old, files...)
+	}
+	for _, p := range old {
+		if !inside(p, e.work) {
+			continue
+		}
+		if err := os.Chtimes(p, beforeRun, beforeRun); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keepResults copies the coverage report and the model outputs a job wrote in its
+// workspace to its output folder, where the coverage and golden checks look.
+func (e *engine) keepResults(work, out string) error {
+	keep := func(src, dst string) error {
+		if !inside(src, work) || !written(src) || fileExists(dst) {
+			return nil
+		}
+		_, err := copyFile(src, dst)
+		return err
+	}
+	if c := e.cfg.Coverage; c != nil && c.Report != "" {
+		if err := keep(filepath.Join(work, c.Report), filepath.Join(out, filepath.Base(c.Report))); err != nil {
+			return err
+		}
+	}
+	if g := e.cfg.AI.Goldens; g != nil && e.golds != nil {
+		for name := range e.golds.want {
+			if err := keep(filepath.Join(work, g.Outputs, name), filepath.Join(out, filepath.Base(g.Outputs), name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// copyTree copies src to dst, which must not exist, with modes, times and links.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		to := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(to, 0o755)
+		}
+		if ok, err := copyFile(p, to); err != nil || !ok || !d.Type().IsRegular() {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(to, fi.ModTime(), fi.ModTime())
+	})
+}

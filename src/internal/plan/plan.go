@@ -51,6 +51,28 @@ func withGuardrails(jobs []config.Job) []config.Job {
 	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "guardrails"})
 }
 
+// withEgress adds the egress check when a job can reach the proxy or a model and
+// the config declares no check: without it, a refused paid call would pass unseen.
+func withEgress(cfg *config.Config, jobs []config.Job) []config.Job {
+	reaches := cfg.AIDeclared()
+	taken := map[string]bool{}
+	for _, j := range jobs {
+		if j.Builtin == "egress" {
+			return jobs
+		}
+		taken[j.Name] = true
+		reaches = reaches || j.Install != "" || j.Network == "registry" || j.Network == "open"
+	}
+	if !reaches {
+		return jobs
+	}
+	name := "egress"
+	for taken[name] {
+		name += "-builtin"
+	}
+	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "egress"})
+}
+
 const passedIn = "passed in run "
 
 // Select applies tier, --job, --only-failed and --changed-only, in that order.
@@ -78,10 +100,10 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	}
 	var items []Item
 	found := map[string]bool{}
-	jobs := withGuardrails(cfg.Jobs)
+	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
 	for _, j := range jobs {
 		it := Item{Job: j}
-		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" // every tier, whatever the config says
+		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || len(j.Tiers) == 0 // the added checks run in every tier
 		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
 		switch {
 		case !inTier:

@@ -18,6 +18,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/app"
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/doctor"
+	"github.com/simtabi/local-ci/src/internal/notices"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/store"
 )
@@ -382,6 +383,7 @@ func (s *Server) licenses(w http.ResponseWriter, r *http.Request) {
 			out = append(out, license{strings.TrimSuffix(file, ".txt"), string(a.body)})
 		}
 	}
+	out = append(out, license{"Go modules and standard library", notices.Text})
 	slices.SortFunc(out, func(a, b license) int { return strings.Compare(a.Name, b.Name) })
 	s.page(w, r, http.StatusOK, "licenses", "", "Third-party licences", out)
 }

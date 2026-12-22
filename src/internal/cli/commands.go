@@ -20,6 +20,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/mcpserver"
+	"github.com/simtabi/local-ci/src/internal/notices"
 	"github.com/simtabi/local-ci/src/internal/output"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
@@ -237,7 +238,7 @@ func humanReport(w io.Writer, p *output.Printer, rep *report.AgentReport) {
 
 func cmdRun(g *globals) *cobra.Command {
 	in := app.RunInput{}
-	var quiet bool
+	var quiet, dry bool
 	var parallel int
 	c := &cobra.Command{
 		Use:   "run [path...]",
@@ -256,6 +257,7 @@ with a report per project.`,
 		Example: `  local-ci run --tier pre-commit
   local-ci run --tier pre-push --json
   local-ci run --only-failed --json
+  local-ci run --tier full --dry-run
   local-ci run --job go:test --job vet
   local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -277,6 +279,9 @@ with a report per project.`,
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
+			if len(args) > 1 && dry {
+				return exitcode.New(exitcode.Usage, "--dry-run takes one project at a time")
+			}
 			if len(args) > 1 {
 				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
 				if err := p.Emit(all, func(w io.Writer) {
@@ -295,6 +300,13 @@ with a report per project.`,
 				return exitWith(code)
 			}
 			in.Path = pathArg(args)
+			if dry {
+				planned, err := app.Plan(in)
+				if err != nil {
+					return err
+				}
+				return p.Emit(planned, func(w io.Writer) { humanPlan(w, planned) })
+			}
 			rep, code, err := app.Run(c.Context(), in, progress(""))
 			if err != nil {
 				return err
@@ -315,7 +327,36 @@ with a report per project.`,
 	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
 	f.IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact --json report")
 	f.BoolVar(&quiet, "quiet", false, "no per-job progress on stderr")
+	f.BoolVar(&dry, "dry-run", false, "list the jobs and commands without running anything")
 	return c
+}
+
+// humanPlan prints the jobs of a dry run. Names and commands come from the
+// repository, so nothing in them reaches the terminal as a control character.
+func humanPlan(w io.Writer, r *app.PlanResult) {
+	n := 0
+	for _, j := range r.Jobs {
+		if j.Skip != "" {
+			fmt.Fprintf(w, "skip  %s: %s\n", report.Plain(j.Name), report.Plain(j.Skip))
+			continue
+		}
+		n++
+		fmt.Fprintf(w, "run   %s", report.Plain(j.Name))
+		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
+			if kv[1] != "" {
+				fmt.Fprintf(w, "  %s %s", kv[0], report.Plain(kv[1]))
+			}
+		}
+		fmt.Fprintln(w)
+		for _, script := range []string{j.Install, j.Run} {
+			for _, line := range strings.Split(strings.TrimSpace(script), "\n") {
+				if line != "" {
+					fmt.Fprintf(w, "        %s\n", report.Plain(line))
+				}
+			}
+		}
+	}
+	fmt.Fprintf(w, "%s: %d job(s) would run, %d skipped; nothing was run\n", report.Plain(r.Tier), n, len(r.Jobs)-n)
 }
 
 func cmdFailures(g *globals) *cobra.Command {
@@ -630,6 +671,16 @@ func dirSize(d string) int64 {
 		return nil
 	})
 	return n
+}
+
+func cmdLicenses(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "licenses", Short: "Print the licences of the software inside this binary",
+		Example: "  local-ci licenses | less", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return printer(g).Emit(map[string]string{"notices": notices.Text}, func(w io.Writer) { fmt.Fprint(w, notices.Text) })
+		},
+	}
 }
 
 func cmdSchema(g *globals) *cobra.Command {

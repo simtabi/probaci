@@ -29,12 +29,12 @@ func inside(p string, roots ...string) bool {
 }
 
 // maskReports redacts the reports a job declared, in place, before anything reads
-// them, and returns the ones that are safe to read. Masking the file covers test
+// them, and returns the ones this run wrote that are safe to read. Masking the file covers test
 // names, file names and messages at once.
-func (e *engine) maskReports(paths []string, out string) ([]string, error) {
+func (e *engine) maskReports(paths []string, work, out string) ([]string, error) {
 	var safe []string
 	for _, p := range paths {
-		if !inside(p, e.work, out) {
+		if !inside(p, work, out) || !written(p) {
 			continue
 		}
 		if err := maskFile(p, e.masker.String); err != nil {

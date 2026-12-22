@@ -55,7 +55,8 @@
         "timeout": {"$ref": "#/$defs/duration"},
         "registry_allowlist": {"$ref": "#/$defs/stringList"},
         "parallel": {"type": "integer", "minimum": 1, "maximum": 64},
-        "platform": {"type": "string"}
+        "platform": {"type": "string"},
+        "workspace": {"enum": ["isolated", "shared"]}
       }
     },
     "tiers": {

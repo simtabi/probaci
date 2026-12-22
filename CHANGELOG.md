@@ -8,6 +8,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.
+  Jobs used to share one folder, so one could rewrite a script that a later one ran. **A job that read
+  files another job left in the project must use `$LOCAL_CI_OUT` or build them itself**, or the project
+  sets `runner.workspace: shared`, which needs an approval.
+- **Reports must be written by the run.** A committed `junit`, `sarif` or coverage report, or a committed
+  golden output, used to count when no job wrote one. A test report that lists no tests is a warning.
+- **`ai.egress: block` no longer fails the run**, as its documentation always said, and `warn` now adds a
+  warning. The paid call is refused under every setting.
+- **A refused paid call is reported even when the config has no `egress` job.** The check is added by itself.
+- **AI recordings cover the query string**, so `?alt=sse` and a plain call no longer share an answer.
+  **A recording of a call with a query must be made again.** Failed calls are no longer recorded.
+- **Anthropic prompt-cache tokens count towards the eval's spend cap.**
 - **More weakenings are reported.** Skip, focus and lint-disable markers in more spellings (`t.Skipf`,
   Playwright's `test.describe`, the `.each` forms, a Rust ignore with a reason, comments without a space);
   every threshold on a line and every one of a name, not the first or last; and an `allow-secret` marker
@@ -101,6 +113,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An AI recording made in container mode held the run's token in place of the provider's name, and the
+  query of a call, where Gemini takes its key, was dropped before it reached the provider.
 - A process that a job left behind and that keeps printing no longer holds the job past its timeout.
 - Text that built-in checks quote from commits and files is masked in reports, events and logs; a secret
   split by a colour code and the lines of a private key are masked in logs.
@@ -247,6 +261,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `run --dry-run` lists the jobs, commands, images and networks of a run without running anything.
+- `licenses` prints the licences of the software inside the binary. The archives carry the same file.
+- An `audit` job for Maven projects, and for Gradle ones with a `gradle.lockfile`, using trivy.
+- `make container-check` proves container mode against a real Docker or Podman.
 - **`serve`, a web UI in the binary.** Start a run, watch it, and read earlier runs, the configuration and
   the environment checks, for one project or several. It listens on this machine only, signs in one browser
   with a link that works once, and never takes a command or a path from the browser. `--read-only` only

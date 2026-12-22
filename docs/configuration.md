@@ -30,6 +30,7 @@
 | `cpus`, `memory` | `2`, `4g` | per container |
 | `timeout` | `15m` | default per job |
 | `parallel` | `2` | concurrent jobs |
+| `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote |
 | `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
 
 ## `jobs[]`
@@ -82,7 +83,7 @@ A secret reaches only the job that lists it, is held in memory only, and is mask
 
 ## `coverage`
 
-`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`. When several jobs write the report, the lowest figure counts.
+`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`. When several jobs write the report, the lowest figure counts. A report that came with the project does not count: a job of this run must write it, and the same holds for `junit`, `sarif` and golden outputs.
 
 ## `ai`
 

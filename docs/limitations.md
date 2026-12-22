@@ -4,7 +4,7 @@ What local-ci cannot do yet, and what it would take.
 
 | Limitation | What it would take |
 |---|---|
-| Container mode was not exercised against a real daemon in the build environment (the sandbox forbids the runtime socket); it is covered by argv and status tests with a fake CLI | an integration test job on a runner with Docker or Podman that runs the fixtures end to end |
+| Container mode was not exercised against a real daemon in the build environment (the sandbox forbids the runtime socket); it is covered by argv and status tests with a fake CLI | running `make container-check` on a machine with Docker or Podman, and in CI |
 | VM runners and Packer templates were not run against Parallels, VMware or Vagrant; the Windows `autounattend.xml` has a placeholder password and the macOS `parallels-ipsw` fields are unvalidated | a Mac with Parallels Pro and a Linux/Windows host with Workstation Pro to build each template once, render the Windows password with `templatefile()`, and record working snapshots |
 | Tests that need a local server (egress proxy, AI replay/record/caps, LLM fixture run, status and remote logs) skip where binding a local port is forbidden, as in the build sandbox | run them where local binding is allowed (`sandbox.network.allowLocalBinding: true`, or CI) |
 | The egress proxy is advisory for programs that ignore `HTTP(S)_PROXY` on a bridged container network; only `network: none` and the sandbox's internal network are hard boundaries | a per-run internal network with the proxy as the only gateway for `network: registry` jobs, as the sandbox launcher already does |
@@ -24,7 +24,8 @@ What local-ci cannot do yet, and what it would take.
 | `run --committed` refuses Perforce and CVS checkouts, which it only recognises | exporting from their servers; Sapling is covered by a stand-in program, not a real checkout |
 | Limits written as a list (ESLint's `max-lines: [error, 300]`) or under RuboCop's `Max:` are not compared | reading each tool's own format |
 | `remote logs` masks the values of `env` and `dotenv` secrets; it names the others, which are masked only when they look like a credential | asking the password manager for them |
-| A job can overwrite a script that a later job of the same run executes: jobs share one copy of the project | a check of the tracked files before each job |
+| On the host runner a job runs as you, so one that goes looking for it can reach another job's copy of the project, or the original. Containers and VMs see only their own | running the jobs in containers |
+| Installed tools that hold absolute paths, such as a Python virtualenv on the host runner, still point at the original snapshot | installing again in each copy, which is slower |
 | `status post`, `remote logs` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
 | The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
