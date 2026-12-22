@@ -126,7 +126,7 @@ func pruneCaches(root string, dry bool) (freed int64, notes []string) {
 func removeContents(dir string) error {
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o755) //nolint:gosec // a cache folder about to be deleted
+			_ = os.Chmod(p, 0o700)
 		}
 		return nil
 	})

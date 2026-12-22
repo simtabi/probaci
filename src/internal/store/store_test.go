@@ -33,8 +33,15 @@ func TestRunIDsAndDirsAreUnique(t *testing.T) {
 	}
 }
 
-func TestLockIsExclusive(t *testing.T) {
+// A file left by a killed run, in this version or an earlier one, holds nothing up.
+func TestLockIsExclusiveAndBreaksWhenStale(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache", ".lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("1 2026-01-01T00:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	var inside, max atomic.Int32
 	var wg sync.WaitGroup
@@ -73,20 +80,6 @@ func TestLockIsExclusive(t *testing.T) {
 	if _, err := store.AcquireFile(cctx, path, time.Minute); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
 		t.Fatalf("waiting must end with the context: %v", err)
 	}
-}
-
-// A file left by a run that was killed, in this version or an earlier one, does
-// not hold anything up.
-func TestALeftoverLockFileIsNotALock(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".lock")
-	if err := os.WriteFile(path, []byte("1 2026-01-01T00:00:00Z\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	l, err := store.AcquireFile(context.Background(), path, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Release()
 }
 
 func TestAJobNameCannotLeaveItsFolder(t *testing.T) {
