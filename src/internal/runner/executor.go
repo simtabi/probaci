@@ -35,8 +35,12 @@ type Spec struct {
 	CPUs     string
 	Memory   string
 	Caches   string // host cache root
-	Stdout   io.Writer
-	VM       *config.VM
+	// Replay is the AI replay server's host:port, for a container job that has no
+	// route to it. The job then finds it at the same port on its own loopback.
+	Replay string
+	join   string // container whose network namespace the job shares
+	Stdout io.Writer
+	VM     *config.VM
 }
 
 // Executor runs a Spec and returns the command's exit status.
@@ -160,6 +164,8 @@ type Container struct {
 	Bin string // docker | podman | nerdctl
 	// Run executes the CLI; replaced in tests.
 	Run func(ctx context.Context, stdout io.Writer, name string, args ...string) (int, error)
+	// Attach runs the CLI with its stdin and stdout connected; replaced in tests.
+	Attach func(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error
 }
 
 func (c Container) Name() string { return "container:" + c.Bin }
@@ -219,6 +225,8 @@ func (c Container) Args(s Spec) []string {
 		}
 	}
 	switch {
+	case s.join != "":
+		args = append(args, "--network", "container:"+s.join)
 	case s.Network == "none":
 		args = append(args, "--network", "none")
 	case strings.HasPrefix(s.Network, "internal:"):
@@ -260,6 +268,16 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 	if s.Image == config.ToolsImage {
 		if code, err := run(ctx, io.Discard, c.Bin, "image", "inspect", s.Image); err != nil || code != 0 {
 			return -1, envErr("job %s needs the local-ci tools image %s, which is built on this machine and never pulled; build it once with: %s", s.Job, s.Image, config.ToolsImageBuild)
+		}
+	}
+	if s.Replay != "" {
+		stop, err := c.startRelay(ctx, run, &s)
+		if err != nil {
+			// Most jobs of an AI project never call a model, so this is not fatal. One
+			// that does fails on its own, with this line above it.
+			fmt.Fprintf(s.Stdout, "local-ci: AI recordings are not reachable from this job: %v\n", err)
+		} else {
+			defer stop()
 		}
 	}
 	code, err := run(ctx, s.Stdout, c.Bin, c.Args(s)...)

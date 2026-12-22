@@ -84,6 +84,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lines starting with `++` or `--`, new text files over 2 MiB, and commits swapped with `git replace`.
 - **A container job with `network: registry` reaches the AI replay server.** The egress proxy refused its
   address, so recorded tests failed in containers. Only that address on the host is let through.
+- **So does a job with `network: none` or `services`,** through a relay container that adds no route: the
+  job reaches the replay server and still nothing else. It needs a tools image built from this version.
 - **`bin/local-ci-sandbox` starts.** It exited with 141 and no message before creating anything. It also
   works with the bash 3.2 that macOS ships, and removes its proxy container and network when the
   session ends.

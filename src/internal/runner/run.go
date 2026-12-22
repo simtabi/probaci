@@ -545,6 +545,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		e.tagJob(tok, j.Name)
 	}
+	if e.needsRelay(j) {
+		spec.Replay = net.JoinHostPort("127.0.0.1", e.ai.Port())
+	}
 	if j.Network == "open" && proxy != nil {
 		spec.Network = "open"
 	}
@@ -644,13 +647,23 @@ func (e *engine) networkFor(j config.Job) string {
 	return "none"
 }
 
+// needsRelay reports whether j runs in a container that has no route to the AI
+// replay server: everything but a job on the registry network.
+func (e *engine) needsRelay(j config.Job) bool {
+	return e.ai != nil && e.inContainer() && j.VM == "" && e.networkFor(j) != "registry"
+}
+
 func (e *engine) jobEnv(j config.Job) (map[string]string, error) {
 	env := map[string]string{}
 	for k, v := range j.Env {
 		env[k] = v
 	}
 	if e.ai != nil {
-		for k, v := range e.ai.Env(e.hostAddr) {
+		host := e.hostAddr
+		if e.needsRelay(j) {
+			host = "127.0.0.1"
+		}
+		for k, v := range e.ai.Env(host) {
 			env[k] = v
 		}
 	}
