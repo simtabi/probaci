@@ -20,6 +20,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/mcpserver"
+	"github.com/simtabi/local-ci/src/internal/output"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
 	"github.com/simtabi/local-ci/src/internal/store"
@@ -224,6 +225,16 @@ func ensureGitignore(root string) (bool, error) {
 	return true, os.WriteFile(p, append(b, []byte(block)...), 0o644)
 }
 
+// humanReport prints a run for a person.
+func humanReport(w io.Writer, p *output.Printer, rep *report.AgentReport) {
+	var rec report.Record
+	if store.ReadJSON(rep.Record, &rec) == nil {
+		report.Human(w, &rec, p.Paint)
+	} else {
+		fmt.Fprintln(w, rep.Summary)
+	}
+}
+
 func cmdRun(g *globals) *cobra.Command {
 	in := app.RunInput{}
 	var quiet bool
@@ -263,14 +274,6 @@ with a report per project.`,
 					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 				}
 			}
-			human := func(w io.Writer, rep *report.AgentReport) {
-				var rec report.Record
-				if store.ReadJSON(rep.Record, &rec) == nil {
-					report.Human(w, &rec, p.Paint)
-				} else {
-					fmt.Fprintln(w, rep.Summary)
-				}
-			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
@@ -280,7 +283,7 @@ with a report per project.`,
 					for _, one := range all.Projects {
 						fmt.Fprintf(w, "== %s\n", one.Path)
 						if one.Report != nil {
-							human(w, one.Report)
+							humanReport(w, p, one.Report)
 						} else {
 							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
 						}
@@ -296,7 +299,7 @@ with a report per project.`,
 			if err != nil {
 				return err
 			}
-			if err := p.Emit(rep, func(w io.Writer) { human(w, rep) }); err != nil {
+			if err := p.Emit(rep, func(w io.Writer) { humanReport(w, p, rep) }); err != nil {
 				return err
 			}
 			return exitWith(code)

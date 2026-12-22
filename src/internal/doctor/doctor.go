@@ -41,6 +41,9 @@ var Probe = func(name string, args ...string) (string, error) {
 // LookPath is replaced in tests.
 var LookPath = exec.LookPath
 
+// FreeBytes is the free space at a path; replaced in tests.
+var FreeBytes = freeBytes
+
 // Run checks everything relevant to root and its config (cfg may be nil).
 func Run(root string, cfg *config.Config, cfgErr error) Report {
 	var cs []Check
@@ -101,7 +104,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		}
 	}
 
-	if free, ok := freeBytes(root); ok {
+	if free, ok := FreeBytes(root); ok {
 		gb := float64(free) / (1 << 30)
 		c := Check{Name: "disk", Status: "ok", Detail: formatGB(gb) + " free"}
 		if gb < 5 {

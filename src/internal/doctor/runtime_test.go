@@ -16,6 +16,7 @@ func runtimeCheck(t *testing.T, r config.Runner, onPath, up []string) (doctor.Ch
 	t.Helper()
 	look, probe := doctor.LookPath, doctor.Probe
 	t.Cleanup(func() { doctor.LookPath, doctor.Probe = look, probe })
+	freeSpace(t, 100)
 	in := func(list []string, s string) bool {
 		for _, x := range list {
 			if x == s {
@@ -80,5 +81,28 @@ func TestAStoppedRuntimeOnlyWarnsUnderHostIsolation(t *testing.T) {
 	c, ok, _ = runtimeCheck(t, config.Runner{Isolation: "container", Runtime: "auto"}, []string{"docker"}, nil)
 	if c.Status != "fail" || ok {
 		t.Errorf("container isolation does: %+v, ok %v", c, ok)
+	}
+}
+
+// freeSpace makes doctor see a disk with that many GiB free, whatever this one has.
+func freeSpace(t *testing.T, gib uint64) {
+	t.Helper()
+	free := doctor.FreeBytes
+	t.Cleanup(func() { doctor.FreeBytes = free })
+	doctor.FreeBytes = func(string) (uint64, bool) { return gib << 30, true }
+}
+
+func TestAFullDiskFails(t *testing.T) {
+	for gib, want := range map[uint64]string{4: "fail", 5: "warn", 19: "warn", 20: "ok"} {
+		freeSpace(t, gib)
+		got := ""
+		for _, c := range doctor.Run(t.TempDir(), nil, nil).Checks {
+			if c.Name == "disk" {
+				got = c.Status
+			}
+		}
+		if got != want {
+			t.Errorf("%d GiB free: %q, want %q", gib, got, want)
+		}
 	}
 }

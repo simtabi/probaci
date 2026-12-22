@@ -7,6 +7,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,5 +64,17 @@ func TestServeRefusesOtherMachinesAndBadPaths(t *testing.T) {
 		if out, code := lci(t, t.TempDir(), append([]string{"serve", "--json"}, args...)...); code != 2 {
 			t.Errorf("%v: exit %d %s", args, code, out)
 		}
+	}
+}
+
+func TestTUINeedsATerminal(t *testing.T) {
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("touch ran")})
+	for _, args := range [][]string{{"tui"}, {"tui", "--json"}} {
+		if out, code := lci(t, dir, args...); code != 2 {
+			t.Errorf("%v: exit %d %s", args, code, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".local-ci")); err == nil {
+		t.Error("something ran")
 	}
 }

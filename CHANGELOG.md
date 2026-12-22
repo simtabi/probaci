@@ -223,6 +223,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the environment checks, for one project or several. It listens on this machine only, signs in one browser
   with a link that works once, and never takes a command or a path from the browser. `--read-only` only
   shows. Built with Tabler 1.8.5, embedded, so it needs nothing from the network. See `docs/tools/web-ui.md`.
+- **`tui`** runs a tier and follows it full screen in a terminal, with each job's output, and ends with the
+  same report, exit code and record as `run`.
 - **`run --committed`** tests the last commit instead of the files on disk, in git, Mercurial, Subversion,
   Fossil, Bazaar and Sapling checkouts. The record says which revision. `detect --json` names the system under `vcs`.
 - **`run` takes several projects.** Each keeps its own config and record; the exit code is the most serious one and

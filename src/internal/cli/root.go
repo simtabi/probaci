@@ -102,7 +102,7 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
-		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdRemote(g), cmdServe(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
+		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
 	)
 	return root
 }
