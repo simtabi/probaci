@@ -217,6 +217,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`run --committed`** tests the last commit instead of the files on disk, in git, Mercurial, Subversion,
+  Fossil, Bazaar and Sapling checkouts. The record says which revision. `detect --json` names the system under `vcs`.
+- **`run` takes several projects.** Each keeps its own config and record; the exit code is the most serious one and
+  `--json` prints one document. `--parallel-repos` runs them side by side. One path gives the same report as before.
+- **`config migrate`** writes `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml` and
+  lists every setting it could not carry over.
+- **`remote logs`** prints the end of each failed GitHub job's log, with secrets masked and control characters removed.
+- A checkout of another version-control system can pass a tier. The guardrails job is skipped there with a warning;
+  before, it stopped the tier with exit 4.
 - **`config path`, `config show` and `config validate`.** `show` prints the configuration a run uses, defaults
   included, with the hash its record carries; `validate` exits 3 on a bad file.
 - **CI files are found and checked for 12 platforms.** `detect --json` lists them under `ci_platforms`. `init`

@@ -81,6 +81,7 @@ type Selection struct {
 	ChangedOnly bool     `json:"changed_only,omitempty"`
 	OnlyFailed  bool     `json:"only_failed,omitempty"`
 	Staged      bool     `json:"staged_only,omitempty"`
+	Committed   string   `json:"committed,omitempty"` // the system and revision tested instead of the files on disk
 	Partial     bool     `json:"partial"`
 	Changed     []string `json:"changed_files,omitempty"`
 }

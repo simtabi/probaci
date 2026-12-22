@@ -47,6 +47,7 @@ type Options struct {
 	Config         *config.Config
 	Request        plan.Request
 	Staged         bool // pre-commit: run against the git index only
+	Committed      bool // run against the last commit only
 	MaxReportBytes int
 	Progress       func(Progress)
 	Executor       Executor // overrides isolation (tests)
@@ -156,7 +157,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	rctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	if _, err := Snapshot(opt.Root, e.work, opt.Staged); err != nil {
+	if opt.Committed {
+		if e.rec.Selection.Committed, err = CommittedSnapshot(rctx, opt.Root, e.work); err != nil {
+			return nil, exitcode.New(exitcode.Environment, "snapshot: %v", err)
+		}
+	} else if _, err := Snapshot(opt.Root, e.work, opt.Staged); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "snapshot: %v", err)
 	}
 	// The tree may have changed since it was read above. Clean must hold on both

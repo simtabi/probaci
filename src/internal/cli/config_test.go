@@ -120,3 +120,29 @@ func TestCommitlintReadsEveryNewCommit(t *testing.T) {
 		t.Errorf("a bad subject three commits back: exit %d %v", code, f)
 	}
 }
+
+func TestConfigMigrateRefusesAnExistingFile(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"probaci.json": `{"project": {"test_cmd": "true"}, "docker": {"enabled": false}, "members": ["x"]}`})
+	out, code := lci(t, dir, "config", "migrate", "--json")
+	doc := oneJSON(t, out)
+	if u, _ := doc["unmapped"].([]any); code != 0 || len(u) != 1 {
+		t.Fatalf("migrate: exit %d %s", code, out)
+	}
+	if out, code := lci(t, dir, "run", "--job", "test", "--json"); code != 0 {
+		t.Errorf("the new config does not run the old command: exit %d %s", code, out)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, ".local-ci.yml"))
+	if out, code := lci(t, dir, "config", "migrate", "--json"); code != 2 || !strings.Contains(out, "--force") {
+		t.Errorf("an existing file: exit %d %s", code, out)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, ".local-ci.yml")); string(after) != string(before) {
+		t.Error("the existing file was changed")
+	}
+	if _, code := lci(t, dir, "config", "migrate", "probaci.json", "--force", "--json"); code != 0 {
+		t.Errorf("--force: exit %d", code)
+	}
+	if out, code := lci(t, t.TempDir(), "config", "migrate", "--json"); code != 2 {
+		t.Errorf("nothing to migrate: exit %d %s", code, out)
+	}
+}

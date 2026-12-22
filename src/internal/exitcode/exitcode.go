@@ -112,7 +112,7 @@ func Of(err error) Code {
 // Worst combines codes from several jobs. Guardrail outranks everything because a
 // passing run with weakened checks must never read as a pass.
 func Worst(codes ...Code) Code {
-	rank := map[Code]int{Pass: 0, CheckFailed: 1, Timeout: 2, Environment: 3, ConfigError: 4, Cancelled: 5, Internal: 6, Guardrail: 7}
+	rank := map[Code]int{Pass: 0, CheckFailed: 1, Timeout: 2, Environment: 3, ConfigError: 4, Usage: 5, Cancelled: 6, Internal: 7, Guardrail: 8}
 	out := Pass
 	for _, c := range codes {
 		if rank[c] > rank[out] {

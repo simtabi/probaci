@@ -6,7 +6,7 @@ Sixteen commands, each with `--help`, examples and `--json`.
 |---|---|
 | `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
 | `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force`, `--no-agent-docs` |
-| `run [path]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--max-report-bytes`, `--quiet` |
+| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`; with several paths, `--parallel-repos` |
 | `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
 | `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
@@ -23,8 +23,10 @@ Sixteen commands, each with `--help`, examples and `--json`.
 | `doctor [path]` | environment checks with fixes |
 | `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
 | `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
+| `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over; `--force` |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
+| `remote logs` | the end of each failed GitHub job's log for HEAD, masked; `--run`, `--lines`, `--api-url` |
 
 ## <a name="exit-codes"></a>Exit codes
 
@@ -40,7 +42,7 @@ Sixteen commands, each with `--help`, examples and `--json`.
 | 7 | `cancelled` | interrupted | re-run |
 | 70 | `internal` | a local-ci bug | report it |
 
-When several apply, the most serious wins: guardrail, then internal, cancelled, config, environment, timeout, check failed.
+When several apply, the most serious wins: guardrail, then internal, cancelled, usage, config, environment, timeout, check failed.
 
 ---
 

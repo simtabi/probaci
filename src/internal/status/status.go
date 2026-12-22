@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -156,38 +155,18 @@ type Client struct {
 
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
-	if !repoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
-		return 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
-	}
 	if !shaRe.MatchString(sha) {
 		return 0, fmt.Errorf("%q is not a commit SHA", sha)
 	}
 	b, _ := json.Marshal(p)
-	base := c.BaseURL
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/repos/"+repo+"/statuses/"+sha, bytes.NewReader(b))
+	body, status, err := c.fetch(ctx, http.MethodPost, repo, "/statuses/"+sha, bytes.NewReader(b), 4096)
 	if err != nil {
-		return 0, err
+		return status, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+	if status != http.StatusCreated {
+		return status, answered(status, body)
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusCreated {
-		return resp.StatusCode, fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return resp.StatusCode, nil
+	return status, nil
 }
 
 // Prepare checks eligibility and builds the post for the current HEAD.

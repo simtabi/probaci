@@ -29,6 +29,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/secrets"
 	"github.com/simtabi/local-ci/src/internal/status"
+	"github.com/simtabi/local-ci/src/internal/vcs"
 )
 
 // builtin runs an in-process check. Builtins run on the host against the run
@@ -84,6 +85,14 @@ func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base, Staged: e.opt.Staged})
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	if co := vcs.Detect(e.opt.Root); res.NotChecked != "" && co != nil && co.System != "git" {
+		// There is no git history to compare, and without a git commit this run can
+		// never be posted as proof. Say so on every run rather than block it.
+		r.Status, r.Reason = report.StatusSkipped, "not checked: guardrails read git history and this is a "+co.System+" checkout"
+		r.Warnings = append(r.Warnings, "nothing checked whether tests or checks were weakened: guardrails read git history and this is a "+co.System+" checkout")
+		fmt.Fprintln(log, r.Reason)
 		return
 	}
 	if res.NotChecked != "" {

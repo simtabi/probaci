@@ -18,7 +18,6 @@ import (
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/ghimport"
-	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/mcpserver"
 	"github.com/simtabi/local-ci/src/internal/report"
@@ -52,6 +51,12 @@ func cmdDetect(g *globals) *cobra.Command {
 					for _, warn := range p.Warnings {
 						fmt.Fprintf(w, "      warning: %s\n", warn)
 					}
+				}
+				for _, ci := range out.CIPlatforms {
+					fmt.Fprintf(w, "  CI: %s, %d file(s), check: %s\n", ci.Name, len(ci.Files), ci.Lint)
+				}
+				if v := out.VCS; v != nil && !v.CanExport {
+					fmt.Fprintf(w, "  %s checkout: detected only; run --committed cannot read it\n", v.System)
 				}
 				if len(out.AIProviders) > 0 {
 					fmt.Fprintf(w, "  LLM SDKs: %s (tests run offline by default)\n", strings.Join(out.AIProviders, ", "))
@@ -97,22 +102,8 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			}
 			root := det.Root
 			res := &InitResult{Root: root}
-			cfg := config.Generate(det.Result)
-			cfg.Guardrails.BaseBranch = gitx.DefaultBranch(root)
+			cfg := app.Propose(det)
 			if det.Workflows != nil {
-				cfg.Jobs = append(cfg.Jobs, det.Workflows.Jobs...)
-				for name, s := range det.Workflows.Services {
-					if cfg.Services == nil {
-						cfg.Services = map[string]config.Service{}
-					}
-					cfg.Services[name] = s
-				}
-				for _, s := range det.Workflows.Secrets {
-					if cfg.Secrets == nil {
-						cfg.Secrets = map[string]config.Secret{}
-					}
-					cfg.Secrets[s] = config.Secret{From: "env"}
-				}
 				res.Unmapped = det.Workflows.Unmapped
 			}
 			res.Jobs = len(cfg.Jobs)
@@ -236,8 +227,9 @@ func ensureGitignore(root string) (bool, error) {
 func cmdRun(g *globals) *cobra.Command {
 	in := app.RunInput{}
 	var quiet bool
+	var parallel int
 	c := &cobra.Command{
-		Use:   "run [path]",
+		Use:   "run [path...]",
 		Short: "Run a tier: pre-commit, pre-push or full",
 		Long: `run executes every job of a tier in a fresh environment and writes a run record,
 JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
@@ -245,33 +237,63 @@ JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
 Tiers and guardrails cannot be changed from the command line; only .local-ci.yml,
 which is protected, can change them. --job, --changed-only and --only-failed
 narrow a run, and a narrowed run is marked partial: it never counts as the last
-passing run and can never be posted as a commit status.`,
+passing run and can never be posted as a commit status.
+
+With several paths every project runs with its own config and keeps its own
+record; the exit code is the most serious one, and --json prints one document
+with a report per project.`,
 		Example: `  local-ci run --tier pre-commit
   local-ci run --tier pre-push --json
   local-ci run --only-failed --json
-  local-ci run --job go:test --job vet`,
-		Args: cobra.MaximumNArgs(1),
+  local-ci run --job go:test --job vet
+  local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
-			in.Path = pathArg(args)
 			p := printer(g)
-			var progress func(runner.Progress)
-			if !g.json && !quiet {
-				progress = func(pr runner.Progress) {
-					fmt.Fprintf(os.Stderr, "[%d/%d] %s %s\n", pr.Done, pr.Total, pr.Status, pr.Job)
+			progress := func(path string) func(runner.Progress) {
+				if g.json || quiet {
+					return nil
+				}
+				if path != "" {
+					path += " "
+				}
+				return func(pr runner.Progress) {
+					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, pr.Done, pr.Total, pr.Status, pr.Job)
 				}
 			}
-			rep, code, err := app.Run(c.Context(), in, progress)
-			if err != nil {
-				return err
-			}
-			if err := p.Emit(rep, func(w io.Writer) {
+			human := func(w io.Writer, rep *report.AgentReport) {
 				var rec report.Record
 				if store.ReadJSON(rep.Record, &rec) == nil {
 					report.Human(w, &rec, p.Paint)
 				} else {
 					fmt.Fprintln(w, rep.Summary)
 				}
-			}); err != nil {
+			}
+			if parallel < 1 {
+				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
+			}
+			if len(args) > 1 {
+				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
+				if err := p.Emit(all, func(w io.Writer) {
+					for _, one := range all.Projects {
+						fmt.Fprintf(w, "== %s\n", one.Path)
+						if one.Report != nil {
+							human(w, one.Report)
+						} else {
+							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
+						}
+					}
+					fmt.Fprintf(w, "%s: %s\n", all.Status, all.Summary)
+				}); err != nil {
+					return err
+				}
+				return exitWith(code)
+			}
+			in.Path = pathArg(args)
+			rep, code, err := app.Run(c.Context(), in, progress(""))
+			if err != nil {
+				return err
+			}
+			if err := p.Emit(rep, func(w io.Writer) { human(w, rep) }); err != nil {
 				return err
 			}
 			return exitWith(code)
@@ -283,6 +305,8 @@ passing run and can never be posted as a commit status.`,
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
 	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable); guardrails always run")
 	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
+	f.BoolVar(&in.Committed, "committed", false, "test the last commit instead of the work tree (git, hg, svn, fossil, bzr, sl)")
+	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
 	f.IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact --json report")
 	f.BoolVar(&quiet, "quiet", false, "no per-job progress on stderr")
 	return c
