@@ -28,7 +28,7 @@ if ! "$rt" image inspect "$image" >/dev/null 2>&1; then
   echo "  make -C $(cd "$(dirname "$0")/.." && pwd) tools-image" >&2
   exit 2
 fi
-id=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8)
+id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 net=lci-sbx-$id
 proxy=lci-sbx-$id-proxy
 
@@ -38,9 +38,10 @@ trap cleanup EXIT
 "$rt" network create --internal "$net" >/dev/null
 allow=()
 IFS=',' read -r -a extra <<<"${LOCAL_CI_ALLOW:-}"
-for h in "${extra[@]}"; do [ -n "$h" ] && allow+=(--allow "$h"); done
+# macOS ships bash 3.2, where an empty array counts as unset; hence ${a[@]+...}.
+for h in ${extra[@]+"${extra[@]}"}; do [ -n "$h" ] && allow+=(--allow "$h"); done
 "$rt" run -d --rm --name "$proxy" --cap-drop ALL --security-opt no-new-privileges --read-only \
-  --memory 128m --cpus 0.5 --pull never "$image" local-ci egress-proxy --listen 0.0.0.0:3128 "${allow[@]}" >/dev/null
+  --memory 128m --cpus 0.5 --pull never "$image" local-ci egress-proxy --listen 0.0.0.0:3128 ${allow[@]+"${allow[@]}"} >/dev/null
 "$rt" network connect "$net" "$proxy"
 
 sock=()
@@ -50,10 +51,11 @@ if [ "${LOCAL_CI_DOCKER_SOCKET:-0}" = "1" ]; then
 fi
 tty=(-i); [ -t 0 ] && tty=(-it)
 
-exec "$rt" run --rm "${tty[@]}" --name "lci-sbx-$id" --network "$net" \
+# Not exec: this shell has to outlive the session to remove the proxy and network.
+"$rt" run --rm "${tty[@]}" --name "lci-sbx-$id" --network "$net" \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only \
   --tmpfs /tmp:rw,exec,size=2g --tmpfs /home/ci:rw,size=2g \
   --pids-limit 2048 --cpus "${LOCAL_CI_CPUS:-4}" --memory "${LOCAL_CI_MEMORY:-8g}" \
   -e HTTPS_PROXY="http://$proxy:3128" -e HTTP_PROXY="http://$proxy:3128" \
   -e https_proxy="http://$proxy:3128" -e http_proxy="http://$proxy:3128" -e NO_PROXY=localhost,127.0.0.1 \
-  -v "$project:/work" -w /work "${sock[@]}" --pull never "$image" "$@"
+  -v "$project:/work" -w /work ${sock[@]+"${sock[@]}"} --pull never "$image" "$@"

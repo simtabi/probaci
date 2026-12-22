@@ -129,19 +129,19 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if s := pj.Scripts["format:check"]; s != "" {
 		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: run("format:check"), Tiers: pc, Paths: paths})
 	} else if contains(p.Formatters, "prettier") {
-		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " prettier --check .", Tiers: pc, Tool: "prettier", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " prettier --check .", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	} else if contains(p.Formatters, "@biomejs/biome") {
-		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " biome format .", Tiers: pc, Tool: "biome", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: exec + " biome format .", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	}
 	if pj.Scripts["lint"] != "" {
 		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: run("lint"), Tiers: pc, Paths: paths})
 	} else if contains(p.Linters, "eslint") {
-		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: exec + " eslint --format unix .", Tiers: pc, Tool: "eslint", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: exec + " eslint --format unix .", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	}
 	if pj.Scripts["typecheck"] != "" {
 		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: run("typecheck"), Tiers: pc, Paths: paths})
 	} else if contains(p.Languages, "typescript") && t.Exists(join(dir, "tsconfig.json")) {
-		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: exec + " tsc --noEmit --pretty false", Tiers: pc, Tool: "tsc", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: exec + " tsc --noEmit --pretty false", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	}
 	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
 		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
@@ -256,15 +256,15 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.Checks = append(p.Checks, Check{Name: "composer-validate", Kind: KindLint, Run: "composer validate --no-check-publish", Tiers: pc, Paths: []string{"composer.json"}})
 	if _, ok := all["laravel/pint"]; ok {
 		p.Formatters = append(p.Formatters, "pint")
-		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/pint --test", Tiers: pc, Tool: "pint", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/pint --test", Tiers: pc, Paths: paths})
 	} else if _, ok := all["friendsofphp/php-cs-fixer"]; ok {
 		p.Formatters = append(p.Formatters, "php-cs-fixer")
-		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/php-cs-fixer fix --dry-run --diff", Tiers: pc, Tool: "php-cs-fixer", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "vendor/bin/php-cs-fixer fix --dry-run --diff", Tiers: pc, Paths: paths})
 	}
 	_, larastan := all["larastan/larastan"]
 	if _, ok := all["phpstan/phpstan"]; ok || larastan || t.Exists(join(dir, "phpstan.neon")) || t.Exists(join(dir, "phpstan.neon.dist")) {
 		p.Linters = append(p.Linters, "phpstan")
-		p.Checks = append(p.Checks, Check{Name: "phpstan", Kind: KindTypecheck, Run: "vendor/bin/phpstan analyse --no-progress --error-format=raw", Tiers: pc, Tool: "phpstan", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "phpstan", Kind: KindTypecheck, Run: "vendor/bin/phpstan analyse --no-progress --error-format=raw", Tiers: pc, Paths: paths})
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
@@ -372,20 +372,20 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Linters = append(p.Linters, "ruff")
 		p.Formatters = append(p.Formatters, "ruff")
 		p.Checks = append(p.Checks,
-			Check{Name: "format", Kind: KindFormat, Run: runner + "ruff format --check .", Tiers: pc, Tool: "ruff", Paths: paths},
-			Check{Name: "lint", Kind: KindLint, Run: runner + "ruff check --output-format=concise .", Tiers: pc, Tool: "ruff", Paths: paths})
+			Check{Name: "format", Kind: KindFormat, Run: runner + "ruff format --check .", Tiers: pc, Tool: firstWord(runner + "ruff"), Paths: paths},
+			Check{Name: "lint", Kind: KindLint, Run: runner + "ruff check --output-format=concise .", Tiers: pc, Tool: firstWord(runner + "ruff"), Paths: paths})
 	} else if has(text, "black") {
 		p.Formatters = append(p.Formatters, "black")
-		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: runner + "black --check .", Tiers: pc, Tool: "black", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: runner + "black --check .", Tiers: pc, Tool: firstWord(runner + "black"), Paths: paths})
 	}
 	if has(text, "flake8") {
 		p.Linters = append(p.Linters, "flake8")
 	}
 	if has(text, "mypy") {
 		p.Linters = append(p.Linters, "mypy")
-		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "mypy .", Tiers: pc, Tool: "mypy", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "mypy .", Tiers: pc, Tool: firstWord(runner + "mypy"), Paths: paths})
 	} else if has(text, "pyright") {
-		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "pyright", Tiers: pc, Tool: "pyright", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "pyright", Tiers: pc, Tool: firstWord(runner + "pyright"), Paths: paths})
 	}
 	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "tests")) {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
@@ -890,4 +890,11 @@ func (shellDetector) Detect(t Tree, dir string) (*Package, bool) {
 		Check{Name: "shellcheck", Kind: KindLint, Run: "shellcheck --format=gcc " + strings.Join(names, " "), Tool: "shellcheck", Tiers: pc, Paths: []string{"*.sh", "*.bash"}},
 		Check{Name: "shfmt", Kind: KindFormat, Run: "shfmt -d " + strings.Join(names, " "), Tool: "shfmt", Tiers: pc, Paths: []string{"*.sh", "*.bash"}})
 	return p, true
+}
+
+// firstWord is the program a command starts. That is what must be on PATH: a tool
+// installed inside the project (node_modules, a virtualenv) never is.
+func firstWord(cmd string) string {
+	w, _, _ := strings.Cut(strings.TrimSpace(cmd), " ")
+	return w
 }

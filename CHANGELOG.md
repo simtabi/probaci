@@ -19,6 +19,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first commit, or when the base branch is missing. They used to pass without checking anything.
   `pre-commit` reports the job as `not checked`. If your base branch is not `main`, set
   `guardrails.base_branch`; `init` now writes the default branch's name.
+- **Any change to `.local-ci.yml` that is not known to be harmless or stricter is now `config-weakened`.**
+  Only a fixed list used to be reported, so `env: {GOFLAGS: "-run=NONE"}`, another `dir`, image or
+  `install`, a `*` registry allowlist or a 9-hour budget passed. **New image versions and similar edits
+  now need an approval**; `docs/guardrails.md` lists what does not.
+- **Removing a threshold is `threshold-lowered`**, as lowering it already was.
+- **Generated jobs name the program they start as `tool`** (`npx`, `uv`), or none for `vendor/bin`.
+  They named the linter, which is installed inside the project and never on `PATH`, so the job always
+  stopped with "tool not found". **In a config generated earlier, correct or delete those `tool:` lines.**
 - **`status post` accepts only a record signed by this machine's key.** An edited record with its
   signature removed used to be accepted. `verify` now reports `signed_by_this_machine`.
 - **The pre-push hook refuses a push of anything but the checked-out commit in a clean tree.** Run
@@ -74,6 +82,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ignore-widened`, and approvals for `test-count-dropped` and `tests-not-executed` never applied.
 - **The diff rules see what git can be told to hide:** files with a `-diff` or `textconv` attribute,
   lines starting with `++` or `--`, new text files over 2 MiB, and commits swapped with `git replace`.
+- **A container job with `network: registry` reaches the AI replay server.** The egress proxy refused its
+  address, so recorded tests failed in containers. Only that address on the host is let through.
+- **`bin/local-ci-sandbox` starts.** It exited with 141 and no message before creating anything. It also
+  works with the bash 3.2 that macOS ships, and removes its proxy container and network when the
+  session ends.
 - Several first runs at once now share one signing key, and a signing key that cannot be read is reported
   instead of silently leaving records unsigned.
 - Several MCP runs at once no longer race on shared caches.

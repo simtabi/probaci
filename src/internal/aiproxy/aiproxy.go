@@ -103,9 +103,15 @@ func Start(addr string, opt Options) (*Server, error) {
 // Close stops the server.
 func (s *Server) Close() error { return s.srv.Close() }
 
+// Port is the port the server listens on.
+func (s *Server) Port() string {
+	_, port, _ := net.SplitHostPort(s.ln.Addr().String())
+	return port
+}
+
 // Env returns the variables a job needs, for a server reachable at host.
 func (s *Server) Env(host string) map[string]string {
-	_, port, _ := net.SplitHostPort(s.ln.Addr().String())
+	port := s.Port()
 	env := map[string]string{"LOCAL_CI_AI_MODE": s.opt.Mode}
 	for _, p := range Providers {
 		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + "/" + p.Name + p.Suffix

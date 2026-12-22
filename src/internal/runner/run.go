@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -535,7 +536,12 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	proxy := e.currentProxy()
 	if spec.Network == "registry" && proxy != nil {
 		tok := token()
-		proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
+		pol := egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts}
+		if e.ai != nil {
+			port := e.ai.Port()
+			pol.Local = map[string]string{net.JoinHostPort(e.hostAddr, port): net.JoinHostPort("127.0.0.1", port)}
+		}
+		proxy.Register(tok, pol)
 		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		e.tagJob(tok, j.Name)
 	}

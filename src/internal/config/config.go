@@ -238,7 +238,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if m, ok := doc.(map[string]any); ok {
 		_, c.aiDeclared = m["ai"]
 	}
-	c.applyDefaults()
+	c.ApplyDefaults()
 	return &c, nil
 }
 
@@ -400,7 +400,8 @@ func insideProject(dir string) bool {
 	return d != ".." && !strings.HasPrefix(d, "../")
 }
 
-func (c *Config) applyDefaults() {
+// ApplyDefaults fills in what the file left out.
+func (c *Config) ApplyDefaults() {
 	if c.Runner.Isolation == "" {
 		c.Runner.Isolation = "container"
 	}

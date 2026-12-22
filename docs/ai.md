@@ -4,7 +4,7 @@ Normal runs never spend money on model or API calls.
 
 ## Offline by default
 
-When a project declares `ai:` (init does this when it detects an LLM SDK), local-ci starts a replay server per run and gives every job `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `MISTRAL_BASE_URL`, `GROQ_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` pointing at it. Official SDKs read these variables.
+When a project declares `ai:` (init does this when it detects an LLM SDK), local-ci starts a replay server per run and gives every job `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `MISTRAL_BASE_URL`, `GROQ_BASE_URL` and `GOOGLE_GEMINI_BASE_URL` pointing at it. In a container the job reaches it through the egress proxy, so it needs `network: registry`, which `init` sets for the test jobs of such a project unless they use `services`. Official SDKs read these variables.
 
 - A request whose recording exists (keyed by provider, method, path and canonical JSON body) is answered from `.local-ci/recordings/<provider>/<key>.json`.
 - A request with no recording fails with HTTP 501 and a `missing-recording` failure naming the key. It never reaches the real API.

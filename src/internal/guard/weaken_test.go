@@ -1,0 +1,152 @@
+package guard_test
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/guard"
+	"github.com/simtabi/local-ci/src/internal/testutil"
+)
+
+const weakenBase = `version: 1
+project: demo
+runner: {isolation: container, timeout: 10m, registry_allowlist: [registry.npmjs.org]}
+tiers: {pre-push: {budget: 10m}}
+images: {node: 'node:26'}
+services: {db: {image: 'postgres:17'}}
+secrets: {A: {from: env}}
+coverage: {min: 80, report: coverage.out, format: go}
+guardrails: {extra_skip_markers: [skipIt], extra_lint_disables: [quiet]}
+ai: {goldens: {outputs: out, expect: golden}, eval: {enabled: true, run: ./eval, max_usd: 1, max_requests: 5, timeout: 5m}}
+remote: {status_context: ci/one}
+jobs:
+  - {name: t, kind: test, tiers: [pre-push], run: ./check.sh, image: node, paths: [src/**, lib/**], timeout: 5m, junit: r.xml, retries: 1, network: registry}
+`
+
+func parsed(t *testing.T, raw string) *config.Config {
+	t.Helper()
+	c, err := config.Parse([]byte(raw), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestEveryWayToWeakenAConfigIsReported(t *testing.T) {
+	o := parsed(t, weakenBase)
+	swap := func(from, to string) *config.Config {
+		t.Helper()
+		if strings.Count(weakenBase, from) != 1 {
+			t.Fatalf("%q is not in the base once", from)
+		}
+		return parsed(t, strings.Replace(weakenBase, from, to, 1))
+	}
+	if v := guard.DiffConfig(o, parsed(t, weakenBase)); len(v) != 0 {
+		t.Fatalf("no change, yet: %+v", v)
+	}
+	for name, n := range map[string]*config.Config{
+		"paths narrowed":        swap("[src/**, lib/**]", "[src/**]"),
+		"env":                   swap("retries: 1,", "retries: 1, env: {GOFLAGS: '-run=NONE'},"),
+		"dir":                   swap("retries: 1,", "retries: 1, dir: sub,"),
+		"install":               swap("retries: 1,", "retries: 1, install: ./setup.sh,"),
+		"parser":                swap("retries: 1,", "retries: 1, parser: generic,"),
+		"secrets":               swap("retries: 1,", "retries: 1, secrets: [A],"),
+		"kind":                  swap("kind: test", "kind: lint"),
+		"junit dropped":         swap("junit: r.xml, ", ""),
+		"job timeout raised":    swap("timeout: 5m, junit", "timeout: 9h, junit"),
+		"job image":             swap("image: node,", "image: alpine,"),
+		"image behind the key":  swap("node:26", "node:1"),
+		"service image":         swap("postgres:17", "postgres:1"),
+		"tier budget raised":    swap("budget: 10m", "budget: 9h"),
+		"any registry":          swap("[registry.npmjs.org]", "['*']"),
+		"coverage report":       swap("report: coverage.out", "report: other.out"),
+		"skip markers dropped":  swap("extra_skip_markers: [skipIt], ", ""),
+		"lint disables dropped": swap(", extra_lint_disables: [quiet]", ""),
+		"base branch":           swap("guardrails: {", "guardrails: {base_branch: other, "),
+		"approvals file":        swap("guardrails: {", "guardrails: {approvals_file: other.yml, "),
+		"goldens dropped":       swap("goldens: {outputs: out, expect: golden}, ", ""),
+		"goldens moved":         swap("expect: golden", "expect: out"),
+		"paid hosts replaced":   swap("ai: {", "ai: {paid_hosts: [example.test], "),
+		"local model":           swap("ai: {", "ai: {mode: local, local_model: {backend: ollama, model: m}, "),
+		"recordings moved":      swap("ai: {", "ai: {recordings: other, "),
+		"eval command":          swap("run: ./eval", "run: ./other"),
+		"eval price":            swap("max_requests: 5", "max_requests: 5, price_per_mtok_in: 0.0001"),
+		"secret source":         swap("{from: env}", "{from: dotenv}"),
+		"status context":        swap("ci/one", "ci/two"),
+	} {
+		if len(guard.DiffConfig(o, n)) == 0 {
+			t.Errorf("%s: not reported", name)
+		}
+	}
+	for name, n := range map[string]*config.Config{
+		"paths widened":    swap("[src/**, lib/**]", "[src/**, lib/**, bin/**]"),
+		"paths removed":    swap("paths: [src/**, lib/**], ", ""),
+		"timeout lowered":  swap("timeout: 5m, junit", "timeout: 1m, junit"),
+		"budget lowered":   swap("budget: 10m", "budget: 5m"),
+		"retries lowered":  swap("retries: 1,", "retries: 0,"),
+		"network narrowed": swap("network: registry", "network: none"),
+		"explained":        swap("retries: 1,", "retries: 1, explain: why,"),
+		"tool named":       swap("retries: 1,", "retries: 1, tool: sh,"),
+		"tier added":       swap("tiers: [pre-push]", "tiers: [pre-push, full]"),
+		"job added":        parsed(t, weakenBase+"  - {name: u, kind: lint, tiers: [full], run: 'true'}\n"),
+		"coverage raised":  swap("min: 80", "min: 90"),
+		"eval cap lowered": swap("max_usd: 1", "max_usd: 0.5"),
+		"more parallel":    swap("timeout: 10m,", "timeout: 10m, parallel: 8, cpus: '4', memory: 8g,"),
+		"project renamed":  swap("project: demo", "project: other"),
+	} {
+		if v := guard.DiffConfig(o, n); len(v) != 0 {
+			t.Errorf("%s is not a weakening: %+v", name, v)
+		}
+	}
+}
+
+// A field added to Job later is reported unless someone decides otherwise here.
+func TestEveryJobFieldIsCompared(t *testing.T) {
+	harmless := map[string]bool{"Name": true, "Tiers": true, "Paths": true, "AffectedBy": true, "Tool": true, "Explain": true}
+	typ, seen := reflect.TypeFor[config.Job](), 0
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if harmless[f.Name] {
+			continue
+		}
+		o, n := &config.Config{Jobs: []config.Job{{Name: "t"}}}, &config.Config{Jobs: []config.Job{{Name: "t"}}}
+		v := reflect.ValueOf(&n.Jobs[0]).Elem().Field(i)
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString(map[string]string{"Network": "open", "Timeout": "9h"}[f.Name])
+			if v.Len() == 0 {
+				v.SetString("x")
+			}
+		case reflect.Int:
+			v.SetInt(9)
+		case reflect.Slice:
+			v.Set(reflect.ValueOf([]string{"x"}))
+		case reflect.Map:
+			v.Set(reflect.ValueOf(map[string]string{"x": "y"}))
+		default:
+			t.Fatalf("%s: teach this test about %s", f.Name, v.Kind())
+		}
+		if len(guard.DiffConfig(o, n)) == 0 {
+			t.Errorf("a change to %s is not reported", f.Name)
+		}
+		seen++
+	}
+	if seen < 15 {
+		t.Fatalf("only %d fields checked", seen)
+	}
+}
+
+func TestDeletingAThresholdIsReported(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "setup.cfg": "[report]\nfail_under = 90\n", ".coveragerc": "[report]\nfail_under = 90\n"})
+	testutil.Write(t, dir, map[string]string{"setup.cfg": "[report]\n", ".coveragerc": "[report]\nshow_missing = true\nfail_under = 90\n"})
+	res, err := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Violations) != 1 || res.Violations[0].Rule != guard.RuleThreshold || res.Violations[0].File != "setup.cfg" {
+		t.Errorf("%+v", res.Violations)
+	}
+}

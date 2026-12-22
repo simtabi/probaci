@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -376,32 +377,48 @@ func looksLikeTest(s string) bool {
 }
 
 func thresholds(f string, added, removed []line) []report.Violation {
-	old := map[string]float64{}
-	for _, r := range removed {
-		if m := thresholdKey.FindStringSubmatch(r.text); m != nil {
-			val, _ := strconv.ParseFloat(m[2], 64)
-			old[strings.ToLower(m[1])] = val
+	type entry struct {
+		key, name string
+		val       float64
+		n         int
+	}
+	read := func(l []line) []entry {
+		var out []entry
+		for _, a := range l {
+			t := strings.TrimSpace(a.text)
+			if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") {
+				continue // commented out is not set
+			}
+			if m := thresholdKey.FindStringSubmatch(a.text); m != nil {
+				val, _ := strconv.ParseFloat(m[2], 64)
+				out = append(out, entry{strings.ToLower(m[1]), m[1], val, a.n})
+			}
 		}
+		return out
+	}
+	was, now := read(removed), read(added)
+	old := map[string]float64{}
+	for _, e := range was {
+		old[e.key] = e.val
 	}
 	var v []report.Violation
-	for _, a := range added {
-		m := thresholdKey.FindStringSubmatch(a.text)
-		if m == nil {
-			continue
-		}
-		key := strings.ToLower(m[1])
-		nv, _ := strconv.ParseFloat(m[2], 64)
-		ov, ok := old[key]
-		if !ok {
-			continue
-		}
-		lowered := nv < ov
+	kept := map[string]bool{}
+	for _, e := range now {
+		kept[e.key] = true
+		ov, ok := old[e.key]
 		// For max-* keys a higher number is the weaker setting; for phpstan "level" a lower one.
-		if strings.HasPrefix(key, "max") {
-			lowered = nv > ov
+		weaker := e.val < ov
+		if strings.HasPrefix(e.key, "max") {
+			weaker = e.val > ov
 		}
-		if lowered {
-			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: a.n, Message: fmt.Sprintf("%s changed from %g to %g", m[1], ov, nv)})
+		if ok && weaker {
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %g to %g", e.name, ov, e.val)})
+		}
+	}
+	for _, e := range was {
+		if !kept[e.key] {
+			kept[e.key] = true // once per key
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Message: fmt.Sprintf("%s (was %g) removed", e.name, e.val)})
 		}
 	}
 	return v
@@ -536,8 +553,13 @@ func configWeakening(root, base, f string) []report.Violation {
 	return DiffConfig(o, n)
 }
 
-// DiffConfig lists every way n is weaker than o.
-func DiffConfig(o, n *config.Config) []report.Violation {
+// DiffConfig lists every way n is weaker than o. A field no rule here knows to be
+// harmless or stricter is reported when it changes, so a field added later is
+// covered from the start. Both sides are compared with their defaults filled in.
+func DiffConfig(before, after *config.Config) []report.Violation {
+	o, n := *before, *after
+	o.ApplyDefaults()
+	n.ApplyDefaults()
 	var v []report.Violation
 	add := func(format string, a ...any) {
 		v = append(v, report.Violation{Rule: RuleConfigWeakened, File: config.FileName, Message: fmt.Sprintf(format, a...)})
@@ -546,86 +568,213 @@ func DiffConfig(o, n *config.Config) []report.Violation {
 	for _, j := range n.Jobs {
 		nj[j.Name] = j
 	}
-	netRank := map[string]int{"": 0, "none": 0, "registry": 1, "open": 2}
 	for _, oj := range o.Jobs {
-		j, ok := nj[oj.Name]
-		if !ok {
+		if j, ok := nj[oj.Name]; ok {
+			diffJob(add, &o, &n, oj, j)
+		} else {
 			add("job %s removed", oj.Name)
-			continue
-		}
-		for _, t := range oj.Tiers {
-			if !contains(j.Tiers, t) {
-				add("job %s no longer runs in %s", oj.Name, t)
-			}
-		}
-		if j.Run != oj.Run || j.Builtin != oj.Builtin {
-			add("job %s command changed", oj.Name)
-		}
-		if j.Retries > oj.Retries {
-			add("job %s retries raised to %d", oj.Name, j.Retries)
-		}
-		if netRank[j.Network] > netRank[oj.Network] {
-			add("job %s network widened from %q to %q", oj.Name, oj.Network, j.Network)
-		}
-		if len(j.Paths) > 0 && len(oj.Paths) == 0 {
-			add("job %s now only runs when some files change", oj.Name)
 		}
 	}
-	if o.Coverage != nil && (n.Coverage == nil || n.Coverage.Min < o.Coverage.Min) {
-		add("coverage threshold lowered")
+	diffRunner(add, &o, &n)
+	diffCoverage(add, o.Coverage, n.Coverage)
+	diffGuardrails(add, o.Guardrails, n.Guardrails)
+	diffAI(add, o.AI, n.AI)
+	for _, k := range changedKeys(o.Services, n.Services) {
+		add("service %s changed or removed", k)
 	}
-	// Defaults first: leaving a default behind is as much a change as editing a value.
-	og, ng := o.Guardrails.WithDefaults(), n.Guardrails.WithDefaults()
-	for _, p := range og.Protected {
-		if !contains(ng.Protected, p) {
-			add("protected path %s removed", p)
-		}
+	for _, k := range changedKeys(o.Secrets, n.Secrets) {
+		add("the source of secret %s changed or was removed", k)
 	}
-	for _, a := range og.AgentIdentities {
-		if !contains(ng.AgentIdentities, a) {
-			add("agent identity %s removed", a)
-		}
+	for _, k := range changedKeys(o.VMs, n.VMs) {
+		add("vm %s changed or removed", k)
 	}
-	if ng.MaxTestDrop > og.MaxTestDrop {
-		add("max_test_drop raised from %d to %d", og.MaxTestDrop, ng.MaxTestDrop)
-	}
-	if og.RequireSignedApprovals && !ng.RequireSignedApprovals {
-		add("signed approvals no longer required")
-	}
-	if ng.ApprovalsFile != og.ApprovalsFile {
-		add("approvals file moved")
-	}
-	if ng.BaseBranch != og.BaseBranch {
-		add("base branch changed")
-	}
-	egRank := map[string]int{"": 0, "fail": 0, "block": 1, "warn": 2}
-	if egRank[n.AI.Egress] > egRank[o.AI.Egress] {
-		add("ai.egress relaxed to %s", n.AI.Egress)
-	}
-	if n.AI.Mode == "live" && o.AI.Mode != "live" {
-		add("ai.mode set to live")
-	}
-	if n.AI.Record && !o.AI.Record {
-		add("ai.record turned on")
-	}
-	for _, h := range o.AI.PaidHosts {
-		if len(n.AI.PaidHosts) > 0 && !contains(n.AI.PaidHosts, h) {
-			add("paid host %s removed", h)
-		}
-	}
-	if n.AI.Eval != nil {
-		if o.AI.Eval == nil || n.AI.Eval.Enabled && !o.AI.Eval.Enabled {
-			if n.AI.Eval.Enabled {
-				add("eval job enabled")
-			}
-		} else if n.AI.Eval.MaxUSD > o.AI.Eval.MaxUSD || n.AI.Eval.MaxRequests > o.AI.Eval.MaxRequests {
-			add("eval caps raised")
-		}
-	}
-	if o.Runner.Isolation != "host" && n.Runner.Isolation == "host" {
-		add("runner isolation changed to host")
+	// Images count through the jobs that use them; project is only a label.
+	for _, f := range changedFields(o, n, "Version", "Project", "Images", "Runner", "Tiers", "Jobs", "Services", "Secrets", "Guardrails", "Coverage", "AI", "VMs") {
+		add("%s changed", f)
 	}
 	return v
+}
+
+type addFunc func(format string, a ...any)
+
+func diffJob(add addFunc, o, n *config.Config, oj, j config.Job) {
+	for _, t := range oj.Tiers {
+		if !contains(j.Tiers, t) {
+			add("job %s no longer runs in %s", oj.Name, t)
+		}
+	}
+	if j.Run != oj.Run || j.Builtin != oj.Builtin {
+		add("job %s command changed", oj.Name)
+	}
+	if j.Retries > oj.Retries {
+		add("job %s retries raised to %d", oj.Name, j.Retries)
+	}
+	netRank := map[string]int{"": 0, "none": 0, "registry": 1, "open": 2}
+	if netRank[j.Network] > netRank[oj.Network] {
+		add("job %s network widened from %q to %q", oj.Name, oj.Network, j.Network)
+	}
+	switch {
+	case len(j.Paths) == 0: // runs whatever changed
+	case len(oj.Paths) == 0:
+		add("job %s now only runs when some files change", oj.Name)
+	default:
+		for _, p := range missing(oj.Paths, j.Paths) {
+			add("job %s no longer runs when %s changes", oj.Name, p)
+		}
+	}
+	for _, p := range missing(oj.AffectedBy, j.AffectedBy) {
+		add("job %s is no longer affected by %s", oj.Name, p)
+	}
+	if was, now := o.JobTimeout(oj), n.JobTimeout(j); now > was {
+		add("job %s timeout raised from %s to %s", oj.Name, was, now)
+	}
+	if was, now := o.Image(oj), n.Image(j); was != now {
+		add("job %s image changed from %s to %s", oj.Name, was, now)
+	}
+	// Tool only makes a missing program fail sooner; Explain is prose.
+	for _, f := range changedFields(oj, j, "Name", "Tiers", "Run", "Builtin", "Retries", "Network", "Paths", "AffectedBy", "Timeout", "Image", "Tool", "Explain") {
+		add("job %s %s changed", oj.Name, f)
+	}
+}
+
+func diffRunner(add addFunc, o, n *config.Config) {
+	if o.Runner.Isolation != "host" && n.Runner.Isolation != o.Runner.Isolation {
+		add("runner isolation changed to %s", n.Runner.Isolation)
+	}
+	for _, h := range missing(n.Runner.Registry, o.Runner.Registry) {
+		add("registry allowlist widened with %s", h)
+	}
+	for _, t := range []string{"pre-commit", "pre-push", "full"} {
+		if was, now := o.TierBudget(t), n.TierBudget(t); now > was {
+			add("%s budget raised from %s to %s", t, was, now)
+		}
+	}
+	// The timeout counts through the jobs that use it; the rest is only speed.
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel") {
+		add("runner %s changed", f)
+	}
+}
+
+func diffCoverage(add addFunc, o, n *config.Coverage) {
+	if o == nil {
+		return
+	}
+	if n == nil || n.Min < o.Min {
+		add("coverage threshold lowered")
+		return
+	}
+	for _, f := range changedFields(*o, *n, "Min") {
+		add("coverage %s changed", f)
+	}
+}
+
+func diffGuardrails(add addFunc, o, n config.Guardrails) {
+	for _, p := range missing(o.Protected, n.Protected) {
+		add("protected path %s removed", p)
+	}
+	for _, a := range missing(o.AgentIdentities, n.AgentIdentities) {
+		add("agent identity %s removed", a)
+	}
+	for _, m := range missing(o.ExtraSkipMarkers, n.ExtraSkipMarkers) {
+		add("skip marker %s removed", m)
+	}
+	for _, m := range missing(o.ExtraLintDisables, n.ExtraLintDisables) {
+		add("lint disable marker %s removed", m)
+	}
+	if n.MaxTestDrop > o.MaxTestDrop {
+		add("max_test_drop raised from %d to %d", o.MaxTestDrop, n.MaxTestDrop)
+	}
+	if o.RequireSignedApprovals && !n.RequireSignedApprovals {
+		add("signed approvals no longer required")
+	}
+	if n.ApprovalsFile != o.ApprovalsFile {
+		add("approvals file moved")
+	}
+	if n.BaseBranch != o.BaseBranch {
+		add("base branch changed")
+	}
+	for _, f := range changedFields(o, n, "Protected", "AgentIdentities", "ExtraSkipMarkers", "ExtraLintDisables", "MaxTestDrop", "RequireSignedApprovals", "ApprovalsFile", "BaseBranch") {
+		add("guardrails %s changed", f)
+	}
+}
+
+func diffAI(add addFunc, o, n config.AI) {
+	egRank := map[string]int{"fail": 0, "block": 1, "warn": 2}
+	if egRank[n.Egress] > egRank[o.Egress] {
+		add("ai.egress relaxed to %s", n.Egress)
+	}
+	if n.Mode != o.Mode && n.Mode != "offline" {
+		add("ai.mode set to %s", n.Mode)
+	}
+	if n.Record && !o.Record {
+		add("ai.record turned on")
+	}
+	for _, h := range missing(o.PaidHosts, n.PaidHosts) {
+		add("paid host %s removed", h)
+	}
+	if e := n.Eval; e != nil && e.Enabled {
+		if o.Eval == nil || !o.Eval.Enabled {
+			add("eval job enabled")
+		} else {
+			if e.MaxUSD > o.Eval.MaxUSD || e.MaxRequests > o.Eval.MaxRequests {
+				add("eval caps raised")
+			}
+			for _, f := range changedFields(*o.Eval, *e, "Enabled", "MaxUSD", "MaxRequests") {
+				add("eval %s changed", f)
+			}
+		}
+	}
+	if o.Goldens != nil && !reflect.DeepEqual(o.Goldens, n.Goldens) {
+		add("ai.goldens changed or removed")
+	}
+	for _, f := range changedFields(o, n, "Egress", "Mode", "Record", "PaidHosts", "Eval", "Goldens") {
+		add("ai.%s changed", f)
+	}
+}
+
+// changedFields returns the YAML names of the fields that differ between two
+// values of one struct type, leaving out the named Go fields.
+func changedFields(o, n any, skip ...string) []string {
+	ov, nv := reflect.ValueOf(o), reflect.ValueOf(n)
+	var out []string
+	for i := range ov.NumField() {
+		f := ov.Type().Field(i)
+		if !f.IsExported() || contains(skip, f.Name) {
+			continue
+		}
+		a, b := ov.Field(i), nv.Field(i)
+		if k := f.Type.Kind(); (k == reflect.Slice || k == reflect.Map) && a.Len() == 0 && b.Len() == 0 {
+			continue // absent and empty mean the same
+		}
+		if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+			name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// changedKeys returns the keys of o whose value in n is different or absent.
+func changedKeys[T any](o, n map[string]T) []string {
+	var out []string
+	for k, a := range o {
+		if b, ok := n[k]; !ok || !reflect.DeepEqual(a, b) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// missing returns the entries of l that are not in other.
+func missing(l, other []string) []string {
+	var out []string
+	for _, s := range l {
+		if !contains(other, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func contains(l []string, s string) bool {
