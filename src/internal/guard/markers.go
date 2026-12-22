@@ -42,7 +42,7 @@ var lintDisables = []string{
 	j("rubocop:", "disable"), j("#[", "allow("), j("#![", "allow("), j("@Suppress", "Warnings"), j("#pragma warning ", "disable"),
 	j("swiftlint:", "disable"), j("// ", "ignore:"), j("// ignore_for_", "file:"), j("shellcheck ", "disable="), j("hadolint ", "ignore"),
 	j("gitleaks:", "allow"), j("local-ci:", "allow-secret"), j("istanbul ", "ignore"), j("c8 ", "ignore"), j("v8 ", "ignore"), j("pragma: no ", "cover"),
-	j("credo:", "disable"), j("tflint-", "ignore"),
+	j("credo:", "disable"), j("tflint-", "ignore"), j("no", "semgrep"), j("yamllint ", "disable"),
 }
 
 // testDecl counts test declarations per language, for "tests removed from a file".

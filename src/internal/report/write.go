@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // DefaultMaxBytes caps the compact agent report. Roughly 1,000 tokens.
@@ -35,9 +36,11 @@ type AgentReport struct {
 	Failures   []Failure   `json:"failures"`
 	Guardrails []Violation `json:"guardrails,omitempty"`
 	Flaky      []string    `json:"flaky,omitempty"`
+	Warnings   []string    `json:"warnings,omitempty"`
 	Omitted    int         `json:"omitted_failures,omitempty"`
 	OmittedG   int         `json:"omitted_guardrails,omitempty"`
 	OmittedF   int         `json:"omitted_flaky,omitempty"`
+	OmittedW   int         `json:"omitted_warnings,omitempty"`
 	Truncated  bool        `json:"truncated,omitempty"`
 	Record     string      `json:"record"`
 	Logs       []string    `json:"logs,omitempty"`
@@ -54,6 +57,9 @@ func Compact(r *Record, maxBytes int) AgentReport {
 	a := AgentReport{Status: r.Status, ExitCode: r.ExitCode, ExitName: r.ExitName, RunID: r.ID, Tier: r.Tier, Record: filepath.Join(r.Dir, "record.json"), Flaky: r.Flaky}
 	var failed, passed, other int
 	for _, j := range r.Jobs {
+		for _, w := range j.Warnings {
+			a.Warnings = append(a.Warnings, j.Name+": "+w)
+		}
 		switch j.Status {
 		case StatusPass, StatusFlaky:
 			passed++
@@ -96,6 +102,11 @@ func Compact(r *Record, maxBytes int) AgentReport {
 			a.Truncated = true
 		}
 	}
+	for !fits() && len(a.Warnings) > 1 {
+		a.Warnings = a.Warnings[:len(a.Warnings)-1]
+		a.OmittedW++
+		a.Truncated = true
+	}
 	for !fits() && len(a.Failures) > 1 {
 		a.Failures = a.Failures[:len(a.Failures)-1]
 		a.Omitted++
@@ -136,6 +147,9 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 			line += "  " + j.Reason
 		}
 		fmt.Fprintln(w, line)
+		for _, s := range j.Warnings {
+			fmt.Fprintf(w, "       %s %s\n", paint("33", "warning:"), s)
+		}
 		for i, f := range j.Failures {
 			if i == 5 {
 				fmt.Fprintf(w, "       ... %d more (local-ci failures)\n", len(j.Failures)-5)
@@ -539,3 +553,14 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 // StripANSI removes terminal escapes from tool output before parsing.
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
+
+// Plain makes text from a repository or a server safe to print: terminal escapes
+// go, and so does every control character except newline and tab.
+func Plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, StripANSI(s))
+}

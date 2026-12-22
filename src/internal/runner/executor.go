@@ -313,11 +313,19 @@ func bind(host, at string) []string {
 // user runs the job as whoever started local-ci, so its files are theirs. Rootless
 // Podman maps users, and needs to be told to keep this one.
 func (c Container) user() []string {
-	uid := hostUser()
+	return userArgs(c.Bin, hostUser())
+}
+
+// jobUID runs the jobs of a local-ci that is itself root: a job never is.
+const jobUID = 10001
+
+func userArgs(bin, uid string) []string {
 	switch {
 	case uid == "":
 		return nil
-	case c.Bin == "podman" && !strings.HasPrefix(uid, "0:"):
+	case strings.HasPrefix(uid, "0:"):
+		return []string{"--user", fmt.Sprintf("%d:%d", jobUID, jobUID)}
+	case bin == "podman":
 		return []string{"--userns=keep-id", "--user", uid}
 	}
 	return []string{"--user", uid}
@@ -334,6 +342,16 @@ var cacheEnv = map[string]string{
 
 func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 	run := c.cli(s.Secrets)
+	if strings.HasPrefix(hostUser(), "0:") {
+		for _, dir := range []string{s.Work, s.Out, s.Caches} {
+			if dir == "" {
+				continue
+			}
+			if err := giveTo(dir, jobUID); err != nil {
+				return -1, fmt.Errorf("give %s to the job's user: %w", dir, err)
+			}
+		}
+	}
 	if s.Image == "" {
 		return -1, envErr("job %s has no image; set image: or images.<key> in .local-ci.yml", s.Job)
 	}

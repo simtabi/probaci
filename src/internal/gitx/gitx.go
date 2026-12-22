@@ -295,6 +295,23 @@ func LastCommit(dir, path string) (sha, author, committer string) {
 	return f[0], f[1], f[2]
 }
 
+// Commit is a commit's ID and full message.
+type Commit struct{ SHA, Message string }
+
+// Messages lists the commits since base, newest first, merges left out.
+func Messages(dir, base string) ([]Commit, error) {
+	out, err := Run(dir, "log", "--no-merges", "-z", "--format=%H%n%B", base+"..HEAD")
+	if err != nil {
+		return nil, err
+	}
+	var list []Commit
+	for _, c := range nulList(out) {
+		sha, msg, _ := strings.Cut(c, "\n")
+		list = append(list, Commit{sha, strings.TrimSpace(msg)})
+	}
+	return list, nil
+}
+
 // VerifyCommit reports whether sha carries a valid signature.
 func VerifyCommit(dir, sha string) bool {
 	_, err := Run(dir, "verify-commit", sha)

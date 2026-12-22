@@ -116,6 +116,8 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
 		{"trivy", "image-scan jobs", "brew install trivy"},
+		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
+		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
 		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
 		{"gh", "status post via `gh auth token` when GITHUB_TOKEN is unset", "brew install gh"},
 	}

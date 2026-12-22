@@ -53,6 +53,7 @@ type JobResult struct {
 	Failures   []Failure  `json:"failures,omitempty"`
 	Tests      []TestCase `json:"tests,omitempty"`
 	FlakyTests []string   `json:"flaky_tests,omitempty"`
+	Warnings   []string   `json:"warnings,omitempty"` // worth reading; never fails the job
 	Coverage   *float64   `json:"coverage,omitempty"`
 }
 

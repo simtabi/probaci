@@ -484,3 +484,13 @@ func TestAnInstallInAContainerNeedsTheProxy(t *testing.T) {
 		t.Error("an unknown token has no job")
 	}
 }
+
+func TestAJobIsNeverRoot(t *testing.T) {
+	for _, bin := range []string{"docker", "podman", "nerdctl"} {
+		for uid, want := range map[string]string{"0:0": "10001:10001", "0:20": "10001:10001", "501:20": "501:20"} {
+			if args := userArgs(bin, uid); args[len(args)-1] != want {
+				t.Errorf("%s as %s: %v", bin, uid, args)
+			}
+		}
+	}
+}

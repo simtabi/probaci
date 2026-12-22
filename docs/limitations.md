@@ -11,6 +11,8 @@ What local-ci cannot do yet, and what it would take.
 | AI replay only works through base-URL variables; an SDK or client with a hard-coded URL bypasses it (the egress guard still blocks and fails the run) | a TLS-intercepting proxy with a per-run CA, or SDK-specific shims |
 | Local-model mode forwards OpenAI-compatible APIs only | request/response translation for the Anthropic and Gemini APIs |
 | GitHub workflow import does not evaluate `if:` conditions beyond `success()`, `failure()` and `always()`, takes the first matrix value, and does not inline local composite actions or reusable workflows; each is listed | an expression evaluator and recursive import |
+| Workflow files of CI platforms other than GitHub, Gitea and Forgejo are checked for YAML syntax only, and a Jenkinsfile not at all | each platform's own linter; CircleCI's, Travis's and Jenkins's need their servers |
+| `commitlint` does not run a configuration written in JavaScript or TypeScript, and lists the rules it does not know | running commitlint itself, which needs Node |
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |

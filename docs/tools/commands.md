@@ -1,6 +1,6 @@
 # Commands and exit codes
 
-Fifteen commands, each with `--help`, examples and `--json`.
+Sixteen commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|
@@ -22,6 +22,7 @@ Fifteen commands, each with `--help`, examples and `--json`.
 | `agent-docs [path]` | the marked section in AGENTS.md and CLAUDE.md |
 | `doctor [path]` | environment checks with fixes |
 | `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
+| `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
 

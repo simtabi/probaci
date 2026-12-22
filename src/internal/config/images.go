@@ -24,7 +24,9 @@ var DefaultImages = map[string]string{
 	"flutter":   "", // no official multi-arch Flutter image; set one in .local-ci.yml or run in a VM
 	"elixir":    "elixir:1.18-slim@sha256:b6122e824a81fc7d87fa279a10e901ccbeaa0081c93936b11d8fc0b8ae7c2b73",
 	"terraform": "hashicorp/terraform:1.13@sha256:6bbb82d575aa7bd4f0a2c6e3a0838ab9590426c08a71d7a2783643f01004d356",
-	"alpine":    "alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",
+	// Semgrep publishes one image per release; resolved 2026-12-22.
+	"semgrep": "semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402",
+	"alpine":  "alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",
 	// tools is local-ci's own image (image/Dockerfile): linters and scanners on Debian slim.
 	"tools": ToolsImage,
 }

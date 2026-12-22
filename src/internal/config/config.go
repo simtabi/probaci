@@ -473,7 +473,7 @@ var DefaultProtected = []string{
 	".golangci.yml", ".golangci.yaml", ".eslintrc*", "eslint.config.*", ".prettierrc*", ".prettierignore", ".eslintignore", "biome.json",
 	"phpstan.neon*", "phpunit.xml*", "pint.json", ".php-cs-fixer*", "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", ".coveragerc", "tox.ini", "pytest.ini", "mypy.ini",
 	"jest.config.*", "vitest.config.*", ".rubocop.yml", "clippy.toml", "rustfmt.toml", ".swiftlint.yml", "analysis_options.yaml", ".credo.exs", ".tflint.hcl", ".hadolint.yaml",
-	".gitleaks.toml", ".gitleaksignore", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
+	".gitleaks.toml", ".gitleaksignore", ".yamllint*", ".semgrep*", ".semgrep/**", "semgrep.y*ml", ".commitlintrc*", "commitlint.config.*", ".github/actionlint.yaml", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
 }
 
 // DefaultPaidHosts are API hosts that bill per call. Calls to them in a normal run

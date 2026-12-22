@@ -35,6 +35,8 @@ Source layout: `src/` is the Go module (`github.com/simtabi/local-ci/src`), `src
 | infra | Terraform (fmt, validate, tflint), Helm, Pulumi, Ansible |
 | docker | Dockerfiles: hadolint, trivy, and a warning for any base image not pinned by digest |
 | shell | shellcheck, shfmt |
+| repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint and commitlint where the project configures them |
+| semgrep | the project's own Semgrep rules (`.semgrep.yml`, `.semgrep/`); none are shipped |
 
 Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. Adding an ecosystem is [one file and one line](detectors.md).
 

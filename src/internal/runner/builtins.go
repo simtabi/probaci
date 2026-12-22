@@ -21,7 +21,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/simtabi/local-ci/src/internal/aiproxy"
+	"github.com/simtabi/local-ci/src/internal/commitlint"
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/detect"
+	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/guard"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/secrets"
@@ -56,6 +59,10 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 		e.golden(r, &log)
 	case "eval":
 		e.eval(ctx, j, r, out, &log)
+	case "versions":
+		e.versions(r, &log)
+	case "commitlint":
+		e.commitlint(r, &log)
 	default:
 		r.Status, r.Reason = report.StatusError, "unknown builtin "+j.Builtin
 	}
@@ -101,6 +108,58 @@ func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	}
 	if len(r.Failures) > 0 {
 		r.Status, r.Reason = report.StatusGuardrail, fmt.Sprintf("%d unapproved weakening(s)", len(r.Failures))
+	}
+}
+
+// versions warns when a workflow sets up another language version than the
+// project's own files name. It never fails: a workflow may test other versions on purpose.
+func (e *engine) versions(r *report.JobResult, log *bytes.Buffer) {
+	res, err := detect.Run(e.work, detect.Options{})
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	for _, w := range detect.VersionMismatches(res) {
+		r.Warnings = append(r.Warnings, report.Plain(w))
+	}
+	fmt.Fprintf(log, "%d CI platform(s), %d mismatch(es)\n%s\n", len(res.CIPlatforms), len(r.Warnings), strings.Join(r.Warnings, "\n"))
+}
+
+// commitlint reads the messages of every commit since the base branch from the
+// project's history; the snapshot has none.
+func (e *engine) commitlint(r *report.JobResult, log *bytes.Buffer) {
+	name := commitlint.Find(e.work)
+	if name == "" {
+		r.Status, r.Reason = report.StatusSkipped, "no commitlint configuration"
+		return
+	}
+	cfg, err := commitlint.Load(e.work, name)
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	r.Warnings = cfg.Notes
+	if e.rec.BaseCommit == "" {
+		r.Status, r.Reason = report.StatusSkipped, "not checked: no base commit to compare with"
+		return
+	}
+	commits, err := gitx.Messages(e.opt.Root, e.rec.BaseCommit)
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	fmt.Fprintf(log, "%s: %d commit(s) since %s\n", name, len(commits), e.rec.BaseCommit)
+	for _, c := range commits {
+		subject, _, _ := strings.Cut(c.Message, "\n")
+		for _, p := range cfg.Check(c.Message) {
+			msg := report.Plain(fmt.Sprintf("%.8s %q: %s", c.SHA, subject, p.Message))
+			fmt.Fprintf(log, "%s %s\n", p.Rule, msg)
+			if p.Warning {
+				r.Warnings = append(r.Warnings, msg)
+				continue
+			}
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: r.Kind, Rule: p.Rule, Message: msg, Next: "local-ci explain commitlint"})
+		}
 	}
 }
 

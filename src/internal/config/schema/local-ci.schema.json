@@ -16,11 +16,11 @@
       "required": ["name", "kind", "tiers"],
       "properties": {
         "name": {"type": "string", "pattern": "^[A-Za-z0-9._:/@-]+$", "description": "Unique job name; used by --job, explain and failures."},
-        "kind": {"enum": ["format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "custom"]},
+        "kind": {"enum": ["format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "sast", "custom"]},
         "tiers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/tier"}, "uniqueItems": true},
         "dir": {"type": "string", "description": "Package directory relative to the project root."},
         "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $LOCAL_CI_OUT."},
-        "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval"]},
+        "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint"]},
         "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
         "parser": {"enum": ["generic", "go-test", "junit", "sarif", "eslint-unix", "none"]},

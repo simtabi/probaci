@@ -22,6 +22,8 @@ var Registry = []Detector{
 	infraDetector{},
 	dockerDetector{},
 	shellDetector{},
+	repoDetector{},
+	semgrepDetector{},
 }
 
 // Names lists registered detector names.

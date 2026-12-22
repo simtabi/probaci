@@ -5,6 +5,7 @@ package runner
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 )
@@ -20,6 +21,26 @@ func killProcessGroup(cmd *exec.Cmd) {
 		return
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+}
+
+// giveTo makes everything under dir belong to uid, so a job that is not root can
+// write where root made the folder. dir itself changes last: when it already
+// belongs to uid, so does the rest.
+func giveTo(dir string, uid int) error {
+	if fi, err := os.Stat(dir); err != nil {
+		return err
+	} else if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid {
+		return nil
+	}
+	if err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		return os.Lchown(p, uid, uid)
+	}); err != nil {
+		return err
+	}
+	return os.Lchown(dir, uid, uid)
 }
 
 func hostUser() string {

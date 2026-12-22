@@ -17,5 +17,7 @@ func killProcessGroup(cmd *exec.Cmd) {
 	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
 }
 
+func giveTo(string, int) error { return nil }
+
 // hostUser is empty on Windows: Docker Desktop's Linux VM owns the mapping.
 func hostUser() string { return "" }

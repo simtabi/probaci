@@ -29,12 +29,14 @@ Pin a version by checking out a tag before building. Binaries are published on t
 | Better secret scanning | gitleaks | runs beside the builtin scanner |
 | Full SBOM with licences | syft | otherwise a lockfile-derived SBOM |
 | Image scans | trivy | `image-scan` jobs |
+| CI files | actionlint, yamllint | `workflow-lint-*` and `yaml-lint` jobs |
+| Static security analysis | semgrep | `sast` jobs, with the project's own rules |
 
 `local-ci doctor` checks all of these and prints a fix for each.
 
 ## The image
 
-`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, shellcheck, shfmt). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
+`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, actionlint, shellcheck, shfmt, yamllint). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
 
 ```sh
 make -C ~/src/local-ci tools-image                     # CONTAINER=podman to build it with Podman

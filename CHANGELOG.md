@@ -217,6 +217,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`config path`, `config show` and `config validate`.** `show` prints the configuration a run uses, defaults
+  included, with the hash its record carries; `validate` exits 3 on a bad file.
+- **CI files are found and checked for 12 platforms.** `detect --json` lists them under `ci_platforms`. `init`
+  adds a `workflow-lint-<platform>` job: actionlint for GitHub, Gitea and Forgejo; YAML syntax only for
+  GitLab, CircleCI, Drone, Woodpecker, Travis, Azure, Bitbucket and Buildkite. A Jenkinsfile is only detected.
+- **`versions`**, a builtin that warns when a workflow sets up another language version than `go.mod`, `.nvmrc`,
+  `composer.json` and the like name. It never fails a run.
+- **`commitlint`**, a builtin that checks every commit since the base branch, without Node. `init` adds it only
+  where the project has a commitlint configuration. A configuration written as code is not run.
+- **`yaml-lint` and `sast` jobs** where the project has a yamllint configuration or its own Semgrep rules.
+  local-ci ships no Semgrep rules. `sast` is a new job kind.
+- **Reports have `warnings`**, which are worth reading and never fail a run.
+- The tools image has actionlint 1.7.12 and yamllint. **Rebuild it (`make tools-image`) to use the new jobs.**
+- The configuration files of yamllint, Semgrep, commitlint and actionlint are protected, and `nosemgrep` and
+  yamllint disable comments count as lint suppressions.
+- **A job never runs as root.** When local-ci itself is root, container jobs run as uid 10001 and get
+  ownership of their own folders.
 - `local-ci vm incus find` and `local-ci vm incus setup`: find a VMPal Linux VM to serve as a remote
   Incus and Docker engine, rank the running ones (Incus initialised, Docker, SSH, an `incus` name;
   a tie asks for `--vm`), and set the chosen one up as root through `vmpal exec --admin`, which needs
