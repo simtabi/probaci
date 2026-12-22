@@ -1,0 +1,152 @@
+package ghimport
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// importOne imports a workflow with the given steps and runs the resulting script.
+func importOne(t *testing.T, steps string) (*Result, string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	wf := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n" + steps
+	if err := os.WriteFile(filepath.Join(wf, "ci.yml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Import(dir)
+	if err != nil || len(res.Jobs) != 1 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", res.Jobs[0].Run)
+	cmd.Dir = work
+	cmd.Env = os.Environ()
+	for k, v := range res.Jobs[0].Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	return res, string(out), err
+}
+
+func TestStepsBehaveAsOnGitHub(t *testing.T) {
+	for _, tc := range []struct{ name, steps, want, not string }{
+		{"a directory change stays in its step", "      - run: cd sub\n      - run: basename \"$PWD\"\n", "work", "sub"},
+		{"a variable stays in its step", "      - run: X=leaked\n      - run: echo \"[$X]\"\n", "[]", "leaked"},
+		{"env stays in its step", "      - run: echo \"one=$V\"\n        env: {V: a}\n      - run: echo \"two=$V\"\n", "one=a\ntwo=\n", "two=a"},
+		{"each step gets its own env", "      - run: echo \"one=$V\"\n        env: {V: a}\n      - run: echo \"two=$V\"\n        env: {V: b}\n", "one=a\ntwo=b", ""},
+		{"continue-on-error", "      - run: exit 3\n        continue-on-error: true\n      - run: echo reached\n", "reached", ""},
+		{"an exit does not skip later steps", "      - run: exit 0\n      - run: echo reached\n", "reached", ""},
+		{"a later step reads GITHUB_ENV", "      - run: echo \"V=a b\" >> \"$GITHUB_ENV\"\n      - run: echo \"[$V]\"\n", "[a b]", ""},
+		{"GITHUB_ENV with several lines", "      - run: printf 'V<<END\\none=1\\ntwo\\nEND\\nW=3\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$V][$W]\"\n", "[one=1\ntwo][3]", ""},
+		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
+		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
+		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
+		{"quotes survive", "      - run: echo \"it's $V\"\n        env: {V: \"o'k\"}\n", "it's o'k", ""},
+		{"working-directory", "      - run: basename \"$PWD\"\n        working-directory: sub\n", "sub", ""},
+		{"a step for failures is left out", "      - run: echo first\n      - run: echo cleanup\n        if: failure()\n", "first", "cleanup"},
+		{"!cancelled() runs", "      - run: echo reached\n        if: ${{ !cancelled() }}\n", "reached", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, out, err := importOne(t, tc.steps)
+			if err != nil || !strings.Contains(out, tc.want) || tc.not != "" && strings.Contains(out, tc.not) {
+				t.Errorf("%v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestAFailingStepStopsTheJob(t *testing.T) {
+	_, out, err := importOne(t, "      - run: |\n          false\n          echo later-line\n      - run: echo later-step\n")
+	if err == nil || strings.Contains(out, "later") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestDirectoriesStartAtTheRoot(t *testing.T) {
+	for dir, want := range map[string]string{"": ".", "app": "..", "app/web/": "../.."} {
+		if got := toRoot(dir); got != want {
+			t.Errorf("%q: %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestWhatAStepLosesIsReported(t *testing.T) {
+	for name, steps := range map[string]string{
+		"if:":             "      - run: echo x\n        if: github.ref == 'refs/heads/main'\n",
+		"timeout-minutes": "      - run: echo x\n        timeout-minutes: 1\n",
+	} {
+		res, _, _ := importOne(t, steps)
+		found := false
+		for _, u := range res.Unmapped {
+			found = found || strings.Contains(u.Reason, name)
+		}
+		if !found {
+			t.Errorf("%s is dropped without a word: %+v", name, res.Unmapped)
+		}
+	}
+}
+
+func TestASecretInAStepsEnvIsDeclared(t *testing.T) {
+	res, _, _ := importOne(t, "      - run: deploy\n        env: {TOKEN: '${{ secrets.DEPLOY }}'}\n")
+	if len(res.Jobs[0].Secrets) != 1 || res.Jobs[0].Secrets[0] != "DEPLOY" {
+		t.Errorf("secrets %v, run %q, env %v", res.Jobs[0].Secrets, res.Jobs[0].Run, res.Jobs[0].Env)
+	}
+}
+
+// importJobs imports one workflow whose jobs: section is given.
+func importJobs(t *testing.T, jobs string) (map[string]string, map[string]string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	wf := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wf, "ci.yml"), []byte("on: push\njobs:\n"+jobs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Import(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, images, reasons := map[string]string{}, map[string]string{}, ""
+	for _, j := range res.Jobs {
+		runs[strings.TrimPrefix(j.Name, "gha:ci:")], images[strings.TrimPrefix(j.Name, "gha:ci:")] = j.Run, j.Image
+	}
+	for _, u := range res.Unmapped {
+		reasons += u.Job + ": " + u.Reason + "\n"
+	}
+	return runs, images, reasons
+}
+
+func TestOneOddJobDoesNotLoseTheOthers(t *testing.T) {
+	runs, _, reasons := importJobs(t, "  a:\n    strategy: {matrix: '${{ fromJSON(needs.x.outputs.m) }}'}\n    steps: [{run: echo a}]\n  b:\n    steps: [{run: echo b}]\n  c:\n    steps: {not: a list}\n")
+	if len(runs) != 2 || !strings.Contains(reasons, "a: the matrix is computed") || !strings.Contains(reasons, "c: cannot be read") {
+		t.Errorf("%v\n%s", runs, reasons)
+	}
+}
+
+func TestTheFirstMatrixValueIsUsed(t *testing.T) {
+	runs, images, reasons := importJobs(t, "  a:\n    timeout-minutes: '${{ matrix.t }}'\n    strategy: {matrix: {node: [22, 24], t: [5]}}\n    steps: [{run: 'echo v${{ matrix.node }}'}]\n"+
+		"  b:\n    strategy: {matrix: {include: [{dir: one}, {dir: two}]}}\n    steps: [{run: 'echo ${{ matrix.dir }}'}]\n"+
+		"  c:\n    steps: [{uses: golangci/golangci-lint-action@v9}]\n"+
+		"  d:\n    steps: [{run: \"echo '${{ format('{0}', github.sha) }}'\"}]\n")
+	if !strings.Contains(runs["a"], "echo v22") || !strings.Contains(runs["b"], "echo one") {
+		t.Errorf("a %s\nb %s", runs["a"], runs["b"])
+	}
+	if images["c"] != "golang" || !strings.Contains(reasons, "c: golangci-lint is not in the golang image") {
+		t.Errorf("the linter's image: %q\n%s", images["c"], reasons)
+	}
+	if strings.Contains(runs["d"], "{{") || strings.Contains(runs["d"], "}}") {
+		t.Errorf("an expression with braces is left over: %s", runs["d"])
+	}
+}

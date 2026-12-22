@@ -150,8 +150,15 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
+	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`),
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
-	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`),
+}
+
+// keptAround are shapes where only the middle is secret.
+var keptAround = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}()`),
+	regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{20,}()`),
 	regexp.MustCompile(`(?i)(://[^:/\s]+:)[^@\s]{3,}(@)`),
 }
 
@@ -217,15 +224,11 @@ func (m *Masker) Registered(s string) string {
 // String redacts s.
 func (m *Masker) String(s string) string {
 	s = m.Registered(s)
-	for i, p := range patterns {
-		switch i {
-		case 8:
-			s = p.ReplaceAllString(s, "${1}"+Mask)
-		case 9:
-			s = p.ReplaceAllString(s, "${1}"+Mask+"${2}")
-		default:
-			s = p.ReplaceAllString(s, Mask)
-		}
+	for _, p := range patterns {
+		s = p.ReplaceAllString(s, Mask)
+	}
+	for _, p := range keptAround {
+		s = p.ReplaceAllString(s, "${1}"+Mask+"${2}")
 	}
 	return s
 }
