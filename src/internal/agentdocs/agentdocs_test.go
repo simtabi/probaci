@@ -70,3 +70,17 @@ func TestHookConfigs(t *testing.T) {
 		t.Fatalf("cursor hooks: %s", b)
 	}
 }
+
+func TestAnEditedMarkerIsNotTakenForNone(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "AGENTS.md")
+	before := "# Project\n\n<!-- local-ci:begin x -->\nrules\n"
+	if err := os.WriteFile(p, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := agentdocs.Upsert(p); ch || err == nil {
+		t.Errorf("changed %v, %v", ch, err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != before {
+		t.Errorf("the file changed: %s", b)
+	}
+}

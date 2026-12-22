@@ -1,6 +1,11 @@
 package store_test
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,15 +33,16 @@ func TestRunIDsAndDirsAreUnique(t *testing.T) {
 	}
 }
 
-func TestLockIsExclusiveAndBreaksWhenStale(t *testing.T) {
-	s := store.New(t.TempDir())
+func TestLockIsExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache", ".lock")
+	ctx := context.Background()
 	var inside, max atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			l, err := s.Acquire("cache", 5*time.Second, time.Hour)
+			l, err := store.AcquireFile(ctx, path, 5*time.Second)
 			if err != nil {
 				t.Error(err)
 				return
@@ -53,14 +59,59 @@ func TestLockIsExclusiveAndBreaksWhenStale(t *testing.T) {
 	if max.Load() != 1 {
 		t.Fatalf("%d holders at once", max.Load())
 	}
-	if _, err := s.Acquire("held", 0, 0); err != nil {
+	held, err := store.AcquireFile(ctx, path, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Acquire("held", 50*time.Millisecond, 0); err == nil {
+	defer held.Release()
+	if _, err := store.AcquireFile(ctx, path, 50*time.Millisecond); err == nil {
 		t.Fatal("a held lock must time out")
 	}
-	time.Sleep(20 * time.Millisecond)
-	if _, err := s.Acquire("held", 50*time.Millisecond, 10*time.Millisecond); err != nil {
-		t.Fatal("a stale lock must be broken:", err)
+	cctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := store.AcquireFile(cctx, path, time.Minute); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("waiting must end with the context: %v", err)
+	}
+}
+
+// A file left by a run that was killed, in this version or an earlier one, does
+// not hold anything up.
+func TestALeftoverLockFileIsNotALock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".lock")
+	if err := os.WriteFile(path, []byte("1 2026-01-01T00:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := store.AcquireFile(context.Background(), path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Release()
+}
+
+func TestAJobNameCannotLeaveItsFolder(t *testing.T) {
+	for _, name := range []string{"..", ".", "a/../..", `a\..`, "", "..."} {
+		s := store.Slug(name)
+		if s == "" || strings.ContainsAny(s, `/\`) || strings.Trim(s, ".") == "" {
+			t.Errorf("%q became %q", name, s)
+		}
+	}
+}
+
+func TestARunIsLiveUntilItHasARecord(t *testing.T) {
+	s := store.New(t.TempDir())
+	id := store.NewRunID()
+	d, err := s.Create(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Live(id) {
+		t.Error("this process is running it")
+	}
+	if err := store.WriteJSON(filepath.Join(d, "record.json"), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Live(id) || s.Live("none") {
+		t.Error("a finished or missing run is not live")
 	}
 }

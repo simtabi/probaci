@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -114,6 +115,9 @@ func LastRecord(root, id string) (*report.Record, error) {
 		if id, err = st.Last(); err != nil {
 			return nil, err
 		}
+	}
+	if !store.ValidRunID(id) {
+		return nil, fmt.Errorf("%q is not a run ID", id)
 	}
 	var r report.Record
 	if err := store.ReadJSON(filepath.Join(st.RunDir(id), "record.json"), &r); err != nil {

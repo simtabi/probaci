@@ -59,12 +59,59 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
   a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
   loading.**
+- **A tier with no jobs is a config error** (exit 3). It used to run only the guardrails and pass.
+- **A job that declares `junit` or `sarif` fails when the report is missing or unreadable**, even if its
+  command exited 0. **A job whose report path was wrong all along starts failing; correct the path.**
+- **`run --staged` judges the index in the guardrails too**, not the work tree. An approval covers a
+  staged file only while it is the same as the one on disk.
+- **Coverage takes the lowest of several reports**, so one package no longer stands for a monorepo.
+- **`network: open` jobs go through the egress proxy**, which lets every host through except paid APIs.
+- **The container's root filesystem is read-only.** Jobs write to `/work`, `/out`, `/cache` and `/tmp`.
+  **A job that installs into the image while it runs must do it in an image instead.**
+- **Each project has its own dependency cache**, so one project's job cannot change what another
+  installs. The first run after this downloads everything again.
+- **`clean --caches` honours `LOCAL_CI_CACHE_DIR`** and removes only `local-ci-projects` inside it.
+- **`clean` leaves runs, containers and networks that are still in use**, other users' containers, and
+  the runs that test counts are compared with.
+- **`hooks install` refuses a hooks folder outside the repository** (a global `core.hooksPath`), and a
+  second install over a hook that was put back by hand; it used to overwrite the saved original.
+- **The agent stop hook blocks when `.local-ci.yml` no longer loads or was deleted.** It used to let
+  the agent finish.
+- **The eval refuses to run when another job of the run changed the project's files**, because it has
+  live credentials. Its recordings go to the run's folder, not to the checkout.
+- **`init` generates different commands for pip and pipenv** (a virtualenv in the project), ESLint
+  (no `unix` formatter), and `dotnet` audits, which now fail when a package is vulnerable. Existing
+  configs keep their commands.
 - **Job defaults use the tools image's pins:** node:26, python:3.15 and php:8.5 (from Dependabot #3)
   in place of node:24, python:3.13 and php:8.4. A test fails when `image/Dockerfile`'s stages
   disagree with `src/internal/config/images.go`.
 
 ### Fixed
 
+- **An imported GitHub workflow does what the workflow does.** Each step gets its own shell, `env`,
+  `working-directory` and `continue-on-error`; `GITHUB_ENV`, `GITHUB_PATH` and `GITHUB_OUTPUT` work; the
+  first matrix value is filled in; and one job that cannot be read no longer drops the whole file.
+  Whatever is lost is listed.
+- **Declared secrets and the service password stay off command lines**, where other users could read
+  them. GitLab tokens, JSON web tokens, bearer tokens and passwords in URLs are masked too.
+- **A service that does not start is an environment error (exit 4) with the runtime's own words**, not
+  a failed test. A job with both `services` and `network: registry` now reaches both.
+- **A background process no longer hangs a host job, or outlives it.**
+- **VM jobs:** one job at a time per VM, `install:` runs in the guest, a guest that is still starting is
+  waited for, a lost SSH connection is an environment error, and `vagrant ssh` runs beside its
+  Vagrantfile. A snapshot must match its whole name.
+- **Locks are held by the operating system**, so a killed run no longer blocks installs, and waiting for
+  one stops when the run is cancelled.
+- **The AI server accepts only this run's jobs.** In container mode it listens on the local network.
+- Goldens are read before any job runs, may sit beside their rubric, and tell large whole numbers apart.
+- Jobs whose names differ only in punctuation or case no longer share a log or a container name.
+- `failures --run` and the MCP `failures` tool refuse a run ID that is a path.
+- The licence check reads the SBOM job's own file and fails when it cannot be read.
+- `--json` prints one document for flag errors, `remote workflow` and `status post --if-configured`.
+- `doctor` checks the runtime the config names, and a stopped one only warns under host isolation.
+- The generated GitHub workflow finds a secret in a diff that also deletes a file, accepts a weakening
+  a person approved, and quotes the values it takes from the config.
+- Setup errors in `init` exit 3 or 4, not 70. The compact report's size limit covers guardrails.
 - **The builtin secret scan read no files in a full run** once `.local-ci/runs/` was in `.gitignore`,
   which `init` adds. It now reads the snapshot. **A project without gitleaks may see findings for the
   first time.**

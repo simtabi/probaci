@@ -40,7 +40,7 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 
 ## Existing CI import: translate, not act
 
-When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): `run:` steps become one script, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
+When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, matrix expressions take the first value, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
 
 The research for this ([research](research.md#act)) found act v0.2.96 current and maintained, but without OIDC, `timeout-minutes`, `concurrency`, `continue-on-error`, environments or cross-run artifacts, with no VM for macOS or Windows, and needing the host Docker socket. Delegating to act would also put the job outside local-ci's isolation, secret masking, guardrails and reports. So local-ci translates, lists what it could not, and leaves act as something a user may still call from a job of their own.
 
@@ -60,7 +60,7 @@ Every run starts clean:
 - **VM.** Reset to the configured snapshot (`prlctl snapshot-switch`, `vmrun revertToSnapshot`, `vagrant snapshot restore`), start, copy the snapshot in over SSH as a tarball, run, copy outputs back, stop.
 - **Host.** Inside the local-ci image, or when configured; only the variables a job declares reach it.
 
-Concurrency: each git worktree has its own `.local-ci/`, every run has a unique ID and directory (`O_EXCL` creation), container and network names carry the run ID, and the shared dependency cache is guarded by a lock file that is broken if stale. Cancelling (Ctrl-C, SIGTERM or MCP cancellation) kills the job's process group or removes its container, and still writes a record with exit code 7.
+Concurrency: each git worktree has its own `.local-ci/`, every run has a unique ID and directory (`O_EXCL` creation), container and network names carry the run ID, and each project's dependency cache and each VM are guarded by a lock the operating system drops when the process ends. Cancelling (Ctrl-C, SIGTERM or MCP cancellation) kills the job's process group or removes its container, and still writes a record with exit code 7.
 
 ## Reporters
 

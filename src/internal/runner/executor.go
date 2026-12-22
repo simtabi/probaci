@@ -4,18 +4,24 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/store"
 	"github.com/simtabi/local-ci/src/internal/vm"
 )
 
@@ -30,11 +36,14 @@ type Spec struct {
 	Out      string // host path exposed as $LOCAL_CI_OUT
 	Script   string
 	Env      map[string]string
-	Network  string // none | registry | open | internal:<net>
-	Proxy    string // proxy URL for registry mode, as seen from inside
+	Secrets  map[string]string // like Env, but never on a command line
+	Network  string            // none | registry | open | internal:<net>
+	Proxy    string            // proxy URL for registry mode, as seen from inside
 	CPUs     string
 	Memory   string
 	Caches   string // host cache root
+	// ServiceNet is a network with the job's services on it, for a registry job.
+	ServiceNet string
 	// Replay is the AI replay server's host:port, for a container job that has no
 	// route to it. The job then finds it at the same port on its own loopback.
 	Replay string
@@ -98,9 +107,8 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 			env[k] = v
 		}
 	}
-	for k, v := range s.Env {
-		env[k] = v
-	}
+	maps.Copy(env, s.Env)
+	maps.Copy(env, s.Secrets)
 	env["LOCAL_CI_OUT"] = s.Out
 	env["CI"] = "true"
 	if s.Network != "none" && s.Proxy == "" {
@@ -117,6 +125,8 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 	cmd.Env = sortedEnv(env)
 	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stdout
 	setProcessGroup(cmd)
+	// A background process keeps the output open; the job is still over.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		return -1, envErr("start: %v", err)
 	}
@@ -124,6 +134,10 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
+		killProcessGroup(cmd) // what the job left running ends with it
+		if errors.Is(err, exec.ErrWaitDelay) {
+			return cmd.ProcessState.ExitCode(), nil
+		}
 		return exitStatus(err)
 	case <-ctx.Done():
 		killProcessGroup(cmd)
@@ -168,18 +182,49 @@ type Container struct {
 	Attach func(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error
 }
 
-func (c Container) Name() string { return "container:" + c.Bin }
+type runFunc = func(ctx context.Context, stdout io.Writer, name string, args ...string) (int, error)
 
-func defaultCLI(ctx context.Context, stdout io.Writer, name string, args ...string) (int, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout, cmd.Stderr = stdout, stdout
-	cmd.WaitDelay = 10 * time.Second
-	return exitStatus(cmd.Run())
+// cli is the function that runs the CLI, with secrets in its environment.
+func (c Container) cli(secrets map[string]string) runFunc {
+	if c.Run != nil {
+		return c.Run
+	}
+	return func(ctx context.Context, stdout io.Writer, name string, args ...string) (int, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Env = append(os.Environ(), sortedEnv(secrets)...)
+		cmd.Stdout, cmd.Stderr = stdout, stdout
+		cmd.WaitDelay = 10 * time.Second
+		return exitStatus(cmd.Run())
+	}
 }
 
-// ContainerName is unique per run and job, so two runs never share a container.
+func (c Container) Name() string { return "container:" + c.Bin }
+
+// ContainerName is unique per run and job, so two never share a container. A name
+// that slug shortens or changes gets a hash of the original.
 func ContainerName(runID, job string) string {
-	return "lci-" + strings.ToLower(runID) + "-" + slug(job)
+	name := "lci-" + strings.ToLower(runID) + "-" + slug(job)
+	if slug(job) != job {
+		name += "-" + shortHash(job)
+	}
+	return name
+}
+
+func shortHash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:4])
+}
+
+// Labels mark what local-ci starts, so that clean finds what a killed run left and
+// leaves alone other people's containers and runs still going.
+func Labels(runID string) []string {
+	return []string{"--label", "local-ci.run=" + runID, "--label", "local-ci.owner=" + Owner(), "--label", "local-ci.pid=" + strconv.Itoa(os.Getpid())}
+}
+
+// Owner names this user on this machine; a container runtime can be shared.
+func Owner() string {
+	host, _ := os.Hostname()
+	return slug(host) + "." + strings.ReplaceAll(hostUser(), ":", ".")
 }
 
 func slug(s string) string {
@@ -201,25 +246,25 @@ func slug(s string) string {
 // Args builds the `run` argv. Exposed for tests: it is the security boundary.
 func (c Container) Args(s Spec) []string {
 	name := ContainerName(s.RunID, s.Job)
-	args := []string{"run", "--rm", "--name", name,
-		"--label", "local-ci.run=" + s.RunID, "--label", "local-ci.job=" + s.Job,
+	args := append([]string{"run", "--rm", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
+	args = append(args,
 		"--init", "--pids-limit", "1024",
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "ALL",
 		"--cpus", s.CPUs, "--memory", s.Memory,
-		"--tmpfs", "/tmp:rw,exec,size=1g",
+		// Jobs write to /work, /out, /cache and /tmp; the image itself stays as built.
+		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g",
 		"-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "LOCAL_CI_OUT=/out",
-		"-v", s.Work + ":/work", "-v", s.Out + ":/out",
-		"-w", "/work/" + strings.TrimPrefix(filepath.ToSlash(s.Subdir), "./"),
-	}
-	if uid := hostUser(); uid != "" {
-		args = append(args, "--user", uid)
-	}
+		"-w", "/work/"+strings.TrimPrefix(filepath.ToSlash(s.Subdir), "./"),
+	)
+	args = append(args, bind(s.Work, "/work")...)
+	args = append(args, bind(s.Out, "/out")...)
+	args = append(args, c.user()...)
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)
 	}
 	if s.Caches != "" {
-		args = append(args, "-v", s.Caches+":/cache")
+		args = append(args, bind(s.Caches, "/cache")...)
 		for k, v := range cacheEnv {
 			args = append(args, "-e", k+"="+v)
 		}
@@ -233,6 +278,9 @@ func (c Container) Args(s Spec) []string {
 		args = append(args, "--network", strings.TrimPrefix(s.Network, "internal:"))
 	case s.Network == "registry":
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
+		if s.ServiceNet != "" {
+			args = append(args, "--network", s.ServiceNet)
+		}
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 			args = append(args, "-e", k+"="+s.Proxy)
 		}
@@ -241,11 +289,38 @@ func (c Container) Args(s Spec) []string {
 	for _, kv := range sortedEnv(s.Env) {
 		args = append(args, "-e", kv)
 	}
+	for _, kv := range sortedEnv(s.Secrets) {
+		// The name alone: the runtime takes the value from its own environment.
+		name, _, _ := strings.Cut(kv, "=")
+		args = append(args, "-e", name)
+	}
 	if s.Image == config.ToolsImage {
 		// Built on this machine only; a pull would go looking for a registry.
 		args = append(args, "--pull", "never")
 	}
 	return append(args, s.Image, "sh", "-c", "mkdir -p \"$HOME\" && "+s.Script)
+}
+
+// bind mounts a host folder. -v splits at colons, so a path with one takes the
+// long form, except on Windows, where every path has one and -v knows it.
+func bind(host, at string) []string {
+	if runtime.GOOS != "windows" && strings.Contains(host, ":") {
+		return []string{"--mount", "type=bind,source=" + host + ",target=" + at}
+	}
+	return []string{"-v", host + ":" + at}
+}
+
+// user runs the job as whoever started local-ci, so its files are theirs. Rootless
+// Podman maps users, and needs to be told to keep this one.
+func (c Container) user() []string {
+	uid := hostUser()
+	switch {
+	case uid == "":
+		return nil
+	case c.Bin == "podman" && !strings.HasPrefix(uid, "0:"):
+		return []string{"--userns=keep-id", "--user", uid}
+	}
+	return []string{"--user", uid}
 }
 
 // cacheEnv points every ecosystem's cache at the shared /cache mount.
@@ -258,10 +333,7 @@ var cacheEnv = map[string]string{
 }
 
 func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
-	run := c.Run
-	if run == nil {
-		run = defaultCLI
-	}
+	run := c.cli(s.Secrets)
 	if s.Image == "" {
 		return -1, envErr("job %s has no image; set image: or images.<key> in .local-ci.yml", s.Job)
 	}
@@ -284,7 +356,7 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 	if ctx.Err() != nil {
 		// The CLI was killed with the context; make sure the container goes too.
 		cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, _ = run(cctx, io.Discard, c.Bin, "rm", "-f", ContainerName(s.RunID, s.Job))
+		_, _ = run(cctx, io.Discard, c.Bin, "rm", "-f", "-v", ContainerName(s.RunID, s.Job))
 		cancel()
 		return -1, ctx.Err()
 	}
@@ -318,7 +390,15 @@ func DetectRuntime(pref string) (string, error) {
 // is copied in as a tarball over SSH and outputs are copied back.
 type VMExec struct {
 	Run vm.Commander
+	// Locks is the folder of the per-VM locks. Empty means the user's cache folder.
+	Locks string
 }
+
+// How long a guest may take to answer over SSH after it starts; shorter in tests.
+var vmReady, vmRetry = 90 * time.Second, 2 * time.Second
+
+// sshLost is ssh's own status for a connection it could not make or keep.
+const sshLost = 255
 
 func (VMExec) Name() string { return "vm" }
 
@@ -337,6 +417,23 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	if v.Run == nil && !vm.Available(p) {
 		return -1, envErr("%s not found on PATH; install it or remove vm: from job %s", p.Binary(), s.Job)
 	}
+	// Resetting a VM ends whatever else runs in it, in this run or another.
+	locks := v.Locks
+	if locks == "" {
+		if d, err := os.UserCacheDir(); err == nil {
+			locks = filepath.Join(d, "local-ci")
+		} else {
+			locks = os.TempDir()
+		}
+	}
+	lock, err := store.AcquireFile(ctx, filepath.Join(locks, ".lock-vm-"+store.Slug(p.Name()+"-"+s.VM.Name)), 2*time.Hour)
+	if err != nil {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
+		return -1, envErr("wait for %s: %v", s.VM.Name, err)
+	}
+	defer lock.Release()
 	fmt.Fprintf(s.Stdout, "local-ci: resetting %s %s to snapshot %s\n", p.Name(), s.VM.Name, s.VM.Snapshot)
 	if err := p.Reset(ctx, *s.VM); err != nil {
 		return -1, envErr("reset %s: %v", s.VM.Name, err)
@@ -360,6 +457,35 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 			wd = "C:/local-ci"
 		}
 	}
+	// Without ssh:, Vagrant finds the machine by its Vagrantfile's folder.
+	remote := func(stdin io.Reader, stdout io.Writer, script string) (int, error) {
+		err := run(ctx, s.VM.Dir, stdin, stdout, ssh[0], append(slices.Clone(ssh[1:]), script)...)
+		var ee *vm.ExitError
+		if errors.As(err, &ee) {
+			if ee.Stderr != "" {
+				fmt.Fprintln(s.Stdout, ee.Stderr)
+			}
+			if ee.Code == sshLost {
+				return ee.Code, envErr("the SSH connection to %s failed or was lost (exit 255): %s", s.VM.Name, ee.Stderr)
+			}
+			return ee.Code, nil
+		}
+		return 0, err
+	}
+	for deadline := time.Now().Add(vmReady); ; {
+		code, err := remote(nil, s.Stdout, "true")
+		if code != sshLost {
+			break // reached it; any other problem shows in the next step
+		}
+		if time.Now().After(deadline) {
+			return -1, err
+		}
+		select {
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		case <-time.After(vmRetry):
+		}
+	}
 	tarball, err := tarDir(s.Work)
 	if err != nil {
 		return -1, err
@@ -368,34 +494,41 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	// have Git for Windows' sh on PATH (vm/packer/windows provisions it).
 	qwd, qout := remotePath(wd), remotePath(wd+"/out")
 	prep := fmt.Sprintf("rm -rf %s && mkdir -p %s && tar -xzf - -C %s", qwd, qout, qwd)
-	if err := run(ctx, "", tarball, s.Stdout, ssh[0], append(ssh[1:], prep)...); err != nil {
-		return -1, envErr("copy into %s: %v", s.VM.Name, err)
-	}
-	var envs []string
-	for _, kv := range sortedEnv(s.Env) {
-		envs = append(envs, "export "+shellQuote(kv)+";")
+	if code, err := remote(tarball, s.Stdout, prep); err != nil || code != 0 {
+		return -1, envErr("copy into %s: exit %d, %v", s.VM.Name, code, err)
 	}
 	dir := wd
 	if s.Subdir != "" {
 		dir = wd + "/" + s.Subdir
 	}
-	script := fmt.Sprintf("cd %s && export LOCAL_CI_OUT=%s CI=true; %s %s", remotePath(dir), qout, strings.Join(envs, " "), s.Script)
-	err = run(ctx, "", nil, s.Stdout, ssh[0], append(ssh[1:], script)...)
-	code := 0
-	var ee *vm.ExitError
-	if errors.As(err, &ee) {
-		code = ee.Code
-		fmt.Fprintln(s.Stdout, ee.Stderr)
-	} else if err != nil {
-		return -1, envErr("exec in %s: %v", s.VM.Name, err)
+	// Variables go through stdin, because a command line can be read by other users.
+	var vars strings.Builder
+	for _, m := range []map[string]string{s.Env, s.Secrets} {
+		for _, kv := range sortedEnv(m) {
+			vars.WriteString("export " + shellQuote(kv) + "\n")
+		}
+	}
+	script := fmt.Sprintf("eval \"$(cat)\" && cd %s && export LOCAL_CI_OUT=%s CI=true && {\n%s\n} 2>&1", remotePath(dir), qout, s.Script)
+	code, err := remote(strings.NewReader(vars.String()), s.Stdout, script)
+	if err != nil {
+		return code, err
 	}
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(run(ctx, "", nil, pw, ssh[0], append(ssh[1:], "tar -czf - -C "+qout+" .")...))
+		c, err := remote(nil, pw, "tar -czf - -C "+qout+" .")
+		if err == nil && c != 0 {
+			err = fmt.Errorf("tar exited %d", c)
+		}
+		pw.CloseWithError(err)
 	}()
 	if err := untar(pr, s.Out); err != nil {
 		// Unblock the copy-out command if untar stopped reading early.
 		_ = pr.CloseWithError(err)
+		if code != 0 {
+			// The job failed on its own; that is the answer.
+			fmt.Fprintf(s.Stdout, "local-ci: could not copy %s/out back from %s: %v\n", wd, s.VM.Name, err)
+			return code, nil
+		}
 		return code, envErr("copy %s/out back from %s: %v", wd, s.VM.Name, err)
 	}
 	return code, nil

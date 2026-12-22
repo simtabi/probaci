@@ -52,6 +52,8 @@ type Input struct {
 	Config *config.Config
 	// Base is the commit to compare with, from ResolveBase. Empty resolves it here.
 	Base string
+	// Staged judges the index, which is what a commit would contain.
+	Staged bool
 }
 
 // Result lists violations and what was compared.
@@ -158,7 +160,11 @@ func Check(in Input) (*Result, error) {
 	if !merged {
 		rules = in.Config.Guardrails.WithDefaults()
 	}
-	status, err := gitx.NameStatus(in.Root, base)
+	list := gitx.NameStatus
+	if in.Staged {
+		list = gitx.StagedStatus
+	}
+	status, err := list(in.Root, base)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +208,7 @@ func Check(in Input) (*Result, error) {
 			continue
 		}
 		if f == config.FileName {
-			v = append(v, configWeakening(in.Root, base, f)...)
+			v = append(v, configWeakening(in, base, f)...)
 			continue
 		}
 		if strings.HasPrefix(f, ".local-ci/recordings/") && st == "M" {
@@ -218,7 +224,7 @@ func Check(in Input) (*Result, error) {
 		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
 			continue // fixtures, not test code; Go never runs them as tests
 		}
-		added, removed, err := diffLines(in.Root, base, f, st)
+		added, removed, err := diffLines(in, base, f, st)
 		if err != nil {
 			return nil, err
 		}
@@ -248,6 +254,18 @@ func Check(in Input) (*Result, error) {
 	}
 	res.Violations = v
 	n, err := ApplyApprovals(in.Root, rules, base, res.Violations)
+	if in.Staged {
+		// An approval names the content on disk. It covers the index only while the
+		// two are the same.
+		for i := range res.Violations {
+			if x := &res.Violations[i]; x.Approved && x.File != "" {
+				if _, derr := gitx.Run(in.Root, "diff", "--quiet", "--", x.File); derr != nil {
+					x.Approved = false
+					n--
+				}
+			}
+		}
+	}
 	res.Approvals = n
 	if err != nil {
 		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: rules.ApprovalsFile, Message: err.Error()})
@@ -294,8 +312,9 @@ type line struct {
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 // diffLines returns added and removed lines for one file versus base.
-func diffLines(root, base, file, status string) (added, removed []line, err error) {
-	if status == "A" {
+func diffLines(in Input, base, file, status string) (added, removed []line, err error) {
+	root := in.Root
+	if status == "A" && !in.Staged {
 		if _, tracked := gitx.Show(root, base, file); !tracked {
 			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 			if err != nil {
@@ -315,7 +334,11 @@ func diffLines(root, base, file, status string) (added, removed []line, err erro
 	}
 	// --text and --no-textconv: attributes, some of them outside the repository, can
 	// otherwise make git print "Binary files differ" for a test file.
-	out, err := gitx.Run(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", base, "--", file)
+	args := []string{"diff", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
+	if in.Staged {
+		args = append(args, "--cached")
+	}
+	out, err := gitx.Run(root, append(args, base, "--", file)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -537,16 +560,22 @@ func lenient(raw string) *config.Config {
 	return &c
 }
 
-func configWeakening(root, base, f string) []report.Violation {
-	oldRaw, existed := gitx.Show(root, base, f)
+func configWeakening(in Input, base, f string) []report.Violation {
+	oldRaw, existed := gitx.Show(in.Root, base, f)
 	if !existed {
 		return nil // a new config cannot weaken an older one
 	}
-	b, err := os.ReadFile(filepath.Join(root, f))
-	if err != nil {
-		return nil
+	newRaw := ""
+	if in.Staged {
+		newRaw, _ = gitx.Show(in.Root, "", f)
+	} else {
+		b, err := os.ReadFile(filepath.Join(in.Root, f))
+		if err != nil {
+			return nil
+		}
+		newRaw = string(b)
 	}
-	o, n := lenient(oldRaw), lenient(string(b))
+	o, n := lenient(oldRaw), lenient(newRaw)
 	if o == nil || n == nil {
 		return []report.Violation{{Rule: RuleConfigWeakened, File: f, Message: "config no longer parses"}}
 	}

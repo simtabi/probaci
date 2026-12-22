@@ -58,7 +58,7 @@ func Upsert(path string) (bool, error) {
 	block := Begin + "\n" + Section + End
 	s := string(old)
 	var next string
-	b := strings.Index(s, Begin)
+	b := strings.Index(s, "<!-- local-ci:begin") // whatever the rest of the marker says now
 	e := strings.Index(s, End)
 	switch {
 	case b >= 0 && e > b:

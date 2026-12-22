@@ -133,7 +133,10 @@ func TestAJobWithNoNetworkReachesOnlyTheReplayServer(t *testing.T) {
 				if inside == "" {
 					return 0, nil
 				}
-				resp, err := http.Get("http://" + inside + "/openai/v1/models")
+				_, base, _ := strings.Cut(line, "OPENAI_BASE_URL=http://")
+				base, _, _ = strings.Cut(base, " ")
+				_, path, _ := strings.Cut(base, "/")
+				resp, err := http.Get("http://" + inside + "/" + path + "/models")
 				if err != nil {
 					return 1, err
 				}

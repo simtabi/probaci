@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -166,7 +167,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				for _, fn := range []func(string) (string, bool, error){agentdocs.ClaudeSettings, agentdocs.CodexHooks, agentdocs.CursorHooks, agentdocs.CursorRule} {
 					p, ch, err := fn(root)
 					if err != nil {
-						return err
+						return exitcode.New(exitcode.ConfigError, "%v", err)
 					}
 					if ch {
 						rel, _ := filepath.Rel(root, p)
@@ -182,7 +183,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			if withHooks {
 				hr, err := hooks.Install(root, "auto")
 				if err != nil {
-					return err
+					return exitcode.New(exitcode.Environment, "%v", err)
 				}
 				res.Written = append(res.Written, hr.Written...)
 			}
@@ -520,7 +521,8 @@ func cmdClean(g *globals) *cobra.Command {
 		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
 		Long: `clean removes local-ci's own state only: run directories beyond --keep and older
 than --older-than, containers and networks labelled local-ci.run (left by a killed
-run), and with --caches the shared dependency cache. It never deletes images you
+run) unless their run is still going or another user's, and with --caches the
+dependency caches of every project. It never deletes images you
 pulled yourself and never deletes VM snapshots: local-ci only ever resets to your
 clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
 		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers",
@@ -534,9 +536,10 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
 			runs := st.Runs()
 			last, _ := st.Last()
+			passing := st.Passing() // later runs compare their test counts with these
 			cut := time.Now().Add(-older)
 			for i, id := range runs {
-				if len(runs)-i <= keep || id == last {
+				if len(runs)-i <= keep || id == last || slices.Contains(passing, id) || st.Live(id) {
 					continue
 				}
 				d := st.RunDir(id)
@@ -551,18 +554,20 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 				}
 			}
 			if containers {
-				n, note := pruneContainers(c, dry)
-				res.Containers = n
-				if note != "" {
-					res.Notes = append(res.Notes, note)
+				bin, err := runner.DetectRuntime("auto")
+				if err != nil {
+					res.Notes = append(res.Notes, err.Error())
+				} else {
+					n, notes := pruneContainers(c.Context(), runtimeCommand(bin), dry)
+					res.Containers = n
+					res.Notes = append(res.Notes, notes...)
 				}
 			}
 			if caches {
-				if d, err := os.UserCacheDir(); err == nil {
-					res.FreedBytes += dirSize(filepath.Join(d, "local-ci"))
-					if !dry {
-						_ = os.RemoveAll(filepath.Join(d, "local-ci"))
-					}
+				if d := runner.CacheRoot(""); d != "" {
+					freed, notes := pruneCaches(d, dry)
+					res.FreedBytes += freed
+					res.Notes = append(res.Notes, notes...)
 					res.Caches = true
 				}
 			}
@@ -581,7 +586,7 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 	c.Flags().IntVar(&keep, "keep", 20, "always keep this many most recent runs")
 	c.Flags().DurationVar(&older, "older-than", 7*24*time.Hour, "only remove runs older than this")
 	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
-	c.Flags().BoolVar(&caches, "caches", false, "also remove the shared dependency cache")
+	c.Flags().BoolVar(&caches, "caches", false, "also remove the dependency caches of every project")
 	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled local-ci.run")
 	return c
 }

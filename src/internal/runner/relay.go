@@ -29,7 +29,7 @@ func attachCLI(ctx context.Context, stdin io.Reader, stdout io.Writer, name stri
 // loopback and passes requests to local-ci through its stdin and stdout; the job
 // then shares that container's network namespace. No route is added, so what the job
 // could not reach before it still cannot.
-func (c Container) startRelay(ctx context.Context, run func(context.Context, io.Writer, string, ...string) (int, error), s *Spec) (stop func(), err error) {
+func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop func(), err error) {
 	if code, err := run(ctx, io.Discard, c.Bin, "image", "inspect", config.ToolsImage); err != nil || code != 0 {
 		return nil, fmt.Errorf("that needs the local-ci tools image %s, built once with: %s", config.ToolsImage, config.ToolsImageBuild)
 	}
@@ -42,12 +42,13 @@ func (c Container) startRelay(ctx context.Context, run func(context.Context, io.
 		attach = attachCLI
 	}
 	name := ContainerName(s.RunID, s.Job) + "-replay"
-	args := []string{"run", "--rm", "-i", "--name", name,
-		"--label", "local-ci.run=" + s.RunID, "--label", "local-ci.job=" + s.Job,
+	args := append([]string{"run", "--rm", "-i", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
+	args = append(args, c.user()...)
+	args = append(args,
 		"--network", strings.TrimPrefix(s.Network, "internal:"),
 		"--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--read-only",
 		"--pids-limit", "64", "--cpus", "0.5", "--memory", "256m",
-		"--pull", "never", config.ToolsImage, "local-ci", "replay-relay", "--listen", net.JoinHostPort("127.0.0.1", port)}
+		"--pull", "never", config.ToolsImage, "local-ci", "replay-relay", "--listen", net.JoinHostPort("127.0.0.1", port))
 
 	rctx, cancel := context.WithCancel(ctx)
 	inR, inW := io.Pipe()   // answers, to the container's stdin
@@ -76,7 +77,7 @@ func (c Container) startRelay(ctx context.Context, run func(context.Context, io.
 		_ = inW.Close() // the relay ends when its stdin does
 		cancel()
 		rmctx, done := context.WithTimeout(context.Background(), 20*time.Second)
-		_, _ = run(rmctx, io.Discard, c.Bin, "rm", "-f", name)
+		_, _ = run(rmctx, io.Discard, c.Bin, "rm", "-f", "-v", name)
 		done()
 		<-answered
 	}

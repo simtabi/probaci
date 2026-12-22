@@ -36,6 +36,8 @@ type AgentReport struct {
 	Guardrails []Violation `json:"guardrails,omitempty"`
 	Flaky      []string    `json:"flaky,omitempty"`
 	Omitted    int         `json:"omitted_failures,omitempty"`
+	OmittedG   int         `json:"omitted_guardrails,omitempty"`
+	OmittedF   int         `json:"omitted_flaky,omitempty"`
 	Truncated  bool        `json:"truncated,omitempty"`
 	Record     string      `json:"record"`
 	Logs       []string    `json:"logs,omitempty"`
@@ -97,6 +99,16 @@ func Compact(r *Record, maxBytes int) AgentReport {
 	for !fits() && len(a.Failures) > 1 {
 		a.Failures = a.Failures[:len(a.Failures)-1]
 		a.Omitted++
+		a.Truncated = true
+	}
+	for !fits() && len(a.Flaky) > 1 {
+		a.Flaky = a.Flaky[:len(a.Flaky)-1]
+		a.OmittedF++
+		a.Truncated = true
+	}
+	for !fits() && len(a.Guardrails) > 1 {
+		a.Guardrails = a.Guardrails[:len(a.Guardrails)-1]
+		a.OmittedG++
 		a.Truncated = true
 	}
 	for !fits() && len(a.Logs) > 1 {

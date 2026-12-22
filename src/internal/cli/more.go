@@ -21,9 +21,9 @@ import (
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
 	"github.com/simtabi/local-ci/src/internal/status"
 	"github.com/simtabi/local-ci/src/internal/store"
 	"github.com/simtabi/local-ci/src/internal/vm"
@@ -68,10 +68,17 @@ permission to write commit statuses on the repository.`,
 		Example: "  local-ci status post\n  local-ci status post --dry-run --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			notPosted := func(why string) error {
+				fmt.Fprintln(os.Stderr, "local-ci: status not posted: "+why)
+				if !g.json {
+					return nil
+				}
+				return printer(g).Emit(map[string]any{"posted": false, "reason": why}, nil)
+			}
 			cfg, root, err := app.Load(pathArg(args))
 			if err != nil {
 				if ifConfigured {
-					return nil
+					return notPosted("no valid config")
 				}
 				return err
 			}
@@ -82,8 +89,7 @@ permission to write commit statuses on the repository.`,
 			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext)
 			if err != nil {
 				if ifConfigured {
-					fmt.Fprintln(os.Stderr, "local-ci: status not posted: "+err.Error())
-					return nil
+					return notPosted(err.Error())
 				}
 				return exitcode.New(exitcode.CheckFailed, "%v", err)
 			}
@@ -92,8 +98,7 @@ permission to write commit statuses on the repository.`,
 				tok, err := status.Token()
 				if err != nil {
 					if ifConfigured {
-						fmt.Fprintln(os.Stderr, "local-ci: status not posted: "+err.Error())
-						return nil
+						return notPosted(err.Error())
 					}
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
@@ -207,8 +212,7 @@ func cmdVM(g *globals) *cobra.Command {
 				vm.Info
 				Declared string `json:"declared_as,omitempty"`
 			}
-			var rows []row
-			var notes []string
+			rows, notes := []row{}, []string{}
 			cfg, _ := load()
 			for _, name := range []string{"parallels", "vmware", "vagrant"} {
 				p, _ := vm.For(name, nil)
@@ -317,8 +321,7 @@ func cmdRemote(g *globals) *cobra.Command {
 			if err != nil {
 				cfg = &config.Config{Remote: config.Remote{StatusContext: "local-ci/pre-push"}}
 			}
-			fmt.Fprint(os.Stdout, remoteWorkflow(cfg))
-			return nil
+			return printer(g).Emit(map[string]string{"workflow": remoteWorkflow(cfg)}, func(w io.Writer) { fmt.Fprint(w, remoteWorkflow(cfg)) })
 		},
 	}
 	prot := &cobra.Command{
@@ -378,6 +381,10 @@ func cmdHook(g *globals) *cobra.Command {
 				root = cwd
 			}
 			if _, _, err := config.Find(root); err != nil {
+				if _, had := gitx.Show(gitx.Toplevel(root), "HEAD", config.FileName); had {
+					fmt.Fprintf(os.Stderr, "local-ci: %s is committed but missing from the work tree; restore it\n", config.FileName)
+					return codeErr{code: 2}
+				}
 				return nil // not a local-ci project: never block the agent
 			}
 			tier := "pre-commit"
@@ -392,7 +399,13 @@ func cmdHook(g *globals) *cobra.Command {
 			rep, code, err := app.Run(c.Context(), app.RunInput{Path: root, Tier: tier, MaxReportBytes: 3000}, nil)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
-				return nil
+				if exitcode.Of(err) != exitcode.ConfigError {
+					return nil // nothing the agent changed
+				}
+				if args[1] == "stop" {
+					hookBlocks(root, 1)
+				}
+				return codeErr{code: 2} // breaking the config must not end the checks
 			}
 			if code == exitcode.Pass {
 				hookBlocks(root, -1)
@@ -428,32 +441,6 @@ func hookBlocks(root string, delta int) int {
 	}
 	_ = store.WriteFileAtomic(p, []byte(strconv.Itoa(n)))
 	return n
-}
-
-func pruneContainers(c *cobra.Command, dry bool) (int, string) {
-	bin, err := runner.DetectRuntime("auto")
-	if err != nil {
-		return 0, err.Error()
-	}
-	ctx, cancel := context.WithTimeout(c.Context(), time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "ps", "-aq", "--filter", "label=local-ci.run").Output()
-	if err != nil {
-		return 0, bin + " ps failed; is the runtime running?"
-	}
-	ids := strings.Fields(string(out))
-	if !dry && len(ids) > 0 {
-		if err := exec.CommandContext(ctx, bin, append([]string{"rm", "-f"}, ids...)...).Run(); err != nil {
-			return 0, bin + " rm -f failed: " + err.Error()
-		}
-	}
-	nets, _ := exec.CommandContext(ctx, bin, "network", "ls", "-q", "--filter", "name=lci-").Output()
-	if !dry {
-		for _, n := range strings.Fields(string(nets)) {
-			_ = exec.CommandContext(ctx, bin, "network", "rm", n).Run()
-		}
-	}
-	return len(ids), ""
 }
 
 // ---------- init templates ----------

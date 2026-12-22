@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -53,7 +54,7 @@ func Execute() int {
 	if code == exitcode.Internal && isUsage(err) {
 		code = exitcode.Usage
 	}
-	if g.json {
+	if g.json || slices.Contains(os.Args[1:], "--json") { // a bad flag stops parsing before --json is read
 		b, _ := json.Marshal(map[string]any{"error": err.Error(), "exit_code": int(code), "exit_name": code.Name()})
 		fmt.Fprintln(os.Stdout, string(b))
 	} else {

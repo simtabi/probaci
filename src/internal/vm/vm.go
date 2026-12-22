@@ -106,25 +106,32 @@ func (p parallels) Reset(ctx context.Context, vm config.VM) error {
 		}
 		id = snapshotIDByName(out.String(), vm.Snapshot)
 		if id == "" {
-			return fmt.Errorf("parallels: no snapshot named %q on %s (set snapshot: to its {id} from `prlctl snapshot-list %s`)", vm.Snapshot, vm.Name, vm.Name)
+			return fmt.Errorf("parallels: no single snapshot named %q on %s (set snapshot: to its {id} from `prlctl snapshot-list %s`)", vm.Snapshot, vm.Name, vm.Name)
 		}
 	}
 	return p.run(ctx, "", nil, nil, "prlctl", "snapshot-switch", vm.Name, "--id", id)
 }
 
-// snapshotIDByName finds "{uuid}" on the line that names the snapshot. The tree
-// format is not a stable API, which is why an explicit ID is preferred.
+// snapshotIDByName finds the {id} of the one snapshot with this name, or "". The
+// tree format is not a stable API, which is why an explicit ID is preferred.
 func snapshotIDByName(tree, name string) string {
+	found := ""
 	for _, l := range strings.Split(tree, "\n") {
-		if strings.Contains(l, name) {
-			if i := strings.Index(l, "{"); i >= 0 {
-				if j := strings.Index(l[i:], "}"); j > 0 {
-					return l[i : i+j+1]
-				}
-			}
+		i := strings.Index(l, "{")
+		j := strings.Index(l, "}")
+		if i < 0 || j < i {
+			continue
 		}
+		label := strings.Trim(l[:i]+l[j+1:], " \t\r*_|\"'")
+		if label != name {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = l[i : j+1]
 	}
-	return ""
+	return found
 }
 
 func (p parallels) Start(ctx context.Context, vm config.VM) error {

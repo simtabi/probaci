@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,7 +61,29 @@ func (s *Store) Create(id string) (string, error) {
 	if err := os.Mkdir(d, 0o755); err != nil {
 		return "", fmt.Errorf("run directory %s: %w", d, err)
 	}
+	// Read by Live. A run that cannot say it is running is only cleaned too early.
+	_ = os.WriteFile(filepath.Join(d, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
 	return d, nil
+}
+
+// Live reports whether run id is still going: it has no record yet, and the
+// process that started it exists.
+func (s *Store) Live(id string) bool {
+	d := s.RunDir(id)
+	if _, err := os.Stat(filepath.Join(d, "record.json")); err == nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(d, "pid"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	return err == nil && Alive(pid)
+}
+
+// ValidRunID reports whether id names a run directory and not some other path.
+func ValidRunID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\:`)
 }
 
 // WriteJSON writes v atomically (temp file + rename).
@@ -132,6 +155,18 @@ func (s *Store) LastPassing(tier, branch string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// Passing lists the runs that test counts are compared with.
+func (s *Store) Passing() []string {
+	files, _ := filepath.Glob(filepath.Join(s.base(), "passing", "*"))
+	var out []string
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil {
+			out = append(out, strings.TrimSpace(string(b)))
+		}
+	}
+	return out
+}
+
 // Runs lists run IDs, oldest first.
 func (s *Store) Runs() []string {
 	entries, _ := os.ReadDir(filepath.Join(s.base(), "runs"))
@@ -155,46 +190,10 @@ func sanitize(s string) string {
 }
 
 // Slug makes a job name safe as a directory name.
-func Slug(name string) string { return sanitize(name) }
-
-// Lock is an exclusive advisory lock implemented with O_EXCL lock files, which
-// behave the same on every OS and every filesystem local-ci supports. A lock older
-// than its stale age is presumed abandoned by a killed process and is broken.
-type Lock struct{ path string }
-
-// Acquire waits up to wait for the named lock.
-func (s *Store) Acquire(name string, wait, stale time.Duration) (*Lock, error) {
-	dir := filepath.Join(s.base(), "locks")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+func Slug(name string) string {
+	s := sanitize(name)
+	if strings.Trim(s, ".") == "" {
+		return "_" + s
 	}
-	return AcquireFile(filepath.Join(dir, sanitize(name)+".lock"), wait, stale)
-}
-
-// AcquireFile locks an explicit path.
-func AcquireFile(path string, wait, stale time.Duration) (*Lock, error) {
-	deadline := time.Now().Add(wait)
-	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			fmt.Fprintf(f, "%d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
-			f.Close()
-			return &Lock{path: path}, nil
-		}
-		if fi, serr := os.Stat(path); serr == nil && stale > 0 && time.Since(fi.ModTime()) > stale {
-			os.Remove(path)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("lock %s is held by another run", filepath.Base(path))
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-// Release drops the lock.
-func (l *Lock) Release() {
-	if l != nil {
-		os.Remove(l.path)
-	}
+	return s
 }

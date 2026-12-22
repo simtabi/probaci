@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -73,7 +75,13 @@ type engine struct {
 	proxy    *egress.Proxy
 	ai       *aiproxy.Server
 	hostAddr string
-	network  string // per-run internal network when services run
+	network  string            // per-run internal network when services run
+	regNet   string            // the same services, on a network that reaches the proxy
+	svcErr   map[string]string // services that did not start, and why
+	tokens   map[string]string // proxy token to job name
+	slugs    map[string]string // folder name to the job that has it
+	golds    *goldens
+	evalSums map[string]string // project files as they were before any job ran
 	svcPass  string
 	mu       sync.Mutex
 	results  map[string]*report.JobResult
@@ -100,6 +108,15 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
 	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}}
+	recorded := false
+	defer func() {
+		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
+		// run that ended before its record was written leaves nothing worth keeping.
+		_ = os.RemoveAll(e.work)
+		if !recorded {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	started := time.Now()
 	e.rec = &report.Record{
 		RecordVersion: version.RecordVersion, ID: id, Tool: version.Version, Project: cfg.Project, Root: opt.Root,
@@ -130,6 +147,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
+	if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
+		return nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
+	}
 	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
@@ -143,6 +163,22 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	// sides of the copy, or the record would vouch for content in no commit.
 	if e.rec.Commit != "" && (gitx.HEAD(opt.Root) != e.rec.Commit || gitx.Dirty(opt.Root)) {
 		e.rec.Dirty = true
+	}
+	if fileExists(filepath.Join(opt.Root, ".gitmodules")) {
+		fmt.Fprintln(os.Stderr, "local-ci: git submodules are not part of a run; jobs do not see their files")
+	}
+	for _, it := range items {
+		if it.Skip {
+			continue
+		}
+		switch it.Job.Builtin {
+		case "golden":
+			e.golds = e.loadGoldens()
+		case "eval":
+			if e.evalSums, err = checksums(e.work); err != nil {
+				return nil, exitcode.New(exitcode.Environment, "read the snapshot: %v", err)
+			}
+		}
 	}
 	e.pickExecutor(items)
 	if err := e.startServers(items); err != nil {
@@ -228,11 +264,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	if e.proxy != nil {
 		for _, ev := range e.proxy.Events("") {
-			if name, ok := jobTokens.Load(ev.Job); ok {
-				ev.Job = name.(string)
-			} else {
-				ev.Job = "install"
-			}
+			ev.Job = e.tokenJob(ev.Job)
 			e.rec.Egress = append(e.rec.Egress, ev)
 		}
 	}
@@ -269,8 +301,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err := e.write(agent); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "write run record: %v", err)
 	}
-	// The snapshot is evidence only while the run is fresh; drop it to save disk.
-	_ = os.RemoveAll(e.work)
+	recorded = true
 	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
 }
 
@@ -298,6 +329,7 @@ func (e *engine) lastPassing(base string) *report.Record {
 			if store.ReadJSON(filepath.Join(e.st.RunDir(id), "record.json"), &r) == nil {
 				return &r
 			}
+			fmt.Fprintf(os.Stderr, "local-ci: test counts were not compared: run %s, the last to pass on %s, is gone\n", id, branch)
 		}
 	}
 	return nil
@@ -337,7 +369,7 @@ func (e *engine) inContainer() bool {
 func (e *engine) startServers(items []plan.Item) error {
 	needProxy := false
 	for _, it := range items {
-		if !it.Skip && it.Job.Network == "registry" {
+		if !it.Skip && (it.Job.Network == "registry" || it.Job.Network == "open") {
 			needProxy = true
 		}
 	}
@@ -378,6 +410,7 @@ func (e *engine) startServers(items []plan.Item) error {
 	if opt.Mode == "live" {
 		opt.Mode = "offline" // live is only ever enabled inside the eval builtin
 	}
+	opt.Token = token()
 	s, err := aiproxy.Start(listen, opt)
 	if err != nil {
 		return fmt.Errorf("ai proxy: %w", err)
@@ -401,9 +434,10 @@ func token() string {
 	return hex.EncodeToString(b)
 }
 
-// cacheRoot is shared across runs; installs that write to it hold its lock.
-func (e *engine) cacheRoot() string {
-	if d := firstNonEmpty(e.opt.CacheDir, os.Getenv("LOCAL_CI_CACHE_DIR")); d != "" {
+// CacheRoot is where dependency caches live on this machine: dir, else
+// $LOCAL_CI_CACHE_DIR, else the user's cache folder.
+func CacheRoot(dir string) string {
+	if d := firstNonEmpty(dir, os.Getenv("LOCAL_CI_CACHE_DIR")); d != "" {
 		return d
 	}
 	if d, err := os.UserCacheDir(); err == nil {
@@ -412,8 +446,34 @@ func (e *engine) cacheRoot() string {
 	return ""
 }
 
+// ProjectCaches is the folder in CacheRoot that holds one cache per project. The
+// user may choose CacheRoot, so the name cannot be mistaken for theirs.
+const ProjectCaches = "local-ci-projects"
+
+// cacheDir is this project's cache. Every job can write to it, so another project
+// must not read from it.
+func (e *engine) cacheDir() string {
+	root := CacheRoot(e.opt.CacheDir)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, ProjectCaches, store.Slug(filepath.Base(e.opt.Root))+"-"+shortHash(e.opt.Root))
+}
+
 func (e *engine) jobDirs(name string) (log, out string, err error) {
-	base := filepath.Join(e.runDir, "jobs", store.Slug(name))
+	slug := store.Slug(name)
+	e.mu.Lock()
+	if e.slugs == nil {
+		e.slugs = map[string]string{}
+	}
+	key := strings.ToLower(slug) // some filesystems ignore case
+	if other, taken := e.slugs[key]; taken && other != name {
+		slug += "-" + shortHash(name)
+	} else {
+		e.slugs[key] = name
+	}
+	e.mu.Unlock()
+	base := filepath.Join(e.runDir, "jobs", slug)
 	out = filepath.Join(base, "out")
 	if err = os.MkdirAll(out, 0o755); err != nil {
 		return "", "", err
@@ -464,7 +524,12 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 			return r
 		}
 	}
-	env, err := e.jobEnv(j)
+	if why := e.serviceProblem(j); why != "" {
+		r.Status, r.Reason = report.StatusError, why
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
+		return r
+	}
+	env, secretEnv, err := e.jobEnv(j)
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
 		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "local-ci explain secrets"}}
@@ -475,7 +540,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	var firstFailTests map[string]bool
 	for {
 		attempts++
-		code, parsed, status, reason := e.attempt(ctx, ex, j, env, vmCfg, logPath, out, attempts)
+		code, parsed, status, reason := e.attempt(ctx, ex, j, env, secretEnv, vmCfg, logPath, out, attempts)
 		r.ExitCode, r.Status, r.Reason = code, status, reason
 		r.Failures, r.Tests = parsed.Failures, parsed.Tests
 		if status == report.StatusFail && attempts == 1 && j.Retries > 0 && ctx.Err() == nil {
@@ -507,7 +572,7 @@ func failedTests(p report.Parsed) map[string]bool {
 	return m
 }
 
-func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map[string]string, vmCfg *config.VM, logPath, out string, n int) (int, report.Parsed, string, string) {
+func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, out string, n int) (int, report.Parsed, string, string) {
 	if n > 1 {
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
@@ -523,20 +588,30 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 	defer cancel()
 	script := j.Run
+	if j.Install != "" && vmCfg != nil {
+		// The guest is reset for every job, so dependencies are installed each time.
+		script = "{\n" + j.Install + "\n} || { echo 'local-ci: install failed' >&2; exit 1; }\n" + script
+	}
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
 	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
 	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out,
-		Script: script, Env: env, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
+		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	if e.inContainer() && vmCfg == nil {
-		spec.Caches = e.cacheRoot()
+		spec.Caches = e.cacheDir()
+		if spec.Network == "registry" && len(j.Services) > 0 {
+			spec.ServiceNet = e.regNet
+		}
 	}
 	proxy := e.currentProxy()
 	if spec.Network == "registry" && proxy != nil {
 		tok := token()
 		pol := egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts}
+		if j.Network == "open" {
+			pol.Allow = []string{"*"} // paid hosts are still refused
+		}
 		if e.ai != nil {
 			port := e.ai.Port()
 			pol.Local = map[string]string{net.JoinHostPort(e.hostAddr, port): net.JoinHostPort("127.0.0.1", port)}
@@ -548,13 +623,10 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	if e.needsRelay(j) {
 		spec.Replay = net.JoinHostPort("127.0.0.1", e.ai.Port())
 	}
-	if j.Network == "open" && proxy != nil {
-		spec.Network = "open"
-	}
 	code, err := ex.Exec(jctx, spec)
 	_ = mw.Flush()
 	f.Close()
-	logBytes, _ := os.ReadFile(logPath)
+	logBytes := readTail(logPath, maxLog)
 	logText := report.StripANSI(string(logBytes))
 	if n > 1 {
 		if i := strings.LastIndex(logText, "----- local-ci: retry"); i >= 0 {
@@ -562,12 +634,19 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 		}
 	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
+	missing := ""
 	var maskErr error
 	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), out); maskErr == nil {
 		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), out)
 	}
 	if maskErr == nil {
 		maskErr = e.maskOutputs(out)
+	}
+	switch {
+	case j.JUnit != "" && len(in.JUnit) == 0:
+		missing = j.JUnit
+	case j.SARIF != "" && len(in.SARIF) == 0:
+		missing = j.SARIF
 	}
 	if maskErr != nil {
 		// Unmasked files must not stay in the run directory.
@@ -608,13 +687,59 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 			return code, p, report.StatusFail, "report lists failed tests"
 		}
 	}
+	// The job promised a report. Without one, a pass says nothing about its results.
+	if missing == "" && len(p.Unread) > 0 {
+		missing = p.Unread[0]
+	}
+	if missing != "" {
+		msg := "the report " + missing + " was not written or cannot be read; fix the command or the path in " + config.FileName
+		return code, report.Parsed{Tests: p.Tests, Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: msg}}}, report.StatusFail, "no readable report"
+	}
 	p.Failures = nil
 	return code, p, report.StatusPass, ""
 }
 
-var jobTokens sync.Map
+func (e *engine) tagJob(tok, job string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.tokens == nil {
+		e.tokens = map[string]string{}
+	}
+	e.tokens[tok] = job
+}
 
-func (e *engine) tagJob(tok, job string) { jobTokens.Store(tok, job) }
+func (e *engine) tokenJob(tok string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return firstNonEmpty(e.tokens[tok], "unknown")
+}
+
+// maxLog bounds how much of a job's log is read back; the file keeps it all.
+const maxLog = 64 << 20
+
+// readTail returns the last max bytes of a file, from the start of a line.
+func readTail(path string, max int64) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	cut := fi.Size() > max
+	if cut {
+		if _, err := f.Seek(-max, io.SeekEnd); err != nil {
+			return nil
+		}
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, max))
+	if i := bytes.IndexByte(b, '\n'); cut && i >= 0 {
+		b = b[i+1:]
+	}
+	return b
+}
 
 func portOf(addr string) string {
 	if i := strings.LastIndex(addr, ":"); i >= 0 {
@@ -635,7 +760,7 @@ func lastLine(s string) string {
 }
 
 func (e *engine) networkFor(j config.Job) string {
-	if len(j.Services) > 0 && e.network != "" {
+	if len(j.Services) > 0 && e.network != "" && !needsRoute(j) {
 		return "internal:" + e.network
 	}
 	switch j.Network {
@@ -647,14 +772,19 @@ func (e *engine) networkFor(j config.Job) string {
 	return "none"
 }
 
+// needsRoute reports whether j may reach beyond its own network.
+func needsRoute(j config.Job) bool { return j.Network == "registry" || j.Network == "open" }
+
 // needsRelay reports whether j runs in a container that has no route to the AI
 // replay server: everything but a job on the registry network.
 func (e *engine) needsRelay(j config.Job) bool {
 	return e.ai != nil && e.inContainer() && j.VM == "" && e.networkFor(j) != "registry"
 }
 
-func (e *engine) jobEnv(j config.Job) (map[string]string, error) {
-	env := map[string]string{}
+// jobEnv returns a job's variables, with those that must not be seen on a command
+// line apart.
+func (e *engine) jobEnv(j config.Job) (env, secretEnv map[string]string, err error) {
+	env, secretEnv = map[string]string{}, map[string]string{}
 	for k, v := range j.Env {
 		env[k] = v
 	}
@@ -668,7 +798,7 @@ func (e *engine) jobEnv(j config.Job) (map[string]string, error) {
 		}
 	}
 	if len(j.Services) > 0 {
-		env["LOCAL_CI_SERVICE_PASSWORD"] = e.servicePassword()
+		secretEnv["LOCAL_CI_SERVICE_PASSWORD"] = e.servicePassword()
 		for _, s := range j.Services {
 			env[strings.ToUpper(s)+"_HOST"] = s
 		}
@@ -677,14 +807,15 @@ func (e *engine) jobEnv(j config.Job) (map[string]string, error) {
 		res := &secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}
 		vals, err := res.Resolve(j.Secrets)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for k, v := range vals {
 			e.masker.Add(v)
-			env[k] = v
+			delete(env, k)
+			secretEnv[k] = v
 		}
 	}
-	return env, nil
+	return env, secretEnv, nil
 }
 
 func (e *engine) servicePassword() string {
@@ -716,11 +847,10 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			return
 		}
 		ir.log = logPath
-		cache := e.cacheRoot()
+		cache := e.cacheDir()
 		var lock *store.Lock
 		if cache != "" {
-			_ = os.MkdirAll(cache, 0o755)
-			lock, err = store.AcquireFile(filepath.Join(cache, ".lock-"+store.Slug(e.cfg.Image(j))), 15*time.Minute, 2*time.Hour)
+			lock, err = store.AcquireFile(ctx, filepath.Join(cache, ".lock"), 15*time.Minute)
 			if err != nil {
 				ir.msg, ir.env = err.Error(), true
 				return
@@ -737,8 +867,15 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		if e.inContainer() {
 			spec.Caches = cache
 		}
-		if proxy := e.installProxy(); proxy != nil {
+		proxy, perr := e.installProxy()
+		if perr != nil && e.inContainer() {
+			f.Close()
+			ir.msg, ir.env = "egress proxy: "+perr.Error(), true
+			return
+		}
+		if proxy != nil {
 			tok := token()
+			e.tagJob(tok, "install")
 			proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
 			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		}
@@ -771,16 +908,18 @@ func (e *engine) currentProxy() *egress.Proxy {
 
 // installProxy returns the registry proxy installs share, starting it on first
 // use. Parallel installs call it at once, so the pointer is read and set only
-// under e.mu. A proxy that cannot start leaves installs without one, as before.
-func (e *engine) installProxy() *egress.Proxy {
+// under e.mu.
+func (e *engine) installProxy() (*egress.Proxy, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.proxy == nil {
-		if p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()]); err == nil {
-			e.proxy = p
+		p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()])
+		if err != nil {
+			return nil, err
 		}
+		e.proxy = p
 	}
-	return e.proxy
+	return e.proxy, nil
 }
 
 func firstNonEmpty(s ...string) string {
@@ -807,48 +946,89 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		return
 	}
 	need := map[string]bool{}
+	routed := map[string]bool{} // needed by a job that also reaches the proxy
 	for _, j := range jobs {
+		if j.VM != "" {
+			continue
+		}
 		for _, s := range j.Services {
 			need[s] = true
+			if needsRoute(j) {
+				routed[s] = true
+			}
 		}
 	}
 	if len(need) == 0 {
 		return
 	}
-	run := c.Run
-	if run == nil {
-		run = defaultCLI
+	e.svcErr = map[string]string{}
+	pass := e.servicePassword()
+	run := c.cli(map[string]string{servicePasswordVar: pass})
+	// try runs one CLI command and says what went wrong, in the runtime's own words.
+	try := func(args ...string) string {
+		var out bytes.Buffer
+		code, err := run(ctx, &out, c.Bin, args...)
+		if err == nil && code == 0 {
+			return ""
+		}
+		why := lastLine(e.masker.String(out.String()))
+		if why == "" {
+			why = fmt.Sprintf("exit %d", code)
+		}
+		return c.Bin + " " + args[0] + ": " + why
 	}
 	net := "lci-" + strings.ToLower(e.rec.ID)
-	if code, _ := run(ctx, io.Discard, c.Bin, "network", "create", "--internal", net); code != 0 {
+	if why := try(append(append([]string{"network", "create"}, Labels(e.rec.ID)...), "--internal", net)...); why != "" {
+		for s := range need {
+			e.svcErr[s] = why
+		}
 		return
 	}
 	e.network = net
-	pass := e.servicePassword()
+	if len(routed) > 0 {
+		if why := try(append(append([]string{"network", "create"}, Labels(e.rec.ID)...), net+"-reg")...); why != "" {
+			for s := range routed {
+				e.svcErr[s] = why
+			}
+		} else {
+			e.regNet = net + "-reg"
+		}
+	}
 	for s := range need {
 		svc, ok := e.cfg.Services[s]
 		if !ok {
 			svc = config.ServiceImages[s]
 		}
-		args := []string{"run", "-d", "--rm", "--name", net + "-svc-" + s, "--label", "local-ci.run=" + e.rec.ID, "--network", net, "--network-alias", s}
+		args := append([]string{"run", "-d", "--rm", "--name", net + "-svc-" + s}, Labels(e.rec.ID)...)
+		args = append(args, "--network", net, "--network-alias", s)
 		if svc.Tmpfs != "" {
 			args = append(args, "--tmpfs", svc.Tmpfs)
 		}
 		for _, kv := range sortedEnv(svc.Env) {
-			args = append(args, "-e", strings.ReplaceAll(kv, "$LOCAL_CI_SERVICE_PASSWORD", pass))
+			args = append(args, "-e", strings.ReplaceAll(kv, "$"+servicePasswordVar, pass))
 		}
 		args = append(args, svc.Image)
-		_, _ = run(ctx, io.Discard, c.Bin, args...)
+		if why := try(args...); why != "" {
+			e.svcErr[s] = why
+			continue
+		}
+		if routed[s] && e.regNet != "" {
+			if why := try("network", "connect", "--alias", s, e.regNet, net+"-svc-"+s); why != "" {
+				e.svcErr[s] = why
+			}
+		}
 	}
 	for s := range need {
 		probe, ok := readiness[s]
-		if !ok {
+		if !ok || e.svcErr[s] != "" {
 			continue
 		}
-		deadline := time.Now().Add(60 * time.Second)
+		e.svcErr[s] = fmt.Sprintf("not ready after %s", serviceReady)
+		deadline := time.Now().Add(serviceReady)
 		for time.Now().Before(deadline) && ctx.Err() == nil {
 			code, _ := run(ctx, io.Discard, c.Bin, append([]string{"exec", net + "-svc-" + s}, probe...)...)
 			if code == 0 {
+				delete(e.svcErr, s)
 				break
 			}
 			time.Sleep(time.Second)
@@ -856,23 +1036,40 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 }
 
+// servicePasswordVar is replaced in a service's env and set in the job's.
+const servicePasswordVar = "LOCAL_CI_SERVICE_PASSWORD"
+
+// serviceReady bounds how long a service may take to answer its probe.
+const serviceReady = 60 * time.Second
+
+// serviceProblem says why a service this job needs is not there, or "".
+func (e *engine) serviceProblem(j config.Job) string {
+	for _, s := range j.Services {
+		if why := e.svcErr[s]; why != "" {
+			return "service " + s + " did not start: " + why
+		}
+	}
+	return ""
+}
+
 func (e *engine) stopServices() {
 	c, ok := e.exec.(Container)
 	if !ok || e.network == "" {
 		return
 	}
-	run := c.Run
-	if run == nil {
-		run = defaultCLI
-	}
+	run := c.cli(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var out strings.Builder
 	_, _ = run(ctx, &out, c.Bin, "ps", "-q", "--filter", "label=local-ci.run="+e.rec.ID)
 	for _, id := range strings.Fields(out.String()) {
-		_, _ = run(ctx, io.Discard, c.Bin, "rm", "-f", id)
+		_, _ = run(ctx, io.Discard, c.Bin, "rm", "-f", "-v", id)
 	}
-	_, _ = run(ctx, io.Discard, c.Bin, "network", "rm", e.network)
+	for _, n := range []string{e.network, e.regNet} {
+		if n != "" {
+			_, _ = run(ctx, io.Discard, c.Bin, "network", "rm", n)
+		}
+	}
 }
 
 // ---------- verdict and output ----------

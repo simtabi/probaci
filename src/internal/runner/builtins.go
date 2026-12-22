@@ -3,13 +3,17 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,7 +74,7 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 
 func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	base := e.rec.BaseCommit
-	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base})
+	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base, Staged: e.opt.Staged})
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
 		return
@@ -145,15 +149,36 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 	}
 }
 
-func (e *engine) findOut(name string) string {
-	var hit string
-	_ = filepath.WalkDir(filepath.Join(e.runDir, "jobs"), func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && d.Name() == name && hit == "" {
-			hit = p
+// findOut lists the files of this name that jobs wrote, leaving out links and pipes.
+func (e *engine) findOut(name string) []string {
+	var hits []string
+	jobs := filepath.Join(e.runDir, "jobs")
+	_ = filepath.WalkDir(jobs, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == name && inside(p, jobs) {
+			hits = append(hits, p)
 		}
 		return nil
 	})
-	return hit
+	return hits
+}
+
+// maxOutput bounds a file a job wrote that the host reads whole.
+const maxOutput = 64 << 20
+
+// readOutput reads a file from a job, but only a regular one inside the run: a link
+// could name any file on this machine, and a pipe would never end.
+func (e *engine) readOutput(p string) ([]byte, error) {
+	if !inside(p, e.work, filepath.Join(e.runDir, "jobs")) {
+		return nil, os.ErrNotExist
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > maxOutput {
+		return nil, fmt.Errorf("%s is larger than %d MiB", filepath.Base(p), maxOutput>>20)
+	}
+	return os.ReadFile(p)
 }
 
 func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
@@ -162,22 +187,31 @@ func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
 		r.Reason = "no coverage threshold configured"
 		return
 	}
-	path := e.findOut(filepath.Base(c.Report))
-	if path == "" && c.Report != "" {
-		if p := filepath.Join(e.work, c.Report); fileExists(p) {
-			path = p
+	paths := e.findOut(filepath.Base(c.Report))
+	if len(paths) == 0 && c.Report != "" {
+		if p := filepath.Join(e.work, c.Report); inside(p, e.work) {
+			paths = []string{p}
 		}
 	}
-	if path == "" {
+	if len(paths) == 0 {
 		r.Status, r.Reason = report.StatusFail, "no coverage report found"
 		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced; the test job must run and write it", Next: "local-ci explain coverage"}}
 		return
 	}
-	pct, err := report.Coverage(path, c.Format)
-	if err != nil {
-		r.Status, r.Reason = report.StatusFail, err.Error()
-		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: err.Error()}}
-		return
+	// Several packages can each write one. The threshold holds for all, so the
+	// lowest is the answer.
+	pct, path := 0.0, ""
+	for _, p := range paths {
+		got, err := report.Coverage(p, c.Format)
+		if err != nil {
+			r.Status, r.Reason = report.StatusFail, err.Error()
+			r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: err.Error()}}
+			return
+		}
+		fmt.Fprintf(log, "%.2f%% in %s\n", got, p)
+		if path == "" || got < pct {
+			pct, path = got, p
+		}
 	}
 	r.Coverage = &pct
 	fmt.Fprintf(log, "coverage %.2f%% (min %.2f%%) from %s\n", pct, c.Min, path)
@@ -256,7 +290,7 @@ func builtinComponents(root string) []map[string]any {
 			b, _ := os.ReadFile(p)
 			if json.Unmarshal(b, &lock) == nil {
 				for k, v := range lock.Packages {
-					if name := strings.TrimPrefix(k[strings.LastIndex(k, "node_modules/")+1:], "node_modules/"); k != "" && v.Version != "" {
+					if name := npmName(k); k != "" && v.Version != "" {
 						add("pkg:npm/"+name+"@"+v.Version, name, v.Version, v.License)
 					}
 				}
@@ -289,6 +323,15 @@ func builtinComponents(root string) []map[string]any {
 	return out
 }
 
+// npmName is the package installed at a path in package-lock.json.
+func npmName(path string) string {
+	const dir = "node_modules/"
+	if i := strings.LastIndex(path, dir); i >= 0 {
+		return path[i+len(dir):]
+	}
+	return path
+}
+
 // deniedLicences are copyleft licences that oblige a network service or product
 // to publish source. A project that is itself AGPL can approve them.
 var deniedLicences = regexp.MustCompile(`(?i)\b(AGPL|SSPL|BUSL|Commons-Clause)`)
@@ -303,7 +346,15 @@ func (e *engine) license(r *report.JobResult, log *bytes.Buffer) {
 	if !found {
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", File: "LICENSE", Message: "the project has no LICENSE file", Next: "local-ci explain license"})
 	}
-	sbom := e.findOut("sbom.cdx.json")
+	// Only the SBOM job's own file counts; any job can write one of this name.
+	sbom := ""
+	for _, b := range e.results {
+		if b.Runner == "builtin" && b.OutDir != "" {
+			if p := filepath.Join(b.OutDir, "sbom.cdx.json"); fileExists(p) {
+				sbom = p
+			}
+		}
+	}
 	if sbom == "" {
 		fmt.Fprintln(log, "no SBOM in this run; dependency licences not checked")
 		return
@@ -321,8 +372,14 @@ func (e *engine) license(r *report.JobResult, log *bytes.Buffer) {
 			} `json:"licenses"`
 		} `json:"components"`
 	}
-	b, _ := os.ReadFile(sbom)
-	_ = json.Unmarshal(b, &doc)
+	b, err := e.readOutput(sbom)
+	if err == nil {
+		err = json.Unmarshal(b, &doc)
+	}
+	if err != nil {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", Message: "the SBOM cannot be read, so no dependency licence was checked: " + err.Error()})
+		return
+	}
 	checked := 0
 	for _, c := range doc.Components {
 		for _, l := range c.Licenses {
@@ -348,8 +405,7 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 		return
 	}
 	for _, ev := range e.proxy.Events("") {
-		job, _ := jobTokens.Load(ev.Job)
-		name, _ := job.(string)
+		name := e.tokenJob(ev.Job)
 		fmt.Fprintf(log, "%s %s allowed=%v paid=%v\n", name, ev.Host, ev.Allowed, ev.Paid)
 		if ev.Paid && e.cfg.AI.Egress != "warn" {
 			v := report.Violation{Rule: guard.RulePaidEgress, Message: fmt.Sprintf("job %s tried to reach paid API host %s", name, ev.Host)}
@@ -366,6 +422,59 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 	}
 }
 
+// goldens are the expectations, read before any job can rewrite them.
+type goldens struct {
+	want    map[string][]byte
+	schema  *jsonschema.Schema
+	rubric  Rubric
+	problem *report.Failure
+}
+
+func (e *engine) loadGoldens() *goldens {
+	g := e.cfg.AI.Goldens
+	gs := &goldens{want: map[string][]byte{}}
+	if g == nil {
+		return gs
+	}
+	bad := func(file, format string, a ...any) *goldens {
+		gs.problem = &report.Failure{File: file, Message: fmt.Sprintf(format, a...)}
+		return gs
+	}
+	if g.Schema != "" {
+		s, err := jsonschema.NewCompiler().Compile(filepath.Join(e.work, g.Schema))
+		if err != nil {
+			return bad(g.Schema, "schema does not compile: %v", err)
+		}
+		gs.schema = s
+	}
+	if g.Rubric != "" {
+		b, err := os.ReadFile(filepath.Join(e.work, g.Rubric))
+		if err == nil {
+			err = yaml.Unmarshal(b, &gs.rubric)
+		}
+		if err != nil {
+			return bad(g.Rubric, "rubric unreadable: %v", err)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(e.work, g.Expect, "*"))
+	for _, p := range files {
+		rel, _ := filepath.Rel(e.work, p)
+		// The rubric and the schema may sit beside the goldens.
+		if rel == filepath.Clean(g.Rubric) || rel == filepath.Clean(g.Schema) || !inside(p, e.work) {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return bad(filepath.ToSlash(rel), "golden unreadable: %v", err)
+		}
+		gs.want[filepath.Base(p)] = b
+	}
+	if len(gs.want) == 0 {
+		return bad(g.Expect, "no golden files found; an empty golden set checks nothing")
+	}
+	return gs
+}
+
 // golden compares structured outputs against expected files, validates them
 // against a JSON Schema, and scores them with a rubric. A test writes model
 // outputs to ai.goldens.outputs; this check judges them without calling a model.
@@ -375,61 +484,44 @@ func (e *engine) golden(r *report.JobResult, log *bytes.Buffer) {
 		r.Reason = "no goldens configured"
 		return
 	}
-	expDir := filepath.Join(e.work, g.Expect)
-	var schema *jsonschema.Schema
-	if g.Schema != "" {
-		c := jsonschema.NewCompiler()
-		s, err := c.Compile(filepath.Join(e.work, g.Schema))
-		if err != nil {
-			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Schema, Message: "schema does not compile: " + err.Error()})
-			return
-		}
-		schema = s
+	if e.golds == nil {
+		e.golds = e.loadGoldens()
 	}
-	var rubric Rubric
-	if g.Rubric != "" {
-		b, err := os.ReadFile(filepath.Join(e.work, g.Rubric))
-		if err == nil {
-			err = yaml.Unmarshal(b, &rubric)
-		}
-		if err != nil {
-			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Rubric, Message: "rubric unreadable: " + err.Error()})
-			return
-		}
-	}
-	exp, _ := filepath.Glob(filepath.Join(expDir, "*"))
-	if len(exp) == 0 {
-		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", File: g.Expect, Message: "no golden files found; an empty golden set checks nothing"})
+	if e.golds.problem != nil {
+		f := *e.golds.problem
+		f.Job, f.Check = r.Name, "golden"
+		r.Failures = append(r.Failures, f)
 		return
 	}
+	schema, rubric := e.golds.schema, e.golds.rubric
 	// Resolved against the golden names, not by directory name alone: every job
 	// is given a jobs/<slug>/out directory whether it writes anything or not, so
 	// searching for any directory called "out" matched whichever one sorted
 	// first -- usually an empty one belonging to an unrelated job -- and reported
 	// every output as "output not produced". Which job won that race depended on
 	// scheduling, so the failure came and went.
-	wanted := make([]string, len(exp))
-	for i, ef := range exp {
-		wanted[i] = filepath.Base(ef)
+	wanted := make([]string, 0, len(e.golds.want))
+	for name := range e.golds.want {
+		wanted = append(wanted, name)
 	}
+	sort.Strings(wanted)
 	outDir := filepath.Join(e.work, g.Outputs)
 	if !dirHasAny(outDir, wanted) {
 		if alt := e.findOutDir(g.Outputs, wanted); alt != "" {
 			outDir = alt
 		}
 	}
-	for _, ef := range exp {
-		name := filepath.Base(ef)
+	for _, name := range wanted {
 		of := filepath.Join(outDir, name)
 		r.Tests = append(r.Tests, report.TestCase{Name: "golden/" + name, Status: "pass"})
 		ti := len(r.Tests) - 1
-		got, err := os.ReadFile(of)
+		got, err := e.readOutput(of)
 		if err != nil {
 			r.Tests[ti].Status = "fail"
 			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "golden", Test: "golden/" + name, File: filepath.Join(g.Outputs, name), Message: "output not produced"})
 			continue
 		}
-		want, _ := os.ReadFile(ef)
+		want := e.golds.want[name]
 		if schema != nil && strings.HasSuffix(name, ".json") {
 			var v any
 			if err := json.Unmarshal(got, &v); err != nil {
@@ -487,11 +579,32 @@ func dirHasAny(dir string, names []string) bool {
 
 func normalize(b []byte) string {
 	var v any
-	if json.Unmarshal(b, &v) == nil {
-		out, _ := json.Marshal(v)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber() // a float64 cannot tell large whole numbers apart
+	if dec.Decode(&v) == nil && !dec.More() {
+		out, _ := json.Marshal(plainNumbers(v))
 		return string(out)
 	}
 	return strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n"))
+}
+
+// plainNumbers writes 1, 1.0 and 1e0 the same way, and keeps whole numbers exact.
+func plainNumbers(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k := range x {
+			x[k] = plainNumbers(x[k])
+		}
+	case []any:
+		for i := range x {
+			x[i] = plainNumbers(x[i])
+		}
+	case json.Number:
+		if f, err := x.Float64(); err == nil && strings.ContainsAny(string(x), ".eE") {
+			return json.Number(strconv.FormatFloat(f, 'f', -1, 64))
+		}
+	}
+	return v
 }
 
 func firstLineOf(s string) string {
@@ -548,7 +661,26 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 		r.Status, r.Reason = report.StatusSkipped, "ai.eval.enabled is false (a human sets it in .local-ci.yml)"
 		return
 	}
-	s, err := aiproxy.Start("127.0.0.1:0", aiproxy.Options{Mode: "live", Dir: filepath.Join(e.opt.Root, e.cfg.AI.Recordings, "eval"), MaxRequests: ev.MaxRequests, MaxUSD: ev.MaxUSD, PriceInPerM: ev.PricePerMTokIn, PriceOutPerM: ev.PricePerMTokOut})
+	// The script runs on this machine with live credentials, in a folder that every
+	// other job could write to.
+	now, err := checksums(e.work)
+	if err != nil {
+		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	var changed []string
+	for p, sum := range e.evalSums {
+		if now[p] != sum {
+			changed = append(changed, p)
+		}
+	}
+	if len(changed) > 0 {
+		sort.Strings(changed)
+		r.Status, r.Reason = report.StatusFail, "another job changed the project's files"
+		r.Failures = []report.Failure{{Job: r.Name, Check: "eval", File: changed[0], Message: fmt.Sprintf("a job of this run changed %d project file(s), first %s; the eval has live credentials and runs only the files under review", len(changed), changed[0])}}
+		return
+	}
+	s, err := aiproxy.Start("127.0.0.1:0", aiproxy.Options{Mode: "live", Token: token(), Dir: filepath.Join(out, "recordings"), MaxRequests: ev.MaxRequests, MaxUSD: ev.MaxUSD, PriceInPerM: ev.PricePerMTokIn, PriceOutPerM: ev.PricePerMTokOut})
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
 		return
@@ -596,6 +728,37 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "eval", Rule: "spend-cap", Message: "eval stopped: " + st.CapHit})
 		r.Status = report.StatusFail
 	}
+}
+
+// checksums identifies every file under dir by content, and links by their target.
+func checksums(dir string) (map[string]string, error) {
+	sums := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if d.Type()&os.ModeSymlink != 0 {
+			to, err := os.Readlink(p)
+			sums[rel] = "link " + to
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		sums[rel] = hex.EncodeToString(h.Sum(nil))
+		return nil
+	})
+	return sums, err
 }
 
 func fileExists(p string) bool {

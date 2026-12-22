@@ -31,6 +31,8 @@
     "guardrails": {"type": "array", "items": {"$ref": "#/$defs/violation"}},
     "flaky": {"type": "array", "items": {"type": "string"}},
     "omitted_failures": {"type": "integer", "minimum": 0},
+    "omitted_guardrails": {"type": "integer", "minimum": 0},
+    "omitted_flaky": {"type": "integer", "minimum": 0},
     "truncated": {"type": "boolean"},
     "record": {"type": "string", "description": "absolute path of record.json"},
     "logs": {"type": "array", "items": {"type": "string"}},

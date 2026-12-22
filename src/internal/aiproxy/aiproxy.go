@@ -15,6 +15,7 @@ package aiproxy
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -58,6 +59,9 @@ type Options struct {
 	PriceInPerM  float64
 	PriceOutPerM float64
 	Client       *http.Client
+	// Token, when set, is the first part of every path. In container mode the server
+	// is reachable from the local network, and only jobs know it.
+	Token string
 }
 
 // Stats summarises what the server did; it goes into the run record.
@@ -113,8 +117,12 @@ func (s *Server) Port() string {
 func (s *Server) Env(host string) map[string]string {
 	port := s.Port()
 	env := map[string]string{"LOCAL_CI_AI_MODE": s.opt.Mode}
+	prefix := ""
+	if s.opt.Token != "" {
+		prefix = "/" + s.opt.Token
+	}
 	for _, p := range Providers {
-		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + "/" + p.Name + p.Suffix
+		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + prefix + "/" + p.Name + p.Suffix
 	}
 	return env
 }
@@ -158,7 +166,16 @@ func canonical(body []byte) []byte {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
+	full := strings.TrimPrefix(r.URL.Path, "/")
+	if s.opt.Token != "" {
+		tok, rest, _ := strings.Cut(full, "/")
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.opt.Token)) != 1 {
+			fail(w, http.StatusForbidden, "local-ci ai proxy: use the base URL from the job's environment")
+			return
+		}
+		full = rest
+	}
+	parts := strings.SplitN(full, "/", 2)
 	var prov *Provider
 	for i := range Providers {
 		if Providers[i].Name == parts[0] {

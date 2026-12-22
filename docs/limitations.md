@@ -10,7 +10,7 @@ What local-ci cannot do yet, and what it would take.
 | The egress proxy is advisory for programs that ignore `HTTP(S)_PROXY` on a bridged container network; only `network: none` and the sandbox's internal network are hard boundaries | a per-run internal network with the proxy as the only gateway for `network: registry` jobs, as the sandbox launcher already does |
 | AI replay only works through base-URL variables; an SDK or client with a hard-coded URL bypasses it (the egress guard still blocks and fails the run) | a TLS-intercepting proxy with a per-run CA, or SDK-specific shims |
 | Local-model mode forwards OpenAI-compatible APIs only | request/response translation for the Anthropic and Gemini APIs |
-| GitHub workflow import ignores `if:` conditions, takes the first matrix value, and does not inline local composite actions or reusable workflows | an expression evaluator and recursive import |
+| GitHub workflow import does not evaluate `if:` conditions beyond `success()`, `failure()` and `always()`, takes the first matrix value, and does not inline local composite actions or reusable workflows; each is listed | an expression evaluator and recursive import |
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
@@ -22,6 +22,8 @@ What local-ci cannot do yet, and what it would take.
 | The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
 | Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
+| Git submodules are not part of a run; it says so when a project has them | copying each submodule at its recorded commit |
+| The `eval` job runs on this machine with live credentials; it refuses to start when another job changed the project, but its own script is trusted | running the eval in a container behind the same capped server |
 | macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |
 
 ---

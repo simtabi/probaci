@@ -246,9 +246,29 @@ func Show(dir, rev, path string) (string, bool) {
 // NameStatus maps each path changed relative to base, including working-tree
 // edits, to its status letter. Paths are relative to dir.
 func NameStatus(dir, base string) (map[string]string, error) {
+	res, err := nameStatus(dir, base)
+	if err != nil {
+		return nil, err
+	}
+	out, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range nulList(out) {
+		res[f] = "A"
+	}
+	return res, nil
+}
+
+// StagedStatus is NameStatus for what a commit would contain.
+func StagedStatus(dir, base string) (map[string]string, error) {
+	return nameStatus(dir, base, "--cached")
+}
+
+func nameStatus(dir, base string, opts ...string) (map[string]string, error) {
 	res := map[string]string{}
 	if base != "" {
-		out, err := Run(dir, "diff", "--relative", "--name-status", "--no-renames", "-z", base)
+		out, err := Run(dir, append(append([]string{"diff"}, opts...), "--relative", "--name-status", "--no-renames", "-z", base)...)
 		if err != nil {
 			return nil, err
 		}
@@ -257,13 +277,6 @@ func NameStatus(dir, base string) (map[string]string, error) {
 		for i := 0; i+1 < len(f); i += 2 {
 			res[f[i+1]] = f[i][:1]
 		}
-	}
-	out, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range nulList(out) {
-		res[f] = "A"
 	}
 	return res, nil
 }
@@ -303,6 +316,28 @@ func HooksPath(dir string) string {
 		return out
 	}
 	return filepath.Join(dir, ".git", "hooks")
+}
+
+// OwnsPath reports whether p is in the repository's work tree or git directory.
+func OwnsPath(dir, p string) bool {
+	common, _ := Run(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	for _, root := range []string{Toplevel(dir), common} {
+		if rel, err := filepath.Rel(resolve(root), resolve(p)); root != "" && err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolve follows links in the part of p that exists.
+func resolve(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	if parent := filepath.Dir(p); parent != p {
+		return filepath.Join(resolve(parent), filepath.Base(p))
+	}
+	return p
 }
 
 // GitDir returns the per-worktree git directory, used to key locks and run state.

@@ -184,6 +184,9 @@ func tarDir(dir string) (io.Reader, error) {
 	return &buf, nil
 }
 
+// maxEntry bounds one file copied back from a guest.
+const maxEntry = 1 << 30
+
 func untar(r io.Reader, dest string) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -219,8 +222,11 @@ func untar(r io.Reader, dest string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(f, io.LimitReader(tr, 1<<30))
+			n, err := io.Copy(f, io.LimitReader(tr, maxEntry))
 			f.Close()
+			if err == nil && n != h.Size {
+				err = fmt.Errorf("%s is %d bytes; the limit for one file is %d", h.Name, h.Size, int64(maxEntry))
+			}
 			if err != nil {
 				return err
 			}

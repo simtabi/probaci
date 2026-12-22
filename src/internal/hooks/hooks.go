@@ -94,8 +94,22 @@ func Install(root, manager string) (*Result, error) {
 		return res, nil
 	}
 	dir := gitx.HooksPath(root)
+	if !gitx.OwnsPath(root, dir) {
+		return nil, fmt.Errorf("git runs hooks from %s (core.hooksPath), which other repositories may share; set core.hooksPath for this repository, or add `local-ci run --tier pre-push` to that hook by hand", dir)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
+	}
+	// Checked for both before either is written, so a refusal changes nothing.
+	for name := range Scripts {
+		p := filepath.Join(dir, name)
+		b, err := os.ReadFile(p)
+		if err != nil || strings.Contains(string(b), Marker) {
+			continue
+		}
+		if _, err := os.Stat(p + ".pre-local-ci"); err == nil {
+			return nil, fmt.Errorf("%s was replaced after local-ci saved the earlier hook as %s.pre-local-ci; merge the two by hand, then install again", p, name)
+		}
 	}
 	for name, body := range Scripts {
 		p := filepath.Join(dir, name)
