@@ -3,9 +3,11 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,9 +87,23 @@ func TestToolsAreListedWithSchemas(t *testing.T) {
 			t.Errorf("tool %s missing", want)
 		}
 	}
-	b, _ := json.Marshal(res.Tools)
-	if strings.Contains(string(b), "guardrail") && strings.Contains(string(b), `"disable_guardrails"`) {
-		t.Fatal("no tool may accept a guardrail override")
+	// The whole input of every tool, so that nothing that relaxes a check, whatever
+	// it is called, can be added without changing this list.
+	want := map[string]string{
+		"detect": "path", "run": "changed_only committed jobs max_report_bytes only_failed path staged tier", "failures": "max_report_bytes path run_id",
+		"explain": "path topic", "status": "path", "doctor": "path",
+	}
+	for _, tool := range res.Tools {
+		b, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(b, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(slices.Sorted(maps.Keys(schema.Properties)), " "); got != want[tool.Name] {
+			t.Errorf("%s takes %q, want %q", tool.Name, got, want[tool.Name])
+		}
 	}
 }
 

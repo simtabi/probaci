@@ -29,18 +29,26 @@ Pin a version by checking out a tag before building. Binaries are published on t
 | Better secret scanning | gitleaks | runs beside the builtin scanner |
 | Full SBOM with licences | syft | otherwise a lockfile-derived SBOM |
 | Image scans | trivy | `image-scan` jobs |
+| CI files | actionlint, yamllint | `workflow-lint-*` and `yaml-lint` jobs |
+| Static security analysis | semgrep | `sast` jobs, with the project's own rules |
 
 `local-ci doctor` checks all of these and prints a fix for each.
 
 ## The image
 
-`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, shellcheck, shfmt). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
+`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, actionlint, shellcheck, shfmt, yamllint). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
 
 ```sh
 make -C ~/src/local-ci tools-image                     # CONTAINER=podman to build it with Podman
 ```
 
 A job that needs it before it exists stops with an environment error that prints that command. Configurations written before 2026-11-13 name `ghcr.io/simtabi/local-ci:tools`, which was never published; local-ci reads that name as `localhost/local-ci:tools`.
+
+To prove that container mode works on this machine, run the check. It builds the tools image, then runs two small projects that try what a job must not be able to do:
+
+```bash
+make -C ~/src/local-ci container-check               # CONTAINER=podman for Podman
+```
 
 The multi-arch build of every variant (`tools`, `go`, `node`, `python`, `php`, for linux/amd64 and linux/arm64) is `make image` (`docker buildx bake -f image/docker-bake.hcl`). No release publishes any of them.
 

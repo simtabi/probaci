@@ -25,7 +25,7 @@
     "exit_name": {"type": "string"},
     "selection": {
       "type": "object", "required": ["partial"],
-      "properties": {"jobs": {"type": "array", "items": {"type": "string"}}, "changed_only": {"type": "boolean"}, "only_failed": {"type": "boolean"}, "staged_only": {"type": "boolean"}, "partial": {"type": "boolean"}, "changed_files": {"type": "array", "items": {"type": "string"}}}
+      "properties": {"jobs": {"type": "array", "items": {"type": "string"}}, "changed_only": {"type": "boolean"}, "only_failed": {"type": "boolean"}, "staged_only": {"type": "boolean"}, "committed": {"type": "string"}, "partial": {"type": "boolean"}, "changed_files": {"type": "array", "items": {"type": "string"}}}
     },
     "host": {"type": "object", "properties": {"os": {"type": "string"}, "arch": {"type": "string"}, "runtime": {"type": "string"}}},
     "images": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -40,7 +40,7 @@
           "reason": {"type": "string"}, "runner": {"type": "string"}, "image": {"type": "string"}, "platform": {"type": "string"}, "emulated": {"type": "boolean"},
           "exit_code": {"type": "integer"}, "attempts": {"type": "integer"}, "duration_ms": {"type": "integer"},
           "log_path": {"type": "string"}, "out_dir": {"type": "string"},
-          "failures": {"type": "array"}, "tests": {"type": "array"}, "flaky_tests": {"type": "array", "items": {"type": "string"}}, "coverage": {"type": "number"}
+          "failures": {"type": "array"}, "tests": {"type": "array"}, "flaky_tests": {"type": "array", "items": {"type": "string"}}, "warnings": {"type": "array", "items": {"type": "string"}}, "coverage": {"type": "number"}
         }
       }
     },

@@ -1,0 +1,7 @@
+{{define "content"}}
+{{template "header" "Third-party licences"}}
+<div class="page-body"><div class="container-xl">
+<p class="text-secondary">These pages use Tabler and what it builds on. All of it is in this program, under the MIT licence.</p>
+{{range .Data}}<section class="card mb-3" aria-label="{{.Name}}"><div class="card-header"><h2 class="card-title">{{.Name}}</h2></div><pre class="log mb-0" tabindex="0">{{.Text}}</pre></section>{{end}}
+</div></div>
+{{end}}

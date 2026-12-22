@@ -102,7 +102,7 @@ func TestScan(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, n), []byte(c), 0o644)
 		names = append(names, n)
 	}
-	found, scanned := secrets.Scan(dir, names)
+	found, scanned, _ := secrets.Scan(dir, names)
 	if scanned != len(files) {
 		t.Fatalf("scanned %d of %d", scanned, len(files))
 	}

@@ -1,0 +1,389 @@
+package web
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/app"
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/doctor"
+	"github.com/simtabi/local-ci/src/internal/notices"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/store"
+)
+
+const (
+	maxListed = 100
+	maxShown  = 1 << 20 // the end of a log a page shows
+	keepAlive = 15 * time.Second
+)
+
+var tiers = []string{"pre-commit", "pre-push", "full"}
+
+// picker is the project a page is about, of those the server was started with.
+type picker struct {
+	Projects []string
+	Index    int
+	Root     string
+}
+
+// project reads the project number from a form or an address. A path is never
+// taken from the browser.
+func (s *Server) project(r *http.Request) (picker, bool) {
+	p := picker{Projects: s.opts.Projects}
+	if v := r.FormValue("project"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n >= len(p.Projects) {
+			return p, false
+		}
+		p.Index = n
+	}
+	p.Root = p.Projects[p.Index]
+	return p, true
+}
+
+func (s *Server) noProject(w http.ResponseWriter, r *http.Request) {
+	s.fail(w, r, http.StatusNotFound, "No such project", "This server was not started with that project.")
+}
+
+type overviewData struct {
+	picker
+	Config string
+	Err    string
+	Jobs   []config.Job
+	Tiers  []string
+	Last   *report.Record
+	Recent []listed
+}
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.project(r)
+	if !ok {
+		s.noProject(w, r)
+		return
+	}
+	d := overviewData{picker: p, Config: filepath.Join(p.Root, config.FileName), Tiers: tiers}
+	if cfg, _, err := app.Load(p.Root); err != nil {
+		d.Err = report.Plain(err.Error())
+	} else {
+		d.Jobs = cfg.Jobs
+	}
+	if last, err := app.LastRecord(p.Root, ""); err == nil {
+		d.Last = last
+	}
+	d.Recent = s.list([]string{p.Root}, 5)
+	s.page(w, r, http.StatusOK, "overview", "overview", "Overview", d)
+}
+
+// start begins a run of what the form names: a project by number, a tier, jobs
+// that are in its config, and two switches.
+func (s *Server) start(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.project(r)
+	if !ok {
+		s.noProject(w, r)
+		return
+	}
+	cfg, _, err := app.Load(p.Root)
+	if err != nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, "The configuration cannot be used", err.Error())
+		return
+	}
+	in := app.RunInput{Path: p.Root, Tier: r.PostFormValue("tier"), OnlyFailed: r.PostFormValue("only_failed") != "", Committed: r.PostFormValue("committed") != ""}
+	if !slices.Contains(tiers, in.Tier) {
+		s.fail(w, r, http.StatusBadRequest, "No such tier", "Choose pre-commit, pre-push or full.")
+		return
+	}
+	for _, name := range r.PostForm["job"] {
+		if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return j.Name == name }) {
+			// Leaving it out could turn a partial run into a whole one.
+			s.fail(w, r, http.StatusBadRequest, "No such job", "The configuration has changed. Reload the page and choose again.")
+			return
+		}
+		in.Jobs = append(in.Jobs, name)
+	}
+	if err := s.live.start(s.ctx, p.Root, in); errors.Is(err, errBusy) {
+		s.failLink(w, r, http.StatusConflict, "A run is in progress", "One run goes at a time. Wait for it, or cancel it.", "/runs/current", "Open the run")
+		return
+	}
+	http.Redirect(w, r, "/runs/current", http.StatusSeeOther)
+}
+
+func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
+	s.live.stop()
+	http.Redirect(w, r, "/runs/current", http.StatusSeeOther)
+}
+
+func (s *Server) stopServer(w http.ResponseWriter, r *http.Request) {
+	s.page(w, r, http.StatusOK, "error", "", "Stopped", failure{Status: http.StatusOK, Heading: "local-ci serve has stopped", Text: "You can close this tab. Run local-ci serve to open the pages again."})
+	s.cancel()
+}
+
+// current shows the run in progress, and leads to its record once it is written.
+func (s *Server) current(w http.ResponseWriter, r *http.Request) {
+	run, _, ok := s.live.get(0)
+	switch {
+	case !ok:
+		s.fail(w, r, http.StatusNotFound, "No run", "Nothing was started from here yet.")
+	case !run.Running() && run.RunID != "":
+		http.Redirect(w, r, "/runs/"+run.RunID, http.StatusSeeOther)
+	default:
+		s.page(w, r, http.StatusOK, "current", "runs", "Run in progress", run)
+	}
+}
+
+// events streams the run in progress: its jobs, its output after the line the
+// browser has, and the end.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	after, _ := strconv.Atoi(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
+	run, changed, ok := s.live.get(after)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	send := func(event string, id int, data any) {
+		b, _ := json.Marshal(data) // plain structs: cannot fail
+		if id > 0 {
+			fmt.Fprintf(w, "id: %d\n", id)
+		}
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+	}
+	started := run.Started
+	sent := map[string]liveJob{}
+	tick := time.NewTicker(keepAlive)
+	defer tick.Stop()
+	for {
+		for i, j := range run.Jobs {
+			if sent[j.Job] != j {
+				sent[j.Job] = j
+				send("job", 0, map[string]any{"index": i, "job": j.Job, "status": j.Status, "reason": j.Reason, "class": badge(j.Status)})
+			}
+		}
+		for _, l := range run.Lines {
+			send("line", l.Seq, l)
+			after = l.Seq
+		}
+		if !run.Running() || !run.Started.Equal(started) {
+			send("done", 0, map[string]any{})
+			_ = rc.Flush()
+			return
+		}
+		if rc.Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changed:
+		case <-tick.C:
+			fmt.Fprint(w, ": still here\n\n")
+		}
+		run, changed, _ = s.live.get(after)
+	}
+}
+
+// listed is a finished run as the lists show it.
+type listed struct {
+	Project string
+	Record  *report.Record
+	Failed  int
+}
+
+// list reads the newest records of the projects.
+func (s *Server) list(roots []string, limit int) []listed {
+	type ref struct{ root, id string }
+	var refs []ref
+	for _, root := range roots {
+		for _, id := range store.New(root).Runs() {
+			refs = append(refs, ref{root, id})
+		}
+	}
+	slices.SortFunc(refs, func(a, b ref) int { return strings.Compare(b.id, a.id) }) // IDs begin with the time
+	var out []listed
+	for _, f := range refs {
+		if len(out) == limit {
+			break
+		}
+		rec, err := app.LastRecord(f.root, f.id)
+		if err != nil {
+			continue // still running, or ended before it had a record
+		}
+		one := listed{Project: f.root, Record: rec}
+		one.Record.ID = f.id // the folder's name, whatever the file says
+		for _, j := range rec.Jobs {
+			if badge(j.Status) == "badge-bad" {
+				one.Failed++
+			}
+		}
+		out = append(out, one)
+	}
+	return out
+}
+
+func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
+	s.page(w, r, http.StatusOK, "runs", "runs", "Runs", s.list(s.opts.Projects, maxListed))
+}
+
+// find looks a run up in the projects' stores. The ID has to be one a store lists,
+// so it cannot name a path.
+func (s *Server) find(w http.ResponseWriter, r *http.Request) (string, *report.Record, bool) {
+	id := r.PathValue("id")
+	for _, root := range s.opts.Projects {
+		if slices.Contains(store.New(root).Runs(), id) {
+			if rec, err := app.LastRecord(root, id); err == nil {
+				rec.ID = id
+				return root, rec, true
+			}
+		}
+	}
+	s.fail(w, r, http.StatusNotFound, "No such run", "There is no record of this run. `local-ci clean` removes old ones.")
+	return "", nil, false
+}
+
+type runData struct {
+	Project string
+	*report.Record
+	Verified error
+}
+
+func (s *Server) run(w http.ResponseWriter, r *http.Request) {
+	if root, rec, ok := s.find(w, r); ok {
+		s.page(w, r, http.StatusOK, "run", "runs", "Run "+rec.ID, runData{root, rec, report.Verify(*rec)})
+	}
+}
+
+func (s *Server) record(w http.ResponseWriter, r *http.Request) {
+	root, rec, ok := s.find(w, r)
+	if !ok {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(store.New(root).RunDir(rec.ID), "record.json"))
+	if err != nil {
+		s.fail(w, r, http.StatusNotFound, "No such run", "The record is gone.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="local-ci-record.json"`)
+	_, _ = w.Write(b)
+}
+
+type logData struct {
+	RunID, Job, Text string
+	Cut              bool
+}
+
+func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
+	root, rec, ok := s.find(w, r)
+	if !ok {
+		return
+	}
+	name := r.URL.Query().Get("job")
+	i := slices.IndexFunc(rec.Jobs, func(j report.JobResult) bool { return j.Name == name })
+	if i < 0 {
+		s.fail(w, r, http.StatusNotFound, "No such job", "The run has no job of that name.")
+		return
+	}
+	b, cut, err := readLog(store.New(root).RunDir(rec.ID), rec.Jobs[i].LogPath)
+	if err != nil {
+		s.failLink(w, r, http.StatusNotFound, "No log", "This job left no log, or `local-ci clean` removed it.", "/runs/"+rec.ID, "Back to the run")
+		return
+	}
+	s.page(w, r, http.StatusOK, "log", "runs", "Log of "+report.Plain(name), logData{rec.ID, name, report.Plain(string(b)), cut})
+}
+
+// readLog returns the end of a job's log. The path comes from a record, which a
+// repository could ship with any path in it, so only a file inside the run's own
+// folder is opened, and a link out of it is not followed.
+func readLog(runDir, path string) ([]byte, bool, error) {
+	rel, err := filepath.Rel(runDir, path)
+	if err != nil {
+		return nil, false, err
+	}
+	root, err := os.OpenRoot(runDir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	if fi, err := root.Lstat(rel); err != nil || !fi.Mode().IsRegular() {
+		return nil, false, cmp.Or(err, fs.ErrInvalid)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	cut := fi.Size() > maxShown
+	if cut {
+		if _, err := f.Seek(-maxShown, io.SeekEnd); err != nil {
+			return nil, false, err
+		}
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxShown))
+	return b, cut, err
+}
+
+type configData struct {
+	picker
+	Shown *app.ShownConfig
+	Err   string
+}
+
+func (s *Server) config(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.project(r)
+	if !ok {
+		s.noProject(w, r)
+		return
+	}
+	d := configData{picker: p}
+	shown, err := app.ShowConfig(p.Root)
+	if err != nil {
+		d.Err = report.Plain(err.Error())
+	}
+	d.Shown = shown
+	s.page(w, r, http.StatusOK, "config", "config", "Configuration", d)
+}
+
+type environmentData struct {
+	picker
+	doctor.Report
+}
+
+func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.project(r)
+	if !ok {
+		s.noProject(w, r)
+		return
+	}
+	s.page(w, r, http.StatusOK, "environment", "environment", "Environment", environmentData{p, app.Doctor(app.DoctorInput{Path: p.Root})})
+}
+
+type license struct{ Name, Text string }
+
+func (s *Server) licenses(w http.ResponseWriter, r *http.Request) {
+	var out []license
+	for name, a := range s.assets {
+		if file, ok := strings.CutPrefix(name, "vendor/LICENSES/"); ok {
+			out = append(out, license{strings.TrimSuffix(file, ".txt"), string(a.body)})
+		}
+	}
+	out = append(out, license{"Go modules and standard library", notices.Text})
+	slices.SortFunc(out, func(a, b license) int { return strings.Compare(a.Name, b.Name) })
+	s.page(w, r, http.StatusOK, "licenses", "", "Third-party licences", out)
+}

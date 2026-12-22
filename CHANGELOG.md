@@ -8,17 +8,185 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.
+  Jobs used to share one folder, so one could rewrite a script that a later one ran. **A job that read
+  files another job left in the project must use `$LOCAL_CI_OUT` or build them itself**, or the project
+  sets `runner.workspace: shared`, which needs an approval.
+- **Reports must be written by the run.** A committed `junit`, `sarif` or coverage report, or a committed
+  golden output, used to count when no job wrote one. A test report that lists no tests is a warning.
+- **`ai.egress: block` no longer fails the run**, as its documentation always said, and `warn` now adds a
+  warning. The paid call is refused under every setting.
+- **A refused paid call is reported even when the config has no `egress` job.** The check is added by itself.
+- **AI recordings cover the query string**, so `?alt=sse` and a plain call no longer share an answer.
+  **A recording of a call with a query must be made again.** Failed calls are no longer recorded.
+- **Anthropic prompt-cache tokens count towards the eval's spend cap.**
+- **More weakenings are reported.** Skip, focus and lint-disable markers in more spellings (`t.Skipf`,
+  Playwright's `test.describe`, the `.each` forms, a Rust ignore with a reason, comments without a space);
+  every threshold on a line and every one of a name, not the first or last; and an `allow-secret` marker
+  beside a credential in text files, docs and `testdata/`.
+- **`run --staged` and `--committed` take `.local-ci.yml` from git's index or commit**, and the guardrails
+  and the list of changed files come from there too. Other version-control systems still use the file on disk. A config edited only on disk used to choose the jobs.
+- **A file moved to another package affects the one it left** in `--changed-only` and `pre-commit`.
+- **A commit that only deletes files runs the jobs those files belong to** in `pre-commit`.
+- **`--only-failed` runs jobs that were skipped in the last run**, which never passed.
+- **The secret scan reads lock files and files up to 64 MB**, and its log names what it did not read.
+- **The `eval` script runs in a copy of the reviewed files.** Files that other jobs added, installed
+  packages too, are not there. **An eval that used another job's install must install for itself.**
+
+- **Guardrails run on every run**, whether or not the config declares the `guardrails` job. Removing
+  the job, or dropping a tier from it, used to turn off every rule. **A project without the job starts
+  getting the checks.**
+- **A change can no longer choose what it is compared with or relax its own rules.** The `guardrails`
+  settings come from the commit the change forked from, and `base_branch` from the default branch's
+  config, so a change to them takes effect after it merges. Unpushed commits on the base branch are now
+  compared with origin's copy.
+- **`pre-push` and `full` exit 4 when guardrails have no base to compare with**: outside git, before the
+  first commit, or when the base branch is missing. They used to pass without checking anything.
+  `pre-commit` reports the job as `not checked`. If your base branch is not `main`, set
+  `guardrails.base_branch`; `init` now writes the default branch's name.
+- **Any change to `.local-ci.yml` that is not known to be harmless or stricter is now `config-weakened`.**
+  Only a fixed list used to be reported, so `env: {GOFLAGS: "-run=NONE"}`, another `dir`, image or
+  `install`, a `*` registry allowlist or a 9-hour budget passed. **New image versions and similar edits
+  now need an approval**; `docs/guardrails.md` lists what does not.
+- **Removing a threshold is `threshold-lowered`**, as lowering it already was.
+- **Generated jobs name the program they start as `tool`** (`npx`, `uv`), or none for `vendor/bin`.
+  They named the linter, which is installed inside the project and never on `PATH`, so the job always
+  stopped with "tool not found". **In a config generated earlier, correct or delete those `tool:` lines.**
+- **`status post` accepts only a record signed by this machine's key.** An edited record with its
+  signature removed used to be accepted. `verify` now reports `signed_by_this_machine`.
+- **The pre-push hook refuses a push of anything but the checked-out commit in a clean tree.** Run
+  `local-ci hooks install` again to get this. A `lefthook.yml` you wrote by hand needs
+  `use_stdin: true` and `local-ci hook git pre-push` before the tier.
+- **A tracked file marked `assume-unchanged` or `skip-worktree` is now a `hidden-edit` violation**
+  (exit 5) and makes the run dirty. Git hides edits to such a file, so a run could pass on content
+  that was in no commit. If you use either flag on purpose, clear it with
+  `git update-index --no-assume-unchanged --no-skip-worktree <file>`, or have a person approve it.
+  Files that a sparse checkout leaves out do not count.
+- **`$LOCAL_CI_OUT` reaches a job only as an environment variable.** Its value used to be pasted into
+  the script, so a project path with a space lost the output or overwrote a neighbouring file, a path
+  with shell characters ran as shell, and VM jobs wrote to a path that exists only on the host.
+  **Inside single quotes the variable is no longer expanded**; use double quotes. Generated configs
+  now quote it.
+- **A declared `junit` or `sarif` path that is a link out of the run, or not a regular file, is not
+  read.** A named pipe there used to hang the run.
+- **The eval spend cap stops an eval whose cost it cannot read.** A successful paid answer with no
+  token usage, or a call the client cancelled, used to count as free. For an OpenAI chat stream, send
+  `stream_options.include_usage`. With `max_usd` set, paid calls now go one at a time.
+- **An approval committed by an agent identity no longer counts, even when it names a person as the
+  author.** The committer is checked as well as the author.
+- **A blank `install`, `extra_skip_markers` or `extra_lint_disables` value is a config error** (exit 3).
+  Each used to crash the run.
+- **`run --changed-only` exits 4 when git cannot list the changed files**, for example outside a git
+  repository. It used to skip every job and could pass.
+- The Go toolchain is 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
 - **A job's `dir` must stay inside the project, and no image may start with `-`.** `dir` went into
   `filepath.Join(snapshot, dir)` unchecked, so `dir: ../other` or `dir: /etc` ran the job outside
   the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
   a flag (`--privileged`). Both are now config errors, exit 3. **A config that relied on either stops
   loading.**
+- **A tier with no jobs is a config error** (exit 3). It used to run only the guardrails and pass.
+- **A job that declares `junit` or `sarif` fails when the report is missing or unreadable**, even if its
+  command exited 0. **A job whose report path was wrong all along starts failing; correct the path.**
+- **`run --staged` judges the index in the guardrails too**, not the work tree. An approval covers a
+  staged file only while it is the same as the one on disk.
+- **Coverage takes the lowest of several reports**, so one package no longer stands for a monorepo.
+- **`network: open` jobs go through the egress proxy**, which lets every host through except paid APIs.
+- **The container's root filesystem is read-only.** Jobs write to `/work`, `/out`, `/cache` and `/tmp`.
+  **A job that installs into the image while it runs must do it in an image instead.**
+- **Each project has its own dependency cache**, so one project's job cannot change what another
+  installs. The first run after this downloads everything again.
+- **`clean --caches` honours `LOCAL_CI_CACHE_DIR`** and removes only `local-ci-projects` inside it.
+- **`clean` leaves runs, containers and networks that are still in use**, other users' containers, and
+  the runs that test counts are compared with.
+- **`hooks install` refuses a hooks folder outside the repository** (a global `core.hooksPath`), and a
+  second install over a hook that was put back by hand; it used to overwrite the saved original.
+- **The agent stop hook blocks when `.local-ci.yml` no longer loads or was deleted.** It used to let
+  the agent finish.
+- **The eval refuses to run when another job of the run changed the project's files**, because it has
+  live credentials. Its recordings go to the run's folder, not to the checkout.
+- **`init` generates different commands for pip and pipenv** (a virtualenv in the project), ESLint
+  (no `unix` formatter), and `dotnet` audits, which now fail when a package is vulnerable. Existing
+  configs keep their commands.
 - **Job defaults use the tools image's pins:** node:26, python:3.15 and php:8.5 (from Dependabot #3)
   in place of node:24, python:3.13 and php:8.4. A test fails when `image/Dockerfile`'s stages
   disagree with `src/internal/config/images.go`.
 
 ### Fixed
 
+- The generated Poetry install keeps its virtualenv in the project, so jobs in containers find it.
+- After a private key header in a log, paths and test names no longer keep hiding the lines that follow.
+- An AI recording made in container mode held the run's token in place of the provider's name, and the
+  query of a call, where Gemini takes its key, was dropped before it reached the provider.
+- A process that a job left behind and that keeps printing no longer holds the job past its timeout.
+- Text that built-in checks quote from commits and files is masked in reports, events and logs; a secret
+  split by a colour code and the lines of a private key are masked in logs.
+- `commitlint` says it checked nothing when the configuration turns on no rule it reads, and no longer
+  passes every `revert:` subject. `config show --json` no longer fails on a URL with a password.
+- `remote logs` reads every page of runs and jobs. `run --committed` exports a sparse checkout whole and
+  ignores a `GIT_DIR` set by another repository's hook. `tui` closes when a signal ends the run.
+- `init` lists a workflow secret inside single quotes, which a shell does not fill in.
+- **The end of a job's output is no longer lost on the host runner.** Two seconds after the job's
+  process ended, whatever had not been read was dropped, so a long log on a busy machine could miss
+  the lines that say what failed. Output is now read for as long as it keeps coming.
+- **`run --tier pre-commit` works in a folder that is not a git repository.** It asked git what changed and
+  exited 4. It now runs every job of the tier there; `--changed-only` still exits 4.
+- **An imported workflow job sees `GITHUB_ACTIONS`, `GITHUB_JOB` and `GITHUB_WORKFLOW`** when its steps use them.
+- **A misspelt subcommand (`local-ci config nope`) exits 2.** It printed the help and exited 0.
+- **The first commit of a repository is checked.** `pre-commit` and `--changed-only` did not count staged
+  files as changed before there was a commit, so every job was skipped and the run passed.
+- **An imported GitHub workflow does what the workflow does.** Each step gets its own shell, `env`,
+  `working-directory` and `continue-on-error`; `GITHUB_ENV`, `GITHUB_PATH` and `GITHUB_OUTPUT` work; the
+  first matrix value is filled in; and one job that cannot be read no longer drops the whole file.
+  Whatever is lost is listed.
+- **Declared secrets and the service password stay off command lines**, where other users could read
+  them. GitLab tokens, JSON web tokens, bearer tokens and passwords in URLs are masked too.
+- **A service that does not start is an environment error (exit 4) with the runtime's own words**, not
+  a failed test. A job with both `services` and `network: registry` now reaches both.
+- **A background process no longer hangs a host job, or outlives it.**
+- **VM jobs:** one job at a time per VM, `install:` runs in the guest, a guest that is still starting is
+  waited for, a lost SSH connection is an environment error, and `vagrant ssh` runs beside its
+  Vagrantfile. A snapshot must match its whole name.
+- **Locks are held by the operating system**, so a killed run no longer blocks installs, and waiting for
+  one stops when the run is cancelled.
+- **The AI server accepts only this run's jobs.** In container mode it listens on the local network.
+- Goldens are read before any job runs, may sit beside their rubric, and tell large whole numbers apart.
+- Jobs whose names differ only in punctuation or case no longer share a log or a container name.
+- `failures --run` and the MCP `failures` tool refuse a run ID that is a path.
+- The licence check reads the SBOM job's own file and fails when it cannot be read.
+- `--json` prints one document for flag errors, `remote workflow` and `status post --if-configured`.
+- `doctor` checks the runtime the config names, and a stopped one only warns under host isolation.
+- The generated GitHub workflow finds a secret in a diff that also deletes a file, accepts a weakening
+  a person approved, and quotes the values it takes from the config.
+- Setup errors in `init` exit 3 or 4, not 70. The compact report's size limit covers guardrails.
+- **The builtin secret scan read no files in a full run** once `.local-ci/runs/` was in `.gitignore`,
+  which `init` adds. It now reads the snapshot. **A project without gitleaks may see findings for the
+  first time.**
+- **A project in a subdirectory of its repository** is now checked properly: guardrails compared paths
+  from the repository's top with paths from the project, so config changes and added skip markers
+  passed; `--staged` ran jobs in the wrong layout; its own run state made every run dirty.
+- **File names outside ASCII** no longer escape the guardrails, `--changed-only` and the secret scan.
+- **Declared secrets are masked in JUnit and SARIF reports, test names, timed-out jobs and the files a
+  job leaves in `$LOCAL_CI_OUT`**, including each line of a multi-line secret and its XML and JSON
+  escaped forms. They used to reach the record and the reports.
+- **Eval caps hold** for streamed and compressed answers, for Gemini's usage format, and for parallel
+  requests: 20 at once used to pass a cap of 2. Compressed answers are also recorded as text.
+- **Approvals are read from the commit, not from disk**, so an edit hidden from git cannot forge one.
+- **An approval on a branch works.** The documented entry, which names a path, was itself reported as
+  `ignore-widened`, and approvals for `test-count-dropped` and `tests-not-executed` never applied.
+- **The diff rules see what git can be told to hide:** files with a `-diff` or `textconv` attribute,
+  lines starting with `++` or `--`, new text files over 2 MiB, and commits swapped with `git replace`.
+- **A container job with `network: registry` reaches the AI replay server.** The egress proxy refused its
+  address, so recorded tests failed in containers. Only that address on the host is let through.
+- **So does a job with `network: none` or `services`,** through a relay container that adds no route: the
+  job reaches the replay server and still nothing else. It needs a tools image built from this version.
+- **`bin/local-ci-sandbox` starts.** It exited with 141 and no message before creating anything. It also
+  works with the bash 3.2 that macOS ships, and removes its proxy container and network when the
+  session ends.
+- Several first runs at once now share one signing key, and a signing key that cannot be read is reported
+  instead of silently leaving records unsigned.
+- Several MCP runs at once no longer race on shared caches.
+- A record no longer says clean when the tree changed while it was being copied, or when `git status`
+  failed.
 - `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy
   race fixed in #5 passed every plain run. The `test` job in `.local-ci.yml` runs under `-race`
   too, so `local-ci run` and CI catch the same races; that edit carries a person's approval in
@@ -95,6 +263,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The import of a GitHub workflow says so when a job downloads files that another job uploaded.
+- `run --dry-run` lists the jobs, commands, images and networks of a run without running anything.
+- `licenses` prints the licences of the software inside the binary. The archives carry the same file.
+- An `audit` job for Maven projects, and for Gradle ones with a `gradle.lockfile`, using trivy.
+- `make container-check` proves container mode against a real Docker or Podman.
+- **`serve`, a web UI in the binary.** Start a run, watch it, and read earlier runs, the configuration and
+  the environment checks, for one project or several. It listens on this machine only, signs in one browser
+  with a link that works once, and never takes a command or a path from the browser. `--read-only` only
+  shows. Built with Tabler 1.8.5, embedded, so it needs nothing from the network. See `docs/tools/web-ui.md`.
+- **`tui`** runs a tier and follows it full screen in a terminal, with each job's output, and ends with the
+  same report, exit code and record as `run`.
+- **`run --committed`** tests the last commit instead of the files on disk, in git, Mercurial, Subversion,
+  Fossil, Bazaar and Sapling checkouts. The record says which revision. `detect --json` names the system under `vcs`.
+- **`run` takes several projects.** Each keeps its own config and record; the exit code is the most serious one and
+  `--json` prints one document. `--parallel-repos` runs them side by side. One path gives the same report as before.
+- **`config migrate`** writes `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml` and
+  lists every setting it could not carry over.
+- **`remote logs`** prints the end of each failed GitHub job's log, with secrets masked and control characters removed.
+- A checkout of another version-control system can pass a tier. The guardrails job is skipped there with a warning;
+  before, it stopped the tier with exit 4.
+- **`config path`, `config show` and `config validate`.** `show` prints the configuration a run uses, defaults
+  included, with the hash its record carries; `validate` exits 3 on a bad file.
+- **CI files are found and checked for 12 platforms.** `detect --json` lists them under `ci_platforms`. `init`
+  adds a `workflow-lint-<platform>` job: actionlint for GitHub, Gitea and Forgejo; YAML syntax only for
+  GitLab, CircleCI, Drone, Woodpecker, Travis, Azure, Bitbucket and Buildkite. A Jenkinsfile is only detected.
+- **`versions`**, a builtin that warns when a workflow sets up another language version than `go.mod`, `.nvmrc`,
+  `composer.json` and the like name. It never fails a run.
+- **`commitlint`**, a builtin that checks every commit since the base branch, without Node. `init` adds it only
+  where the project has a commitlint configuration. A configuration written as code is not run.
+- **`yaml-lint` and `sast` jobs** where the project has a yamllint configuration or its own Semgrep rules.
+  local-ci ships no Semgrep rules. `sast` is a new job kind.
+- **Reports have `warnings`**, which are worth reading and never fail a run.
+- The tools image has actionlint 1.7.12 and yamllint. **Rebuild it (`make tools-image`) to use the new jobs.**
+- The configuration files of yamllint, Semgrep, commitlint and actionlint are protected, and `nosemgrep` and
+  yamllint disable comments count as lint suppressions.
+- **A job never runs as root.** When local-ci itself is root, container jobs run as uid 10001 and get
+  ownership of their own folders.
 - `local-ci vm incus find` and `local-ci vm incus setup`: find a VMPal Linux VM to serve as a remote
   Incus and Docker engine, rank the running ones (Incus initialised, Docker, SSH, an `incus` name;
   a tie asks for `--vm`), and set the chosen one up as root through `vmpal exec --admin`, which needs

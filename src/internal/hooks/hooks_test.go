@@ -57,3 +57,39 @@ func TestLefthook(t *testing.T) {
 		t.Fatal("an existing lefthook.yml must not be overwritten")
 	}
 }
+
+func TestInstallRefusesASharedHooksFolder(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"a": "1"})
+	shared := t.TempDir()
+	testutil.Git(t, dir, "config", "core.hooksPath", shared)
+	if _, err := hooks.Install(dir, "git"); err == nil || !strings.Contains(err.Error(), shared) {
+		t.Errorf("got %v", err)
+	}
+	if left, _ := os.ReadDir(shared); len(left) != 0 {
+		t.Errorf("wrote %v", left)
+	}
+	testutil.Git(t, dir, "config", "core.hooksPath", ".githooks")
+	if _, err := hooks.Install(dir, "git"); err != nil {
+		t.Errorf("a folder of the project's own: %v", err)
+	}
+}
+
+func TestASecondInstallKeepsTheFirstSavedHook(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"a": "1"})
+	p := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	for i, body := range []string{"#!/bin/sh\necho one\n", "#!/bin/sh\necho two\n"} {
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hooks.Install(dir, "git"); (err != nil) != (i == 1) {
+			t.Fatalf("install %d: %v", i+1, err)
+		}
+	}
+	saved, _ := os.ReadFile(p + ".pre-local-ci")
+	now, _ := os.ReadFile(p)
+	if !strings.Contains(string(saved), "one") || !strings.Contains(string(now), "two") {
+		t.Errorf("saved %q, current %q", saved, now)
+	}
+}

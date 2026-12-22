@@ -28,6 +28,10 @@ type Policy struct {
 	Allow     []string // registry allowlist; "*" allows everything (network: open)
 	Paid      []string // paid API hosts; always recorded
 	AllowPaid bool     // true only inside an enabled eval job
+	// Local maps a host:port the job uses to where the proxy dials instead: the AI
+	// replay server, which the job knows by the host's name inside a container.
+	// Nothing else on that host is reachable through it.
+	Local map[string]string
 }
 
 // Match reports whether host matches a pattern list. A pattern may start with
@@ -153,6 +157,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "local-ci egress: unknown job token", http.StatusProxyAuthRequired)
 		return
 	}
+	target := r.URL.Host
+	if r.Method == http.MethodConnect {
+		target = r.Host
+	}
+	if addr, ok := pol.Local[target]; ok {
+		p.pass(w, r, addr)
+		return
+	}
 	allowed, paid := pol.Decide(host)
 	ev := report.EgressEvent{Job: token, Host: host, Allowed: allowed, Paid: paid}
 	if !allowed {
@@ -165,10 +177,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.record(ev)
+	p.pass(w, r, target)
+}
+
+// pass sends an allowed request on to addr.
+func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, addr string) {
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r)
+		p.tunnel(w, r, addr)
 		return
 	}
+	r.URL.Host = addr
 	r.RequestURI = ""
 	r.Header.Del("Proxy-Authorization")
 	tr := &http.Transport{DialContext: p.Dial}
@@ -185,8 +203,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request) {
-	up, err := p.Dial(r.Context(), "tcp", r.Host)
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addr string) {
+	up, err := p.Dial(r.Context(), "tcp", addr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

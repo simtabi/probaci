@@ -55,7 +55,8 @@ func goldenFixture(t *testing.T, writeRealOutput bool) *engine {
 	if _, err := os.Stat(filepath.Join(runDir, "jobs", "egress", "out")); err != nil {
 		t.Fatalf("decoy out directory missing, so this test proves nothing: %v", err)
 	}
-	return &engine{
+	e := &engine{
+		golds:  &goldens{want: map[string][]byte{"answer.json": []byte(`{"ok":true}`)}},
 		work:   work,
 		runDir: runDir,
 		cfg: &config.Config{AI: config.AI{Goldens: &config.Goldens{
@@ -63,6 +64,11 @@ func goldenFixture(t *testing.T, writeRealOutput bool) *engine {
 			Expect:  "goldens",
 		}}},
 	}
+	// What a run does after each job.
+	if err := e.keepResults(work, filepath.Join(runDir, "jobs", "summarise", "out")); err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
 
 func TestGoldenReadsTheWorkTreeOutputNotAnEmptyJobDir(t *testing.T) {

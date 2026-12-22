@@ -2,6 +2,8 @@ package status_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,15 +16,18 @@ import (
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
+// testKey signs the records these tests build.
+var testPub, testKey, _ = ed25519.GenerateKey(rand.Reader)
+
 func passing(sha string) *report.Record {
 	r := &report.Record{ID: "r", Tier: "pre-push", Commit: sha, ExitCode: 0, ExitName: "pass", ConfigHash: "sha256:" + strings.Repeat("c", 64), Images: map[string]string{"go:test": "golang@sha256:abc"}}
-	report.Finalize(r, nil)
+	report.Finalize(r, testKey)
 	return r
 }
 
 func TestEligibility(t *testing.T) {
 	sha := strings.Repeat("a", 40)
-	if err := status.Eligible(passing(sha), sha); err != nil {
+	if err := status.Eligible(passing(sha), sha, testPub); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]func(r *report.Record){
@@ -36,15 +41,15 @@ func TestEligibility(t *testing.T) {
 		r := passing(sha)
 		mut(r)
 		if name != "other sha" && name != "failed" {
-			report.Finalize(r, nil)
+			report.Finalize(r, testKey)
 		}
-		if err := status.Eligible(r, sha); err == nil {
+		if err := status.Eligible(r, sha, testPub); err == nil {
 			t.Errorf("%s must not be postable", name)
 		}
 	}
 	r := passing(sha)
 	r.TestCount = 99 // tampered after hashing
-	if err := status.Eligible(r, sha); err == nil {
+	if err := status.Eligible(r, sha, testPub); err == nil {
 		t.Error("a tampered record must not be postable")
 	}
 }

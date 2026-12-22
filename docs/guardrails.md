@@ -4,27 +4,49 @@ An agent under pressure to pass will be tempted to make the checks easier instea
 
 ## What they compare
 
-The working tree against the merge base of `guardrails.base_branch` (on the base branch itself, against HEAD), file by file, plus the executed tests against the last passing run of the same tier. Guardrails run in every tier and in every narrowed run: `--job`, `--changed-only` and `--only-failed` never skip them.
+The working tree against the commit it forked from the base branch, file by file, plus the executed tests against the last passing run of the same tier. The fork point is the merge base with `origin/<base branch>`, or with the local branch when origin has none. On the base branch itself that covers commits you have not pushed; with no origin copy it is HEAD, so only uncommitted edits are compared.
+
+Guardrails run in every run, even when the config declares no `guardrails` job or leaves it out of a tier. `--job`, `--changed-only` and `--only-failed` never skip them.
+
+### The change does not set its own rules
+
+The settings under `guardrails` are read from the fork point, not from the change being checked, and `base_branch` from the config on the default branch (origin's default, else `main` or `master`). A change to these settings therefore takes effect once it is merged. Until the first `.local-ci.yml` is merged, the working one is used.
+
+### When there is nothing to compare with
+
+Outside git, before the first commit, or when the base branch is missing or shares no history (a shallow clone), the rules cannot run. The `pre-push` and `full` tiers then fail with exit 4, because they can be posted as a commit status. `pre-commit` reports the job as skipped, `not checked`, with the reason.
 
 ## Rules
 
 | Rule | Fires when |
 |---|---|
-| `config-weakened` | `.local-ci.yml` loses a job or a tier, changes a job's command, raises retries, widens network, adds path filters to an unfiltered job, lowers or drops the coverage threshold, removes a protected path or agent identity, raises `max_test_drop`, relaxes egress, turns on `ai.record`, enables or raises eval caps, or moves to host isolation |
+| `config-weakened` | `.local-ci.yml` changes in any way not known to be harmless or stricter (see below) |
 | `test-file-deleted` | a test file is deleted |
 | `tests-removed` | a test file has fewer test declarations |
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
 | `focus-marker-added` | `.only`, `fit`, `fdescribe` or similar is added |
 | `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, coverage ignores, ...) |
-| `threshold-lowered` | a numeric minimum in a protected config goes down (`fail_under`, coverage thresholds, phpstan `level`) or a maximum goes up |
+| `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, `threshold` in `codecov.yml` and `clippy.toml`; in `.golangci.yml` the `max-*`, `threshold`, `lines`, `statements`, `min-complexity` and `line-length` limits) |
 | `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config |
 | `snapshot-deleted` | a snapshot file or snapshot entries are removed |
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
+| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, which hides edits to it. Files a sparse checkout leaves out do not count |
 | `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
 
-Files under `testdata/` are fixtures and are not scanned for markers. Markdown and other prose files are not scanned.
+### What counts as weakening the config
+
+Every setting is compared with the one at the fork point, with defaults filled in, and a difference is a violation unless it is on this list:
+
+- a new job, a job added to a tier, fewer retries, a narrower network, a shorter timeout or budget, wider or no `paths`;
+- a job's `tool` or `explain`, the project name, `runner.runtime`, `cpus`, `memory` and `parallel`, or `runner.workspace: isolated`;
+- a higher coverage minimum, a lower `max_test_drop`, more protected paths, agent identities or markers, required signatures;
+- a smaller registry allowlist, more paid hosts, stricter `ai.egress`, `ai.mode: offline`, lower eval caps.
+
+So a new image version, an `env` value or a changed `install` needs an approval, because each can change what a check really does. Changing a script that a job calls is not detected: see [limitations](limitations.md).
+
+Files under `testdata/` are fixtures and are not scanned for markers, nor are Markdown and other prose files. One marker is looked for in every file: `allow-secret` on or above something that looks like a credential.
 
 ## Approving a legitimate change
 
@@ -48,7 +70,7 @@ approvals:
     by: Dana Reviewer
 ```
 
-An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, its last commit's author is not in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. Agents cannot write a valid approval; the agent docs tell them not to try.
+An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
 
 ## The evidence
 

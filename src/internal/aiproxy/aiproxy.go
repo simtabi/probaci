@@ -15,12 +15,15 @@ package aiproxy
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +61,9 @@ type Options struct {
 	PriceInPerM  float64
 	PriceOutPerM float64
 	Client       *http.Client
+	// Token, when set, is the first part of every path. In container mode the server
+	// is reachable from the local network, and only jobs know it.
+	Token string
 }
 
 // Stats summarises what the server did; it goes into the run record.
@@ -76,8 +82,13 @@ type Server struct {
 	opt   Options
 	mu    sync.Mutex
 	stats Stats
-	ln    net.Listener
-	srv   *http.Server
+	// unmetered is why spend can no longer be known; once set, nothing more is sent.
+	unmetered string
+	// paid is held for the length of a call when a dollar cap applies: a call's cost
+	// is known only from its answer, so the next one waits for it.
+	paid sync.Mutex
+	ln   net.Listener
+	srv  *http.Server
 }
 
 // Start listens on addr.
@@ -98,12 +109,22 @@ func Start(addr string, opt Options) (*Server, error) {
 // Close stops the server.
 func (s *Server) Close() error { return s.srv.Close() }
 
+// Port is the port the server listens on.
+func (s *Server) Port() string {
+	_, port, _ := net.SplitHostPort(s.ln.Addr().String())
+	return port
+}
+
 // Env returns the variables a job needs, for a server reachable at host.
 func (s *Server) Env(host string) map[string]string {
-	_, port, _ := net.SplitHostPort(s.ln.Addr().String())
+	port := s.Port()
 	env := map[string]string{"LOCAL_CI_AI_MODE": s.opt.Mode}
+	prefix := ""
+	if s.opt.Token != "" {
+		prefix = "/" + s.opt.Token
+	}
 	for _, p := range Providers {
-		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + "/" + p.Name + p.Suffix
+		env[p.EnvVar] = "http://" + net.JoinHostPort(host, port) + prefix + "/" + p.Name + p.Suffix
 	}
 	return env
 }
@@ -127,6 +148,7 @@ type Cassette struct {
 	Type     string          `json:"content_type"`
 	Body     string          `json:"body"`
 	Recorded string          `json:"recorded"`
+	file     string
 }
 
 // Key identifies a request independent of JSON key order and auth headers.
@@ -135,6 +157,17 @@ func Key(provider, method, path string, body []byte) string {
 	fmt.Fprintf(h, "%s\n%s\n%s\n", provider, method, path)
 	h.Write(canonical(body))
 	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// publicQuery is a query without the parameters that hold a credential, in one order.
+func publicQuery(q neturl.Values) string {
+	for name := range q {
+		switch strings.ToLower(name) {
+		case "key", "api_key", "api-key", "apikey", "access_token", "token", "signature", "sig":
+			q.Del(name)
+		}
+	}
+	return q.Encode()
 }
 
 func canonical(body []byte) []byte {
@@ -147,7 +180,16 @@ func canonical(body []byte) []byte {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
+	full := strings.TrimPrefix(r.URL.Path, "/")
+	if s.opt.Token != "" {
+		tok, rest, _ := strings.Cut(full, "/")
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.opt.Token)) != 1 {
+			fail(w, http.StatusForbidden, "local-ci ai proxy: use the base URL from the job's environment")
+			return
+		}
+		full = rest
+	}
+	parts := strings.SplitN(full, "/", 2)
 	var prov *Provider
 	for i := range Providers {
 		if Providers[i].Name == parts[0] {
@@ -162,8 +204,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 2 {
 		rest += parts[1]
 	}
+	// Some providers take the API key and the kind of answer in the query, so it goes
+	// upstream as it came, but only what is not a credential identifies the call.
+	query, saved := "", rest
+	if r.URL.RawQuery != "" {
+		query = "?" + r.URL.RawQuery
+	}
+	if q := publicQuery(r.URL.Query()); q != "" {
+		saved += "?" + q
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
-	key := Key(prov.Name, r.Method, rest, body)
+	key := Key(prov.Name, r.Method, saved, body)
 	path := filepath.Join(s.opt.Dir, prov.Name, key+".json")
 
 	switch s.opt.Mode {
@@ -172,14 +223,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusNotImplemented, "local-ci ai proxy: local mode serves the OpenAI-compatible API only; record "+prov.Name+" responses instead")
 			return
 		}
-		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest, rewriteModel(body, s.opt.LocalModel), "", false)
+		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest+query, rewriteModel(body, s.opt.LocalModel), nil, false)
 		return
 	case "live":
+		if s.opt.MaxUSD > 0 {
+			s.paid.Lock()
+			defer s.paid.Unlock()
+		}
 		if msg := s.checkCap(); msg != "" {
 			fail(w, http.StatusTooManyRequests, msg)
 			return
 		}
-		s.forward(w, r, prov.Upstream+rest, body, path, true)
+		s.forward(w, r, prov.Upstream+rest+query, body, &Cassette{Provider: prov.Name, Path: saved, file: path}, true)
 		return
 	}
 	// offline
@@ -194,15 +249,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opt.Record {
-		s.forward(w, r, prov.Upstream+rest, body, path, false)
+		s.forward(w, r, prov.Upstream+rest+query, body, &Cassette{Provider: prov.Name, Path: saved, file: path}, false)
 		return
 	}
 	s.mu.Lock()
-	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+rest+" key="+key)
+	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+saved+" key="+key)
 	s.mu.Unlock()
-	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, rest, key))
+	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, saved, key))
 }
 
+// checkCap reserves one request, or says why no more may be sent. The request is
+// counted here, under the same lock as the check, so parallel calls cannot pass
+// the cap together.
 func (s *Server) checkCap() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,41 +274,66 @@ func (s *Server) checkCap() string {
 		s.stats.CapHit = fmt.Sprintf("spend cap $%.2f reached", s.opt.MaxUSD)
 		return "local-ci: eval " + s.stats.CapHit
 	}
+	if s.unmetered != "" {
+		s.stats.Refused++
+		s.stats.CapHit = "spend unknown: " + s.unmetered
+		return "local-ci: eval stopped, " + s.stats.CapHit
+	}
+	s.stats.Forwarded++
 	return ""
 }
 
-func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, body []byte, save string, meter bool) {
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, body []byte, save *Cassette, meter bool) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, bytes.NewReader(body))
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	for k, v := range r.Header {
-		if !strings.EqualFold(k, "Host") && !strings.EqualFold(k, "Content-Length") {
+		// Without Accept-Encoding the client decompresses by itself, so the usage
+		// block can be read and a recording holds text.
+		if !strings.EqualFold(k, "Host") && !strings.EqualFold(k, "Content-Length") && !strings.EqualFold(k, "Accept-Encoding") {
 			req.Header[k] = v
 		}
 	}
 	resp, err := s.opt.Client.Do(req)
 	if err != nil {
+		if meter && r.Context().Err() != nil {
+			// The caller hung up after the request went out; it may have been billed.
+			s.stopSpending(r.Method + " " + r.URL.Path + " was cancelled before its answer arrived")
+		}
+		// The message quotes the address, whose query can hold the API key.
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		fail(w, http.StatusBadGateway, "local-ci ai proxy: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	rb, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	in, out, metered := usage(rb)
 	s.mu.Lock()
-	s.stats.Forwarded++
 	if meter {
-		s.stats.SpendUSD += cost(rb, s.opt.PriceInPerM, s.opt.PriceOutPerM)
+		s.stats.SpendUSD += in*s.opt.PriceInPerM/1e6 + out*s.opt.PriceOutPerM/1e6
+	} else {
+		s.stats.Forwarded++ // a metered call was counted by checkCap
 	}
 	s.mu.Unlock()
-	if save != "" && resp.StatusCode < 500 {
-		c := Cassette{Provider: strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], Method: r.Method, Path: r.URL.Path, Request: json.RawMessage(canonical(body)), Status: resp.StatusCode, Type: resp.Header.Get("Content-Type"), Body: string(rb), Recorded: time.Now().UTC().Format(time.RFC3339)}
+	if meter && r.Method == http.MethodPost && resp.StatusCode < 300 && !strings.HasSuffix(r.URL.Path, "/count_tokens") && (!metered || readErr != nil) {
+		s.stopSpending("the answer to " + r.Method + " " + r.URL.Path + " carried no usage (for an OpenAI chat stream, send stream_options.include_usage)")
+	}
+	// A refused or failed call is not the answer a test should replay from then on.
+	if save != nil && resp.StatusCode < 400 && readErr == nil {
+		c := *save
+		c.Method, c.Request, c.Status = r.Method, json.RawMessage(canonical(body)), resp.StatusCode
+		c.Type, c.Body, c.Recorded = resp.Header.Get("Content-Type"), string(rb), time.Now().UTC().Format(time.RFC3339)
 		if !json.Valid(c.Request) {
 			c.Request = nil
 		}
-		if err := os.MkdirAll(filepath.Dir(save), 0o755); err == nil {
+		if err := os.MkdirAll(filepath.Dir(save.file), 0o755); err == nil {
 			b, _ := json.MarshalIndent(c, "", "  ")
-			if os.WriteFile(save, b, 0o644) == nil {
+			if os.WriteFile(save.file, b, 0o644) == nil {
 				s.mu.Lock()
 				s.stats.Recorded++
 				s.mu.Unlock()
@@ -277,27 +360,83 @@ func load(path string) (*Cassette, error) {
 	return &c, nil
 }
 
-// cost estimates spend from a response's usage block. OpenAI chat uses
-// prompt/completion_tokens; Anthropic and the OpenAI Responses API use
-// input/output_tokens.
-func cost(body []byte, inPerM, outPerM float64) float64 {
-	var v struct {
-		Usage map[string]any `json:"usage"`
+// stopSpending refuses every later paid call: a cap on spend that cannot be read
+// is not a cap.
+func (s *Server) stopSpending(why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opt.MaxUSD > 0 && s.unmetered == "" {
+		s.unmetered = why
 	}
-	if json.Unmarshal(body, &v) != nil || v.Usage == nil {
-		return 0
-	}
-	num := func(keys ...string) float64 {
-		for _, k := range keys {
-			if f, ok := v.Usage[k].(float64); ok {
-				return f
+}
+
+// usage reads the token counts from an answer, plain JSON or a stream of
+// server-sent events. A stream reports running totals, so the largest value of
+// each count is the final one. ok is false when no count was found.
+func usage(body []byte) (in, out float64, ok bool) {
+	docs := [][]byte{body}
+	if !json.Valid(body) {
+		docs = nil
+		for _, l := range bytes.Split(body, []byte("\n")) {
+			if d, found := bytes.CutPrefix(bytes.TrimSpace(l), []byte("data:")); found {
+				docs = append(docs, d)
 			}
 		}
-		return 0
 	}
-	in := num("prompt_tokens", "input_tokens")
-	out := num("completion_tokens", "output_tokens")
-	return in*inPerM/1e6 + out*outPerM/1e6
+	for _, d := range docs {
+		var v struct {
+			tokenCounts
+			Message  tokenCounts `json:"message"`  // Anthropic message_start
+			Response tokenCounts `json:"response"` // OpenAI Responses API events
+		}
+		if json.Unmarshal(d, &v) != nil {
+			continue
+		}
+		for _, c := range []tokenCounts{v.tokenCounts, v.Message, v.Response} {
+			if c.Usage != nil {
+				ok = true
+				in = max(in, c.Usage.PromptTokens, c.Usage.InputTokens+c.Usage.cached())
+				out = max(out, c.Usage.CompletionTokens, c.Usage.OutputTokens)
+			}
+			if c.Gemini != nil {
+				ok = true
+				in = max(in, c.Gemini.Prompt)
+				out = max(out, c.Gemini.Candidates+c.Gemini.Thoughts)
+			}
+		}
+	}
+	return in, out, ok
+}
+
+// tokenCounts holds the usage blocks the known providers send. OpenAI chat uses
+// prompt/completion_tokens; Anthropic and the OpenAI Responses API use
+// input/output_tokens; Gemini uses usageMetadata.
+type tokenCounts struct {
+	Usage  *usageBlock `json:"usage"`
+	Gemini *struct {
+		Prompt     float64 `json:"promptTokenCount"`
+		Candidates float64 `json:"candidatesTokenCount"`
+		Thoughts   float64 `json:"thoughtsTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+type usageBlock struct {
+	PromptTokens     float64 `json:"prompt_tokens"`
+	CompletionTokens float64 `json:"completion_tokens"`
+	InputTokens      float64 `json:"input_tokens"`
+	OutputTokens     float64 `json:"output_tokens"`
+	CacheWrite       float64 `json:"cache_creation_input_tokens"`
+	CacheRead        float64 `json:"cache_read_input_tokens"`
+	CacheCreation    struct {
+		OneHour float64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+// cached is what Anthropic's prompt cache costs, in input tokens: 1.25 for each token
+// written, 2 when it is kept for an hour, and at most 0.1 for each token read
+// (https://platform.claude.com/docs/en/build-with-claude/prompt-caching, 2026-12-22).
+func (u *usageBlock) cached() float64 {
+	return 1.25*u.CacheWrite + 0.75*u.CacheCreation.OneHour + 0.1*u.CacheRead
 }
 
 func rewriteModel(body []byte, model string) []byte {

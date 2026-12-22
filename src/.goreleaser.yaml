@@ -51,6 +51,13 @@ archives:
       - LICENSE
       - README.md
       - CHANGELOG.md
+      # The licences of everything linked into the binary; `local-ci licenses` prints them too.
+      - src: src/internal/notices/THIRD_PARTY_NOTICES.txt
+        strip_parent: true
+      # What the web UI embeds: Tabler, Bootstrap, Popper and Tabler Icons.
+      - src: src/internal/web/assets/vendor/LICENSES/*
+        dst: LICENSES
+        strip_parent: true
       - src: vm/packer/**/*
         dst: share/local-ci/packer
 

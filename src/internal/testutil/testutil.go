@@ -3,6 +3,8 @@
 package testutil
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"io/fs"
 	"net"
 	"os"
@@ -99,6 +101,16 @@ func Repo(t testing.TB, files map[string]string) string {
 	Git(t, dir, "add", "-A")
 	Git(t, dir, "commit", "-q", "-m", "base")
 	return dir
+}
+
+// Hex is n random bytes as text, for a credential that no file may hold.
+func Hex(t testing.TB, n int) string {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
 }
 
 // Isolate points HOME, config and cache dirs at temp dirs so tests never touch

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/mcpserver"
+	"github.com/simtabi/local-ci/src/internal/notices"
+	"github.com/simtabi/local-ci/src/internal/output"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
 	"github.com/simtabi/local-ci/src/internal/store"
@@ -50,6 +53,12 @@ func cmdDetect(g *globals) *cobra.Command {
 					for _, warn := range p.Warnings {
 						fmt.Fprintf(w, "      warning: %s\n", warn)
 					}
+				}
+				for _, ci := range out.CIPlatforms {
+					fmt.Fprintf(w, "  CI: %s, %d file(s), check: %s\n", ci.Name, len(ci.Files), ci.Lint)
+				}
+				if v := out.VCS; v != nil && !v.CanExport {
+					fmt.Fprintf(w, "  %s checkout: detected only; run --committed cannot read it\n", v.System)
 				}
 				if len(out.AIProviders) > 0 {
 					fmt.Fprintf(w, "  LLM SDKs: %s (tests run offline by default)\n", strings.Join(out.AIProviders, ", "))
@@ -95,21 +104,8 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			}
 			root := det.Root
 			res := &InitResult{Root: root}
-			cfg := config.Generate(det.Result)
+			cfg := app.Propose(det)
 			if det.Workflows != nil {
-				cfg.Jobs = append(cfg.Jobs, det.Workflows.Jobs...)
-				for name, s := range det.Workflows.Services {
-					if cfg.Services == nil {
-						cfg.Services = map[string]config.Service{}
-					}
-					cfg.Services[name] = s
-				}
-				for _, s := range det.Workflows.Secrets {
-					if cfg.Secrets == nil {
-						cfg.Secrets = map[string]config.Secret{}
-					}
-					cfg.Secrets[s] = config.Secret{From: "env"}
-				}
 				res.Unmapped = det.Workflows.Unmapped
 			}
 			res.Jobs = len(cfg.Jobs)
@@ -164,7 +160,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				for _, fn := range []func(string) (string, bool, error){agentdocs.ClaudeSettings, agentdocs.CodexHooks, agentdocs.CursorHooks, agentdocs.CursorRule} {
 					p, ch, err := fn(root)
 					if err != nil {
-						return err
+						return exitcode.New(exitcode.ConfigError, "%v", err)
 					}
 					if ch {
 						rel, _ := filepath.Rel(root, p)
@@ -180,7 +176,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			if withHooks {
 				hr, err := hooks.Install(root, "auto")
 				if err != nil {
-					return err
+					return exitcode.New(exitcode.Environment, "%v", err)
 				}
 				res.Written = append(res.Written, hr.Written...)
 			}
@@ -230,11 +226,22 @@ func ensureGitignore(root string) (bool, error) {
 	return true, os.WriteFile(p, append(b, []byte(block)...), 0o644)
 }
 
+// humanReport prints a run for a person.
+func humanReport(w io.Writer, p *output.Printer, rep *report.AgentReport) {
+	var rec report.Record
+	if store.ReadJSON(rep.Record, &rec) == nil {
+		report.Human(w, &rec, p.Paint)
+	} else {
+		fmt.Fprintln(w, rep.Summary)
+	}
+}
+
 func cmdRun(g *globals) *cobra.Command {
 	in := app.RunInput{}
-	var quiet bool
+	var quiet, dry bool
+	var parallel int
 	c := &cobra.Command{
-		Use:   "run [path]",
+		Use:   "run [path...]",
 		Short: "Run a tier: pre-commit, pre-push or full",
 		Long: `run executes every job of a tier in a fresh environment and writes a run record,
 JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
@@ -242,33 +249,69 @@ JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
 Tiers and guardrails cannot be changed from the command line; only .local-ci.yml,
 which is protected, can change them. --job, --changed-only and --only-failed
 narrow a run, and a narrowed run is marked partial: it never counts as the last
-passing run and can never be posted as a commit status.`,
+passing run and can never be posted as a commit status.
+
+With several paths every project runs with its own config and keeps its own
+record; the exit code is the most serious one, and --json prints one document
+with a report per project.`,
 		Example: `  local-ci run --tier pre-commit
   local-ci run --tier pre-push --json
   local-ci run --only-failed --json
-  local-ci run --job go:test --job vet`,
-		Args: cobra.MaximumNArgs(1),
+  local-ci run --tier full --dry-run
+  local-ci run --job go:test --job vet
+  local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
-			in.Path = pathArg(args)
 			p := printer(g)
-			var progress func(runner.Progress)
-			if !g.json && !quiet {
-				progress = func(pr runner.Progress) {
-					fmt.Fprintf(os.Stderr, "[%d/%d] %s %s\n", pr.Done, pr.Total, pr.Status, pr.Job)
+			progress := func(path string) func(runner.Event) {
+				if g.json || quiet {
+					return nil
+				}
+				if path != "" {
+					path += " "
+				}
+				return func(ev runner.Event) {
+					if ev.Type != runner.EventFinish {
+						return
+					}
+					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 				}
 			}
-			rep, code, err := app.Run(c.Context(), in, progress)
+			if parallel < 1 {
+				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
+			}
+			if len(args) > 1 && dry {
+				return exitcode.New(exitcode.Usage, "--dry-run takes one project at a time")
+			}
+			if len(args) > 1 {
+				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
+				if err := p.Emit(all, func(w io.Writer) {
+					for _, one := range all.Projects {
+						fmt.Fprintf(w, "== %s\n", one.Path)
+						if one.Report != nil {
+							humanReport(w, p, one.Report)
+						} else {
+							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
+						}
+					}
+					fmt.Fprintf(w, "%s: %s\n", all.Status, all.Summary)
+				}); err != nil {
+					return err
+				}
+				return exitWith(code)
+			}
+			in.Path = pathArg(args)
+			if dry {
+				planned, err := app.Plan(in)
+				if err != nil {
+					return err
+				}
+				return p.Emit(planned, func(w io.Writer) { humanPlan(w, planned) })
+			}
+			rep, code, err := app.Run(c.Context(), in, progress(""))
 			if err != nil {
 				return err
 			}
-			if err := p.Emit(rep, func(w io.Writer) {
-				var rec report.Record
-				if store.ReadJSON(rep.Record, &rec) == nil {
-					report.Human(w, &rec, p.Paint)
-				} else {
-					fmt.Fprintln(w, rep.Summary)
-				}
-			}); err != nil {
+			if err := p.Emit(rep, func(w io.Writer) { humanReport(w, p, rep) }); err != nil {
 				return err
 			}
 			return exitWith(code)
@@ -280,9 +323,40 @@ passing run and can never be posted as a commit status.`,
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
 	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable); guardrails always run")
 	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
+	f.BoolVar(&in.Committed, "committed", false, "test the last commit instead of the work tree (git, hg, svn, fossil, bzr, sl)")
+	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
 	f.IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact --json report")
 	f.BoolVar(&quiet, "quiet", false, "no per-job progress on stderr")
+	f.BoolVar(&dry, "dry-run", false, "list the jobs and commands without running anything")
 	return c
+}
+
+// humanPlan prints the jobs of a dry run. Names and commands come from the
+// repository, so nothing in them reaches the terminal as a control character.
+func humanPlan(w io.Writer, r *app.PlanResult) {
+	n := 0
+	for _, j := range r.Jobs {
+		if j.Skip != "" {
+			fmt.Fprintf(w, "skip  %s: %s\n", report.Plain(j.Name), report.Plain(j.Skip))
+			continue
+		}
+		n++
+		fmt.Fprintf(w, "run   %s", report.Plain(j.Name))
+		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
+			if kv[1] != "" {
+				fmt.Fprintf(w, "  %s %s", kv[0], report.Plain(kv[1]))
+			}
+		}
+		fmt.Fprintln(w)
+		for _, script := range []string{j.Install, j.Run} {
+			for _, line := range strings.Split(strings.TrimSpace(script), "\n") {
+				if line != "" {
+					fmt.Fprintf(w, "        %s\n", report.Plain(line))
+				}
+			}
+		}
+	}
+	fmt.Fprintf(w, "%s: %d job(s) would run, %d skipped; nothing was run\n", report.Plain(r.Tier), n, len(r.Jobs)-n)
 }
 
 func cmdFailures(g *globals) *cobra.Command {
@@ -518,7 +592,8 @@ func cmdClean(g *globals) *cobra.Command {
 		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
 		Long: `clean removes local-ci's own state only: run directories beyond --keep and older
 than --older-than, containers and networks labelled local-ci.run (left by a killed
-run), and with --caches the shared dependency cache. It never deletes images you
+run) unless their run is still going or another user's, and with --caches the
+dependency caches of every project. It never deletes images you
 pulled yourself and never deletes VM snapshots: local-ci only ever resets to your
 clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
 		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers",
@@ -532,9 +607,10 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
 			runs := st.Runs()
 			last, _ := st.Last()
+			passing := st.Passing() // later runs compare their test counts with these
 			cut := time.Now().Add(-older)
 			for i, id := range runs {
-				if len(runs)-i <= keep || id == last {
+				if len(runs)-i <= keep || id == last || slices.Contains(passing, id) || st.Live(id) {
 					continue
 				}
 				d := st.RunDir(id)
@@ -549,18 +625,20 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 				}
 			}
 			if containers {
-				n, note := pruneContainers(c, dry)
-				res.Containers = n
-				if note != "" {
-					res.Notes = append(res.Notes, note)
+				bin, err := runner.DetectRuntime("auto")
+				if err != nil {
+					res.Notes = append(res.Notes, err.Error())
+				} else {
+					n, notes := pruneContainers(c.Context(), runtimeCommand(bin), dry)
+					res.Containers = n
+					res.Notes = append(res.Notes, notes...)
 				}
 			}
 			if caches {
-				if d, err := os.UserCacheDir(); err == nil {
-					res.FreedBytes += dirSize(filepath.Join(d, "local-ci"))
-					if !dry {
-						_ = os.RemoveAll(filepath.Join(d, "local-ci"))
-					}
+				if d := runner.CacheRoot(""); d != "" {
+					freed, notes := pruneCaches(d, dry)
+					res.FreedBytes += freed
+					res.Notes = append(res.Notes, notes...)
 					res.Caches = true
 				}
 			}
@@ -579,7 +657,7 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 	c.Flags().IntVar(&keep, "keep", 20, "always keep this many most recent runs")
 	c.Flags().DurationVar(&older, "older-than", 7*24*time.Hour, "only remove runs older than this")
 	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
-	c.Flags().BoolVar(&caches, "caches", false, "also remove the shared dependency cache")
+	c.Flags().BoolVar(&caches, "caches", false, "also remove the dependency caches of every project")
 	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled local-ci.run")
 	return c
 }
@@ -593,6 +671,16 @@ func dirSize(d string) int64 {
 		return nil
 	})
 	return n
+}
+
+func cmdLicenses(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "licenses", Short: "Print the licences of the software inside this binary",
+		Example: "  local-ci licenses | less", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return printer(g).Emit(map[string]string{"notices": notices.Text}, func(w io.Writer) { fmt.Fprint(w, notices.Text) })
+		},
+	}
 }
 
 func cmdSchema(g *globals) *cobra.Command {

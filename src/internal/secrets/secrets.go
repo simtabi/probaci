@@ -6,17 +6,22 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
+	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/report"
 )
 
 // Resolver fetches secret values. Values are held only in memory for the job's
@@ -142,44 +147,90 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:sk|rk|pk)-(?:proj-|ant-|live_|test_)?[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}`),
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{40,}`),
-	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b[rsp]k_(?:live|test)_[0-9A-Za-z]{16,}`),
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
-	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`),
-	regexp.MustCompile(`(?i)(://[^:/\s]+:)[^@\s]{3,}(@)`),
+	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`),
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`),
 }
 
-// Add registers values to redact. Values shorter than 4 bytes are ignored: masking
-// "a" would destroy the log without protecting anything.
+// keptAround are shapes where only the middle is secret.
+var keptAround = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}()`),
+	regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{20,}()`),
+	regexp.MustCompile(`(?i)(://[^:/\s"<>]+:)[^@\s"<>]{3,}(@)`),
+}
+
+// Add registers values to redact, with the forms they take inside XML and JSON
+// reports, and each line of a multi-line value, since logs are masked by the line.
+// Values shorter than 4 bytes are ignored: masking "a" would destroy the log
+// without protecting anything.
 func (m *Masker) Add(vals ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, v := range vals {
-		if len(v) >= 4 {
-			m.values = append(m.values, v)
+		for _, part := range append([]string{v}, strings.Split(v, "\n")...) {
+			part = strings.TrimSuffix(part, "\r")
+			if len(part) < 4 {
+				continue
+			}
+			for _, form := range []string{part, jsonText(part, true), jsonText(part, false), xmlText(part), html.EscapeString(part), xmlTextOnly.Replace(part)} {
+				if !slices.Contains(m.values, form) {
+					m.values = append(m.values, form)
+				}
+			}
 		}
 	}
 	sort.Slice(m.values, func(i, j int) bool { return len(m.values[i]) > len(m.values[j]) })
 }
 
-// String redacts s.
-func (m *Masker) String(s string) string {
+// jsonText is v as it appears between the quotes of a JSON string. Go escapes
+// &, < and > unless told not to; most other encoders leave them alone.
+func jsonText(v string, escapeHTML bool) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(escapeHTML)
+	if enc.Encode(v) != nil {
+		return v
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(b.String(), "\n"), `"`), `"`)
+}
+
+// xmlText is v as Go's XML encoder writes it.
+func xmlText(v string) string {
+	var b bytes.Buffer
+	if xml.EscapeText(&b, []byte(v)) != nil {
+		return v
+	}
+	return b.String()
+}
+
+// xmlTextOnly escapes what XML requires in element text and leaves quotes alone,
+// as many report writers do.
+var xmlTextOnly = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// Registered redacts only the values given to Add. It is for a job's own output
+// files, where text that merely looks like a credential may be real content.
+func (m *Masker) Registered(s string) string {
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for _, v := range m.values {
 		s = strings.ReplaceAll(s, v, Mask)
 	}
-	m.mu.RUnlock()
-	for i, p := range patterns {
-		switch i {
-		case 8:
-			s = p.ReplaceAllString(s, "${1}"+Mask)
-		case 9:
-			s = p.ReplaceAllString(s, "${1}"+Mask+"${2}")
-		default:
-			s = p.ReplaceAllString(s, Mask)
-		}
+	return s
+}
+
+// String redacts s.
+func (m *Masker) String(s string) string {
+	s = m.Registered(s)
+	for _, p := range patterns {
+		s = p.ReplaceAllString(s, Mask)
+	}
+	for _, p := range keptAround {
+		s = p.ReplaceAllString(s, "${1}"+Mask+"${2}")
 	}
 	return s
 }
@@ -190,7 +241,94 @@ type Writer struct {
 	m   *Masker
 	w   interface{ Write([]byte) (int, error) }
 	buf []byte
+	key keyState
 	mu  sync.Mutex
+}
+
+var (
+	keyBegin = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
+	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
+	keyRun   = regexp.MustCompile(`[A-Za-z0-9+/=]{40,}`)
+	keyLast  = regexp.MustCompile(`^[A-Za-z0-9+/=]+\W*$`)
+	keyWord  = regexp.MustCompile(`[A-Za-z0-9+/=]{16,}`)
+	keyField = regexp.MustCompile(`\b(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): `)
+)
+
+// keyState follows a private key that is printed line by line, with or without
+// something before each line (a line number, a time, the name of a file) and with or
+// without other lines between.
+type keyState struct {
+	open   bool
+	others int // lines without a part of the key since the last one with
+	at     int // where the key's text starts in a line; -1 until there was one
+}
+
+// maxOthers is how many of those end the search for the rest of the key.
+const maxOthers = 8
+
+// hides reports whether a line, without colours, holds part of a private key.
+func (k *keyState) hides(text string) bool {
+	if begin := keyBegin.FindStringIndex(text); begin != nil {
+		*k = keyState{open: !keyEnd.MatchString(text), at: -1}
+		return k.open && looksEncoded(text[begin[1]:])
+	}
+	if !k.open {
+		return false
+	}
+	if keyEnd.MatchString(text) {
+		k.open = false
+		return true
+	}
+	after := k.at >= 0 && k.others == 0 // the last line of a key is shorter
+	switch run := keyRun.FindStringIndex(text); {
+	case run != nil && !pathLike(text[run[0]:run[1]]):
+		k.at, k.others = run[0], 0
+		return true
+	case keyField.MatchString(text):
+		k.others = 0
+		return true
+	case run != nil || looksEncoded(text):
+		// Perhaps a short line of the key, perhaps a path or a test's name. It is hidden,
+		// but it does not keep the search going, or one stray header could hide a whole log.
+		k.others++
+		k.open = k.others < maxOthers
+		return true
+	case after && len(text) > k.at && keyLast.MatchString(text[k.at:]):
+		k.others++
+		return true
+	case strings.TrimSpace(text) != "":
+		k.others++
+		k.open = k.others < maxOthers
+	}
+	return false
+}
+
+// pathLike reports whether s has far more slashes than base64, where one character in
+// 64 is one.
+func pathLike(s string) bool { return strings.Count(s, "/")*12 > len(s) }
+
+// looksEncoded reports whether s holds base64. A long name has no digit or no capital.
+func looksEncoded(s string) bool {
+	return slices.ContainsFunc(keyWord.FindAllString(s, -1), func(w string) bool {
+		return len(w) >= 40 || strings.ContainsAny(w, "0123456789") && strings.ToLower(w) != w && strings.ToUpper(w) != w
+	})
+}
+
+// line masks one line. A terminal escape inside a secret hides it from String, and
+// whoever shows the log without escapes joins it again, so such a line is written
+// without them.
+func (w *Writer) line(s string) string {
+	s = w.m.String(s)
+	plain := report.Plain(s)
+	if plain != s {
+		if again := w.m.String(plain); again != plain {
+			s = again
+		}
+	}
+	if w.key.hides(strings.TrimRight(plain, "\r\n")) {
+		return Mask + s[len(strings.TrimRight(s, "\r\n")):]
+	}
+	return s
 }
 
 // NewWriter returns a masking writer.
@@ -207,13 +345,13 @@ func (w *Writer) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		if _, err := w.w.Write([]byte(w.m.String(string(w.buf[:i+1])))); err != nil {
+		if _, err := w.w.Write([]byte(w.line(string(w.buf[:i+1])))); err != nil {
 			return 0, err
 		}
 		w.buf = w.buf[i+1:]
 	}
 	if len(w.buf) > 64<<10 {
-		_, err := w.w.Write([]byte(w.m.String(string(w.buf))))
+		_, err := w.w.Write([]byte(w.line(string(w.buf))))
 		w.buf = w.buf[:0]
 		if err != nil {
 			return 0, err
@@ -229,7 +367,7 @@ func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	_, err := w.w.Write([]byte(w.m.String(string(w.buf))))
+	_, err := w.w.Write([]byte(w.line(string(w.buf))))
 	w.buf = nil
 	return err
 }

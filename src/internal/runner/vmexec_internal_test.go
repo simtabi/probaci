@@ -16,7 +16,8 @@ import (
 // fakeVM stands in for prlctl and ssh: lifecycle calls succeed, the copy-in and
 // job commands are recorded, and the copy-out command answers with outTar.
 type fakeVM struct {
-	remote []string // the remote shell commands, in order
+	remote []string // the remote shell commands after the first contact, in order
+	stdin  string   // what the job's command was given to read
 	outTar []byte
 }
 
@@ -26,9 +27,13 @@ func (f *fakeVM) run() vm.Commander {
 			return nil // prlctl snapshot-switch/start/stop
 		}
 		cmd := args[len(args)-1]
+		if cmd == "true" {
+			return nil
+		}
 		f.remote = append(f.remote, cmd)
 		if stdin != nil {
-			_, _ = io.Copy(io.Discard, stdin)
+			b, _ := io.ReadAll(stdin)
+			f.stdin = string(b)
 		}
 		if strings.HasPrefix(cmd, "tar -czf -") && w != nil {
 			_, _ = w.Write(f.outTar)
@@ -52,7 +57,7 @@ func vmSpec(t *testing.T, workdir, subdir string) Spec {
 func TestVMExecCopiesTheGuestsOutputsBack(t *testing.T) {
 	f := &fakeVM{outTar: tgz(t, map[string]string{"./junit.xml": "<testsuites/>"}, "./", "./junit.xml").Bytes()}
 	s := vmSpec(t, "", "pkg")
-	code, err := VMExec{Run: f.run()}.Exec(context.Background(), s)
+	code, err := VMExec{Run: f.run(), Locks: os.TempDir()}.Exec(context.Background(), s)
 	if err != nil || code != 0 {
 		t.Fatalf("exec: %d %v", code, err)
 	}
@@ -64,7 +69,7 @@ func TestVMExecCopiesTheGuestsOutputsBack(t *testing.T) {
 
 func TestVMExecReportsAFailedCopyBack(t *testing.T) {
 	f := &fakeVM{outTar: []byte("not a gzip stream")}
-	_, err := VMExec{Run: f.run()}.Exec(context.Background(), vmSpec(t, "", "pkg"))
+	_, err := VMExec{Run: f.run(), Locks: os.TempDir()}.Exec(context.Background(), vmSpec(t, "", "pkg"))
 	if err == nil || !IsEnvironment(err) || !strings.Contains(err.Error(), "copy /tmp/local-ci/out back") {
 		t.Fatalf("a broken copy-back must be an environment error, got %v", err)
 	}
@@ -72,12 +77,12 @@ func TestVMExecReportsAFailedCopyBack(t *testing.T) {
 
 func TestVMExecQuotesWorkdirAndSubdirForTheRemoteShell(t *testing.T) {
 	f := &fakeVM{outTar: tgz(t, nil, "./").Bytes()}
-	if _, err := (VMExec{Run: f.run()}).Exec(context.Background(), vmSpec(t, "/tmp/ci dir;x", "my pkg")); err != nil {
+	if _, err := (VMExec{Run: f.run(), Locks: os.TempDir()}).Exec(context.Background(), vmSpec(t, "/tmp/ci dir;x", "my pkg")); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		`rm -rf '/tmp/ci dir;x' && mkdir -p '/tmp/ci dir;x/out' && tar -xzf - -C '/tmp/ci dir;x'`,
-		`cd '/tmp/ci dir;x/my pkg' && export LOCAL_CI_OUT='/tmp/ci dir;x/out' CI=true;  make test`,
+		`eval "$(cat)" && cd '/tmp/ci dir;x/my pkg' && export LOCAL_CI_OUT='/tmp/ci dir;x/out' CI=true && {` + "\nmake test\n} 2>&1",
 		`tar -czf - -C '/tmp/ci dir;x/out' .`,
 	}
 	if strings.Join(f.remote, "\n") != strings.Join(want, "\n") {
@@ -87,10 +92,10 @@ func TestVMExecQuotesWorkdirAndSubdirForTheRemoteShell(t *testing.T) {
 
 func TestVMExecKeepsATildeWorkdirInTheGuestsHome(t *testing.T) {
 	f := &fakeVM{outTar: tgz(t, nil, "./").Bytes()}
-	if _, err := (VMExec{Run: f.run()}).Exec(context.Background(), vmSpec(t, "~/ci", "")); err != nil {
+	if _, err := (VMExec{Run: f.run(), Locks: os.TempDir()}).Exec(context.Background(), vmSpec(t, "~/ci", "")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(f.remote[0], `rm -rf "$HOME"/'ci' && mkdir -p "$HOME"/'ci/out'`) || !strings.HasPrefix(f.remote[1], `cd "$HOME"/'ci' && export LOCAL_CI_OUT="$HOME"/'ci/out'`) {
+	if !strings.HasPrefix(f.remote[0], `rm -rf "$HOME"/'ci' && mkdir -p "$HOME"/'ci/out'`) || !strings.HasPrefix(f.remote[1], `eval "$(cat)" && cd "$HOME"/'ci' && export LOCAL_CI_OUT="$HOME"/'ci/out'`) {
 		t.Fatalf("remote commands: %q", f.remote)
 	}
 }

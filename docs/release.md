@@ -30,6 +30,8 @@ The shared release workflow creates the alias on the same commit, and leaves an 
 
 `src/release_workflow_test.go` fails if `release.yml` gains another trigger or stops calling the shared workflow, and if `src/.goreleaser.yaml` gains a block that publishes anywhere else. `make snapshot` builds every binary and archive locally without publishing: GoReleaser writes into the ignored `.cache/goreleaser/`, and `src/internal/tools/flatdist` copies the binaries into `build/<os>/` and the archives into `build/archives/`, each with a `checksums.txt` (`make cross` stops at the binaries). `make check-build` fails if `build/` holds anything else.
 
+The binary and every archive carry the licences of what they contain, in `src/internal/notices/THIRD_PARTY_NOTICES.txt`. After a dependency changes, run `make notices`; a test fails until you do.
+
 ---
 
 [← Docs index](../README.md#documentation)

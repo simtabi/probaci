@@ -6,12 +6,12 @@ package status
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -69,14 +69,17 @@ func ImagesDigest(images map[string]string) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// Eligible checks that a record may be posted for sha. Every reason is one an
+// Postable reports whether a run of tier can be posted as a commit status.
+func Postable(tier string) bool { return tier == "pre-push" || tier == "full" }
+
+// Eligible checks that a record may be posted for sha, signed with key's private half. Every reason is one an
 // agent could otherwise exploit to post a green status for code that was not
 // actually tested.
-func Eligible(r *report.Record, sha string) error {
+func Eligible(r *report.Record, sha string, key ed25519.PublicKey) error {
 	switch {
 	case r.ExitCode != 0:
 		return fmt.Errorf("run %s did not pass (%s)", r.ID, r.ExitName)
-	case r.Tier != "pre-push" && r.Tier != "full":
+	case !Postable(r.Tier):
 		return fmt.Errorf("run %s is tier %s; only pre-push or full runs can be posted", r.ID, r.Tier)
 	case r.Selection.Partial:
 		return fmt.Errorf("run %s was partial (--job, --changed-only or --only-failed); run the whole tier", r.ID)
@@ -87,6 +90,10 @@ func Eligible(r *report.Record, sha string) error {
 	}
 	if err := report.Verify(*r); err != nil {
 		return fmt.Errorf("run record failed verification: %w", err)
+	}
+	// Anyone can write a record and hash it, so only our own signature is evidence.
+	if !report.SignedBy(*r, key) {
+		return fmt.Errorf("run %s was not signed by this machine's key; run the tier here", r.ID)
 	}
 	return nil
 }
@@ -148,38 +155,18 @@ type Client struct {
 
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
-	if !repoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
-		return 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
-	}
 	if !shaRe.MatchString(sha) {
 		return 0, fmt.Errorf("%q is not a commit SHA", sha)
 	}
 	b, _ := json.Marshal(p)
-	base := c.BaseURL
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/repos/"+repo+"/statuses/"+sha, bytes.NewReader(b))
+	body, status, err := c.fetch(ctx, http.MethodPost, repo, "/statuses/"+sha, bytes.NewReader(b), 4096)
 	if err != nil {
-		return 0, err
+		return status, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+	if status != http.StatusCreated {
+		return status, answered(status, body)
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusCreated {
-		return resp.StatusCode, fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return resp.StatusCode, nil
+	return status, nil
 }
 
 // Prepare checks eligibility and builds the post for the current HEAD.
@@ -191,7 +178,11 @@ func Prepare(root string, r *report.Record, ctxName string) (*Post, error) {
 	if gitx.Dirty(root) {
 		return nil, errors.New("the work tree has uncommitted changes; the status would describe code that is not in the commit")
 	}
-	if err := Eligible(r, sha); err != nil {
+	key, err := report.PublicKey(report.KeyDir())
+	if err != nil {
+		return nil, fmt.Errorf("no usable signing key on this machine: %w", err)
+	}
+	if err := Eligible(r, sha, key); err != nil {
 		return nil, err
 	}
 	repo, err := Repo(gitx.RemoteURL(root))

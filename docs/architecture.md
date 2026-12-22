@@ -35,12 +35,14 @@ Source layout: `src/` is the Go module (`github.com/simtabi/local-ci/src`), `src
 | infra | Terraform (fmt, validate, tflint), Helm, Pulumi, Ansible |
 | docker | Dockerfiles: hadolint, trivy, and a warning for any base image not pinned by digest |
 | shell | shellcheck, shfmt |
+| repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint and commitlint where the project configures them |
+| semgrep | the project's own Semgrep rules (`.semgrep.yml`, `.semgrep/`); none are shipped |
 
 Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. Adding an ecosystem is [one file and one line](detectors.md).
 
 ## Existing CI import: translate, not act
 
-When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): `run:` steps become one script, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
+When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, matrix expressions take the first value, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
 
 The research for this ([research](research.md#act)) found act v0.2.96 current and maintained, but without OIDC, `timeout-minutes`, `concurrency`, `continue-on-error`, environments or cross-run artifacts, with no VM for macOS or Windows, and needing the host Docker socket. Delegating to act would also put the job outside local-ci's isolation, secret masking, guardrails and reports. So local-ci translates, lists what it could not, and leaves act as something a user may still call from a job of their own.
 
@@ -56,11 +58,12 @@ Every run starts clean:
 
 - **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.local-ci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
 - **Install once per package per run** with `network: registry` (through the egress proxy) and the shared cache lock; checks then run with `network: none` by default.
-- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the snapshot at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
+- **A copy per job.** After its install a job gets its own copy of the snapshot and works there, as on a hosted CI service, so it cannot change what another job tests. On APFS, Btrfs and XFS the copy shares its disk blocks until something changes. Hand files over through `$LOCAL_CI_OUT` or build them again; a project whose jobs need one folder sets `runner.workspace: shared`.
+- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
 - **VM.** Reset to the configured snapshot (`prlctl snapshot-switch`, `vmrun revertToSnapshot`, `vagrant snapshot restore`), start, copy the snapshot in over SSH as a tarball, run, copy outputs back, stop.
 - **Host.** Inside the local-ci image, or when configured; only the variables a job declares reach it.
 
-Concurrency: each git worktree has its own `.local-ci/`, every run has a unique ID and directory (`O_EXCL` creation), container and network names carry the run ID, and the shared dependency cache is guarded by a lock file that is broken if stale. Cancelling (Ctrl-C, SIGTERM or MCP cancellation) kills the job's process group or removes its container, and still writes a record with exit code 7.
+Concurrency: each git worktree has its own `.local-ci/`, every run has a unique ID and directory (`O_EXCL` creation), container and network names carry the run ID, and each project's dependency cache and each VM are guarded by a lock the operating system drops when the process ends. Cancelling (Ctrl-C, SIGTERM or MCP cancellation) kills the job's process group or removes its container, and still writes a record with exit code 7.
 
 ## Reporters
 
@@ -77,7 +80,7 @@ Parsers turn tool output into failures: JUnit XML, SARIF, `go test -json`, and a
 
 ## Why the guardrails are diff-based
 
-A weakening is a change, so local-ci compares the working tree with the merge base of the base branch (or HEAD on the base branch), file by file, and checks the test count against the last passing run of the same tier. See [guardrails](guardrails.md).
+A weakening is a change, so local-ci compares the working tree with the commit it forked from the base branch, file by file, under the settings that were in force there, and checks the test count against the last passing run of the same tier. See [guardrails](guardrails.md).
 
 ---
 

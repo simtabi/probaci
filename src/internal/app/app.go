@@ -5,10 +5,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
@@ -16,9 +19,11 @@ import (
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/explain"
 	"github.com/simtabi/local-ci/src/internal/ghimport"
+	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/plan"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/local-ci/src/internal/secrets"
 	"github.com/simtabi/local-ci/src/internal/store"
 )
 
@@ -50,6 +55,30 @@ func Detect(in DetectInput) (*DetectOutput, error) {
 	return out, nil
 }
 
+// Propose is the configuration init writes for a detected project: its own
+// checks, and the jobs of its GitHub workflows.
+func Propose(det *DetectOutput) *config.Config {
+	cfg := config.Generate(det.Result)
+	cfg.Guardrails.BaseBranch = gitx.DefaultBranch(det.Root)
+	if det.Workflows == nil {
+		return cfg
+	}
+	cfg.Jobs = append(cfg.Jobs, det.Workflows.Jobs...)
+	for name, s := range det.Workflows.Services {
+		if cfg.Services == nil {
+			cfg.Services = map[string]config.Service{}
+		}
+		cfg.Services[name] = s
+	}
+	for _, s := range det.Workflows.Secrets {
+		if cfg.Secrets == nil {
+			cfg.Secrets = map[string]config.Secret{}
+		}
+		cfg.Secrets[s] = config.Secret{From: "env"}
+	}
+	return cfg
+}
+
 // RunInput is a run request. There is deliberately no field for tiers,
 // guardrails, thresholds or spending: those live only in the protected config.
 type RunInput struct {
@@ -59,6 +88,7 @@ type RunInput struct {
 	ChangedOnly    bool     `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
 	OnlyFailed     bool     `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
 	Staged         bool     `json:"staged,omitempty" jsonschema:"test the git index instead of the work tree"`
+	Committed      bool     `json:"committed,omitempty" jsonschema:"test the last commit instead of the files on disk"`
 	MaxReportBytes int      `json:"max_report_bytes,omitempty" jsonschema:"cap for the compact report; default 4000"`
 }
 
@@ -72,31 +102,210 @@ func Load(path string) (*config.Config, string, error) {
 	return cfg, root, err
 }
 
+// ShownConfig is the configuration a run uses, defaults included.
+type ShownConfig struct {
+	Path   string
+	Hash   string
+	Config *config.Config
+	JSON   string // masked
+	YAML   string // masked
+}
+
+// ShowConfig loads the config for path. A literal credential in the file must not
+// reach a terminal, a page or a log, so the texts are masked.
+func ShowConfig(path string) (*ShownConfig, error) {
+	cfg, root, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	j, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Internal, "%v", err)
+	}
+	y, err := config.Marshal(cfg)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Internal, "%v", err)
+	}
+	var mask secrets.Masker
+	return &ShownConfig{Path: filepath.Join(root, config.FileName), Hash: cfg.Hash(), Config: cfg, JSON: mask.String(string(j)), YAML: mask.String(string(y))}, nil
+}
+
+// snapshotConfig is the config in the index or the last commit, which is what the
+// guardrails judge: jobs from an edit on disk would be checked by nobody. A config
+// that git does not have yet is taken from disk.
+func snapshotConfig(root string, disk *config.Config, staged bool) (*config.Config, error) {
+	if !gitx.IsRepo(root) {
+		return disk, nil
+	}
+	rev, where := "HEAD", config.FileName+" in the last commit"
+	if staged {
+		rev, where = "", config.FileName+" as staged"
+	}
+	raw, ok := gitx.Show(root, rev, config.FileName)
+	if !ok {
+		return disk, nil
+	}
+	return config.Parse([]byte(raw), where)
+}
+
 // Run executes a tier and returns the compact report and exit code.
-func Run(ctx context.Context, in RunInput, progress func(runner.Progress)) (*report.AgentReport, exitcode.Code, error) {
-	cfg, root, err := Load(in.Path)
+func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.AgentReport, exitcode.Code, error) {
+	opt, err := prepare(in)
 	if err != nil {
 		return nil, exitcode.Of(err), err
+	}
+	opt.Events = events
+	res, err := runner.Run(ctx, opt)
+	if err != nil {
+		return nil, exitcode.Of(err), err
+	}
+	return &res.Agent, res.Code, nil
+}
+
+// PlannedJob is a job as a run would treat it.
+type PlannedJob struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Skip    string `json:"skip,omitempty"` // why it would not run
+	Dir     string `json:"dir,omitempty"`
+	Install string `json:"install,omitempty"`
+	Run     string `json:"run,omitempty"`
+	Builtin string `json:"builtin,omitempty"`
+	Image   string `json:"image,omitempty"`
+	VM      string `json:"vm,omitempty"`
+	Network string `json:"network,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+}
+
+// PlanResult is what `run --dry-run` prints.
+type PlanResult struct {
+	DryRun bool         `json:"dry_run"`
+	Tier   string       `json:"tier"`
+	Jobs   []PlannedJob `json:"jobs"`
+}
+
+// Plan says what Run would do with the same input. Nothing runs and nothing is written.
+func Plan(in RunInput) (*PlanResult, error) {
+	opt, err := prepare(in)
+	if err != nil {
+		return nil, err
+	}
+	items, err := runner.Plan(opt)
+	if err != nil {
+		return nil, err
+	}
+	res := &PlanResult{DryRun: true, Tier: opt.Request.Tier, Jobs: []PlannedJob{}}
+	for _, it := range items {
+		j := it.Job
+		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
+		if j.Builtin == "" {
+			p.Timeout = opt.Config.JobTimeout(j).String()
+			if j.VM == "" && !runner.OnHost(opt.Config) {
+				p.Image = opt.Config.Image(j)
+			}
+		}
+		if ev := opt.Config.AI.Eval; j.Builtin == "eval" && p.Skip == "" && (ev == nil || !ev.Enabled) {
+			p.Skip = "ai.eval.enabled is false"
+		}
+		res.Jobs = append(res.Jobs, p)
+	}
+	return res, nil
+}
+
+// prepare loads the config a run uses and turns the input into its options.
+func prepare(in RunInput) (runner.Options, error) {
+	if in.Staged && in.Committed {
+		return runner.Options{}, exitcode.New(exitcode.Usage, "staged and committed name two different snapshots; choose one")
+	}
+	cfg, root, err := Load(in.Path)
+	if err != nil {
+		return runner.Options{}, err
+	}
+	if in.Staged || in.Committed {
+		if cfg, err = snapshotConfig(root, cfg, in.Staged); err != nil {
+			return runner.Options{}, err
+		}
 	}
 	if in.Tier == "" {
 		in.Tier = "pre-push"
 	}
 	req := plan.Request{Tier: in.Tier, Jobs: in.Jobs, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed}
-	if in.Tier == "pre-commit" {
-		req.ChangedOnly = true // pre-commit is defined as "changed files only"
+	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
+		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
 	}
 	if in.OnlyFailed {
 		last, err := LastRecord(root, "")
 		if err != nil {
-			return nil, exitcode.Usage, exitcode.New(exitcode.Usage, "%v", err)
+			return runner.Options{}, exitcode.New(exitcode.Usage, "%v", err)
 		}
 		req.Last = last
 	}
-	res, err := runner.Run(ctx, runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, MaxReportBytes: in.MaxReportBytes, Progress: progress})
-	if err != nil {
-		return nil, exitcode.Of(err), err
+	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
+}
+
+// ProjectRun is one project's part of a run over several.
+type ProjectRun struct {
+	Path     string              `json:"path"`
+	ExitCode int                 `json:"exit_code"`
+	ExitName string              `json:"exit_name"`
+	Error    string              `json:"error,omitempty"` // why there is no report
+	Report   *report.AgentReport `json:"report,omitempty"`
+}
+
+// MultiReport is the outcome of one tier over several projects.
+type MultiReport struct {
+	Status   string       `json:"status"`
+	ExitCode int          `json:"exit_code"`
+	ExitName string       `json:"exit_name"`
+	Summary  string       `json:"summary"`
+	Projects []ProjectRun `json:"projects"`
+}
+
+// RunMany runs the same request in each path, parallel at a time. Every project
+// keeps its own config and record; the exit code is the most serious of all.
+func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, events func(path string) func(runner.Event)) (*MultiReport, exitcode.Code) {
+	out := &MultiReport{Projects: make([]ProjectRun, len(paths))}
+	codes := make([]exitcode.Code, len(paths))
+	var g sync.WaitGroup
+	slots := make(chan struct{}, max(parallel, 1))
+	seen := map[string]bool{}
+	for i, p := range paths {
+		one := &out.Projects[i]
+		one.Path = p
+		_, root, err := config.Find(p)
+		if err == nil && seen[root] {
+			err = exitcode.New(exitcode.Usage, "%s is the same project as an earlier path", p)
+		}
+		if err != nil {
+			codes[i], one.Error = exitcode.Of(err), err.Error()
+			continue
+		}
+		seen[root] = true
+		g.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			mine := in
+			mine.Path = p
+			rep, code, err := Run(ctx, mine, events(p))
+			codes[i], one.Report = code, rep
+			if err != nil {
+				one.Error = err.Error()
+			}
+		})
 	}
-	return &res.Agent, res.Code, nil
+	g.Wait()
+	failed := 0
+	for i, c := range codes {
+		out.Projects[i].ExitCode, out.Projects[i].ExitName = int(c), c.Name()
+		if c != exitcode.Pass {
+			failed++
+		}
+	}
+	worst := exitcode.Worst(codes...)
+	out.ExitCode, out.ExitName = int(worst), worst.Name()
+	out.Status = map[bool]string{true: "pass", false: "fail"}[worst == exitcode.Pass]
+	out.Summary = fmt.Sprintf("%d of %d projects passed", len(paths)-failed, len(paths))
+	return out, worst
 }
 
 // FailuresInput selects a past run.
@@ -114,6 +323,9 @@ func LastRecord(root, id string) (*report.Record, error) {
 		if id, err = st.Last(); err != nil {
 			return nil, err
 		}
+	}
+	if !store.ValidRunID(id) {
+		return nil, fmt.Errorf("%q is not a run ID", id)
 	}
 	var r report.Record
 	if err := store.ReadJSON(filepath.Join(st.RunDir(id), "record.json"), &r); err != nil {

@@ -3,9 +3,9 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/report"
 )
 
 // Check is one finding.
@@ -40,6 +41,9 @@ var Probe = func(name string, args ...string) (string, error) {
 // LookPath is replaced in tests.
 var LookPath = exec.LookPath
 
+// FreeBytes is the free space at a path; replaced in tests.
+var FreeBytes = freeBytes
+
 // Run checks everything relevant to root and its config (cfg may be nil).
 func Run(root string, cfg *config.Config, cfgErr error) Report {
 	var cs []Check
@@ -61,11 +65,16 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	}
 
 	isolation := "container"
+	// The same choice runner.DetectRuntime makes for a run.
+	runtimes := []string{"docker", "podman", "nerdctl"}
 	if cfg != nil {
 		isolation = cfg.Runner.Isolation
+		if r := cfg.Runner.Runtime; r != "" && r != "auto" {
+			runtimes = []string{r}
+		}
 	}
 	runtimeFound := ""
-	for _, bin := range []string{"docker", "podman", "nerdctl"} {
+	for _, bin := range runtimes {
 		if _, err := LookPath(bin); err == nil {
 			runtimeFound = bin
 			break
@@ -73,11 +82,15 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	}
 	switch {
 	case runtimeFound == "" && isolation == "container":
-		add(Check{Name: "container-runtime", Status: "fail", Detail: "no docker, podman or nerdctl on PATH", Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
+		add(Check{Name: "container-runtime", Status: "fail", Detail: "not on PATH: " + strings.Join(runtimes, ", "), Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
 	case runtimeFound != "":
-		out, err := Probe(runtimeFound, "version", "--format", "{{.Server.Version}} {{.Server.Platform.Name}}")
+		out, err := Probe(runtimeFound, runtimeQuery(runtimeFound)...)
 		if err != nil {
-			add(Check{Name: "container-runtime", Status: "fail", Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
+			status := "fail"
+			if isolation == "host" {
+				status = "warn" // no job needs it
+			}
+			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
 			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out})
 			if strings.Contains(out, "Docker Desktop") {
@@ -91,7 +104,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		}
 	}
 
-	if free, ok := freeBytes(root); ok {
+	if free, ok := FreeBytes(root); ok {
 		gb := float64(free) / (1 << 30)
 		c := Check{Name: "disk", Status: "ok", Detail: formatGB(gb) + " free"}
 		if gb < 5 {
@@ -105,7 +118,9 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	optional := []struct{ bin, why, fix string }{
 		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
-		{"trivy", "image-scan jobs", "brew install trivy"},
+		{"trivy", "image-scan and Java audit jobs", "brew install trivy"},
+		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
+		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
 		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
 		{"gh", "status post via `gh auth token` when GITHUB_TOKEN is unset", "brew install gh"},
 	}
@@ -162,8 +177,10 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 		}
 	}
-	if d, err := os.UserConfigDir(); err == nil {
-		if _, err := os.Stat(filepath.Join(d, "local-ci", "signing.key")); err != nil {
+	if d := report.KeyDir(); d != "" {
+		if _, err := report.PublicKey(d); err != nil && !errors.Is(err, os.ErrNotExist) {
+			add(Check{Name: "signing-key", Status: "warn", Detail: err.Error() + "; records are not signed and cannot be posted", Fix: "move that file aside; the next run makes a new key"})
+		} else if err != nil {
 			add(Check{Name: "signing-key", Status: "warn", Detail: "no run-record signing key yet; one is created on the first run", Fix: ""})
 		} else {
 			add(Check{Name: "signing-key", Status: "ok"})
@@ -176,6 +193,18 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		}
 	}
 	return rep
+}
+
+// runtimeQuery asks a runtime for its server's version, which fails when the server
+// is not reachable. Only docker has Server.Platform; podman and nerdctl reject it.
+func runtimeQuery(bin string) []string {
+	switch bin {
+	case "podman":
+		return []string{"info", "--format", "{{.Version.Version}}"}
+	case "nerdctl":
+		return []string{"info", "--format", "{{.ServerVersion}}"}
+	}
+	return []string{"version", "--format", "{{.Server.Version}} {{.Server.Platform.Name}}"}
 }
 
 func vmFix(p string) string {

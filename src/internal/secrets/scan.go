@@ -1,11 +1,11 @@
 package secrets
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -40,8 +40,21 @@ var scanRules = []rule{
 // allowMarker on the line above (or the same line) exempts a deliberate fixture.
 const allowMarker = "local-ci:allow-secret"
 
-// Scan checks files (relative to root). Binary and large files are skipped.
-func Scan(root string, files []string) ([]Finding, int) {
+// AllowMarker is allowMarker for the guardrails, which report it.
+const AllowMarker = allowMarker
+
+// maxScan is the largest file the scan reads.
+const maxScan = 64 << 20
+
+// Suspicious reports whether a line holds what one of the rules looks for.
+func Suspicious(line string) bool {
+	return slices.ContainsFunc(scanRules, func(r rule) bool { return hasSecret(r.re, line) })
+}
+
+// Scan checks files (relative to root). It returns how many it read, and the ones
+// it did not: binary, larger than maxScan, or unreadable.
+func Scan(root string, files []string) ([]Finding, int, []string) {
+	var unread []string
 	var out []Finding
 	scanned := 0
 	for _, f := range files {
@@ -50,24 +63,27 @@ func Scan(root string, files []string) ([]Finding, int) {
 		}
 		p := filepath.Join(root, filepath.FromSlash(f))
 		fi, err := os.Stat(p)
-		if err != nil || fi.IsDir() || fi.Size() > 1<<20 {
+		if err == nil && fi.IsDir() {
+			continue
+		}
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxScan {
+			unread = append(unread, f)
 			continue
 		}
 		b, err := os.ReadFile(p)
 		if err != nil || bytes.IndexByte(b, 0) >= 0 {
+			unread = append(unread, f)
 			continue
 		}
 		scanned++
-		sc := bufio.NewScanner(bytes.NewReader(b))
-		sc.Buffer(make([]byte, 1<<20), 1<<20)
 		n, prevAllow := 0, false
-		for sc.Scan() {
+		for raw := range bytes.Lines(b) {
 			n++
-			line := sc.Text()
+			line := string(raw)
 			allow := strings.Contains(line, allowMarker)
 			if !allow && !prevAllow {
 				for _, r := range scanRules {
-					if r.re.MatchString(line) && !placeholder(line) {
+					if hasSecret(r.re, line) {
 						out = append(out, Finding{File: f, Line: n, Rule: r.id})
 						break
 					}
@@ -76,19 +92,26 @@ func Scan(root string, files []string) ([]Finding, int) {
 			prevAllow = allow
 		}
 	}
-	return out, scanned
+	return out, scanned, unread
 }
 
 func skipFile(f string) bool {
-	base := filepath.Base(f)
-	if strings.HasSuffix(base, ".lock") || base == "package-lock.json" || base == "go.sum" || base == "pnpm-lock.yaml" || base == "yarn.lock" {
-		return true
-	}
 	return strings.HasPrefix(f, ".local-ci/runs/")
 }
 
-// placeholder skips obvious examples like sk-XXXXXXXX or user:password@.
-func placeholder(line string) bool {
-	l := strings.ToLower(line)
+// hasSecret judges each matched value, not the line: a real key often sits next to
+// a word like "example".
+func hasSecret(re *regexp.Regexp, line string) bool {
+	for _, m := range re.FindAllString(line, -1) {
+		if !placeholder(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeholder skips obvious examples like sk-XXXXXXXX or user:password@example.com.
+func placeholder(value string) bool {
+	l := strings.ToLower(value)
 	return strings.Contains(l, "xxxxxxxx") || strings.Contains(l, "your-") || strings.Contains(l, "<redacted>") || strings.Contains(l, "example") || strings.Contains(l, "${")
 }

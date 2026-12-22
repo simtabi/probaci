@@ -30,6 +30,7 @@
 | `cpus`, `memory` | `2`, `4g` | per container |
 | `timeout` | `15m` | default per job |
 | `parallel` | `2` | concurrent jobs |
+| `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote |
 | `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
 
 ## `jobs[]`
@@ -37,20 +38,20 @@
 | Field | Meaning |
 |---|---|
 | `name` | unique; used by `--job`, `explain`, `failures` |
-| `kind` | `format`, `lint`, `typecheck`, `secrets`, `test`, `integration`, `build`, `audit`, `license`, `image-scan`, `sbom`, `coverage`, `guardrail`, `e2e`, `perf`, `migration`, `eval`, `golden`, `install`, `custom` |
+| `kind` | `format`, `lint`, `typecheck`, `secrets`, `test`, `integration`, `build`, `audit`, `license`, `image-scan`, `sbom`, `coverage`, `guardrail`, `e2e`, `perf`, `migration`, `eval`, `golden`, `install`, `sast`, `custom` |
 | `tiers` | any of `pre-commit`, `pre-push`, `full` |
-| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`) |
+| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`) |
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
-| `install` | dependency install, run once per package per run with registry network |
+| `install` | dependency install, run once per package per run with registry network; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
 | `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
-| `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory |
+| `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
 | `secrets` | names declared under `secrets` |
 | `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`) |
-| `network` | `none` (default), `registry` (allowlist proxy), `open` |
+| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
 | `env`, `explain` | extra variables; a note shown by `explain` |
@@ -66,7 +67,7 @@ secrets:
   SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
 ```
 
-A secret reaches only the job that lists it, is held in memory only, and is masked in logs, reports and the record.
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not.
 
 ## `guardrails`
 
@@ -75,14 +76,14 @@ A secret reaches only the job that lists it, is held in memory only, and is mask
 | `protected` | always includes the defaults (`.local-ci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
 | `approvals_file` | `.local-ci/approvals.yml` | human approvals |
 | `agent_identities` | none | git author names/emails whose commits cannot approve |
-| `base_branch` | `main` | diff base |
+| `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
 | `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
 | `require_signed_approvals` | `false` | approvals must be in a signed commit |
 | `extra_skip_markers`, `extra_lint_disables` | none | project-specific markers |
 
 ## `coverage`
 
-`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`.
+`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`. When several jobs write the report, the lowest figure counts. A report that came with the project does not count: a job of this run must write it, and the same holds for `junit`, `sarif` and golden outputs.
 
 ## `ai`
 
@@ -107,7 +108,7 @@ Four variables change where local-ci looks or writes. None of them can relax a t
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | the dependency cache shared across runs; installs hold its lock |
+| `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | holds `local-ci-projects`, one dependency cache per project; installs hold its lock |
 | `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key lives |
 | `LOCAL_CI_PACKER_DIR` | `share/local-ci/packer` beside the binary, else `vm/packer` | the Packer templates `local-ci vm build` uses |
 | `LOCAL_CI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside local-ci's own image (see [Installation](installation.md)) |

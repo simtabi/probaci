@@ -1,0 +1,9 @@
+{{define "content"}}
+{{template "header" "Runs"}}
+<div class="page-body"><div class="container-xl">
+<section class="card" aria-label="Runs">
+  {{if .Data}}{{template "runlist" .Data}}{{else}}
+  <div class="empty"><div class="empty-icon">{{icon "history"}}</div><p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Runs from a terminal, a hook or this page are listed here.</p><div class="empty-action"><a href="/" class="btn btn-primary">Overview</a></div></div>{{end}}
+</section>
+</div></div>
+{{end}}

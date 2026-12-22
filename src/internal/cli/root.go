@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -53,7 +54,7 @@ func Execute() int {
 	if code == exitcode.Internal && isUsage(err) {
 		code = exitcode.Usage
 	}
-	if g.json {
+	if g.json || slices.Contains(os.Args[1:], "--json") { // a bad flag stops parsing before --json is read
 		b, _ := json.Marshal(map[string]any{"error": err.Error(), "exit_code": int(code), "exit_name": code.Name()})
 		fmt.Fprintln(os.Stdout, string(b))
 	} else {
@@ -101,9 +102,32 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
-		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdSchema(g), cmdRemote(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g),
+		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
 	)
+	for _, c := range root.Commands() {
+		refuseUnknown(c)
+	}
 	return root
+}
+
+// refuseUnknown makes a group of commands fail on a name it does not have. Cobra
+// prints the help and succeeds.
+func refuseUnknown(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		refuseUnknown(sub)
+	}
+	if !c.HasSubCommands() || c.Runnable() {
+		return
+	}
+	c.RunE = func(c *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return exitcode.New(exitcode.Usage, "%s has no command %q", c.CommandPath(), args[0])
+		}
+		if asJSON, _ := c.Flags().GetBool("json"); asJSON {
+			return exitcode.New(exitcode.Usage, "%s needs a command; --help lists them", c.CommandPath())
+		}
+		return c.Help()
+	}
 }
 
 func printer(g *globals) *output.Printer { return output.New(g.json) }

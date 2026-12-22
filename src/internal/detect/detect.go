@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/simtabi/local-ci/src/internal/vcs"
 )
 
 // Tier names. They are fixed: tier membership is configured, the names are not.
@@ -39,6 +41,7 @@ const (
 	KindEval      = "eval"
 	KindGolden    = "golden"
 	KindInstall   = "install"
+	KindSAST      = "sast"
 )
 
 // Check is a suggested job. init turns these into .local-ci.yml jobs.
@@ -54,6 +57,7 @@ type Check struct {
 	Tool    string   `json:"tool,omitempty" yaml:"tool,omitempty"`
 	Paths   []string `json:"paths,omitempty" yaml:"paths,omitempty"`
 	Network string   `json:"network,omitempty" yaml:"network,omitempty"`
+	Image   string   `json:"image,omitempty" yaml:"image,omitempty"` // when the tool is not in the package's image
 }
 
 // Package is one detected unit: a directory with one ecosystem.
@@ -89,14 +93,16 @@ type Workspace struct {
 
 // Result is the detect command's JSON output.
 type Result struct {
-	Root        string      `json:"root"`
-	Packages    []Package   `json:"packages"`
-	Workspaces  []Workspace `json:"workspaces,omitempty"`
-	Monorepo    bool        `json:"monorepo"`
-	Ecosystems  []string    `json:"ecosystems"`
-	AIProviders []string    `json:"ai_providers,omitempty"`
-	HasGitHubCI bool        `json:"has_github_workflows"`
-	Scanned     int         `json:"dirs_scanned"`
+	Root        string        `json:"root"`
+	Packages    []Package     `json:"packages"`
+	Workspaces  []Workspace   `json:"workspaces,omitempty"`
+	Monorepo    bool          `json:"monorepo"`
+	Ecosystems  []string      `json:"ecosystems"`
+	AIProviders []string      `json:"ai_providers,omitempty"`
+	HasGitHubCI bool          `json:"has_github_workflows"`
+	VCS         *vcs.Checkout `json:"vcs,omitempty"`
+	CIPlatforms []CIPlatform  `json:"ci_platforms,omitempty"`
+	Scanned     int           `json:"dirs_scanned"`
 }
 
 // Tree is read access to the project, rooted at Root. Paths are slash-separated and relative.
@@ -212,6 +218,8 @@ func Run(root string, opt Options) (*Result, error) {
 		return nil, err
 	}
 	res.HasGitHubCI = len(t.Glob(".github/workflows", "*.y*ml")) > 0
+	res.CIPlatforms = ciPlatforms(t)
+	res.VCS = vcs.Detect(abs)
 	eco := map[string]bool{}
 	ai := map[string]bool{}
 	dirs := map[string]bool{}
@@ -239,6 +247,7 @@ func finish(p *Package) {
 			c.Name = p.Dir + ":" + c.Name
 		}
 	}
+	sort.Strings(p.Frameworks) // some detectors read them from a map
 	sort.Strings(p.Services)
 	p.Services = uniq(p.Services)
 	p.AIProviders = uniq(p.AIProviders)
@@ -266,6 +275,7 @@ func linkDependencies(res *Result) {
 				}
 			}
 		}
+		sort.Strings(deps)
 		p.DependsOn = uniq(deps)
 	}
 }

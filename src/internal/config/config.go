@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -74,6 +75,7 @@ type Runner struct {
 	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist,omitempty"`
 	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
+	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared
 }
 
 // Tier holds a tier's wall-clock budget.
@@ -237,26 +239,31 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if m, ok := doc.(map[string]any); ok {
 		_, c.aiDeclared = m["ai"]
 	}
-	c.applyDefaults()
+	c.ApplyDefaults()
 	return &c, nil
 }
 
-var compiled *jsonschema.Schema
+// DefaultApprovalsFile is where people record approvals unless the config says otherwise.
+const DefaultApprovalsFile = ".local-ci/approvals.yml"
+
+// compiledSchema is built once: the MCP server loads configs in parallel.
+var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	s, err := jsonschema.UnmarshalJSON(bytes.NewReader(SchemaJSON))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource("local-ci.schema.json", s); err != nil {
+		return nil, err
+	}
+	return c.Compile("local-ci.schema.json")
+})
 
 // ValidateDoc validates a decoded document against the embedded schema.
 func ValidateDoc(doc any) error {
-	if compiled == nil {
-		s, err := jsonschema.UnmarshalJSON(bytes.NewReader(SchemaJSON))
-		if err != nil {
-			return err
-		}
-		c := jsonschema.NewCompiler()
-		if err := c.AddResource("local-ci.schema.json", s); err != nil {
-			return err
-		}
-		if compiled, err = c.Compile("local-ci.schema.json"); err != nil {
-			return err
-		}
+	compiled, err := compiledSchema()
+	if err != nil {
+		return err
 	}
 	if err := compiled.Validate(doc); err != nil {
 		var ve *jsonschema.ValidationError
@@ -394,7 +401,8 @@ func insideProject(dir string) bool {
 	return d != ".." && !strings.HasPrefix(d, "../")
 }
 
-func (c *Config) applyDefaults() {
+// ApplyDefaults fills in what the file left out.
+func (c *Config) ApplyDefaults() {
 	if c.Runner.Isolation == "" {
 		c.Runner.Isolation = "container"
 	}
@@ -409,6 +417,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Runner.Timeout == "" {
 		c.Runner.Timeout = "15m"
+	}
+	if c.Runner.Workspace == "" {
+		c.Runner.Workspace = "isolated"
 	}
 	if c.Runner.Parallel == 0 {
 		c.Runner.Parallel = 2
@@ -425,14 +436,7 @@ func (c *Config) applyDefaults() {
 			c.Tiers[name] = t
 		}
 	}
-	g := &c.Guardrails
-	if g.ApprovalsFile == "" {
-		g.ApprovalsFile = ".local-ci/approvals.yml"
-	}
-	if g.BaseBranch == "" {
-		g.BaseBranch = "main"
-	}
-	g.Protected = mergeUnique(DefaultProtected, g.Protected)
+	c.Guardrails = c.Guardrails.WithDefaults()
 	if c.AI.Mode == "" {
 		c.AI.Mode = "offline"
 	}
@@ -450,6 +454,18 @@ func (c *Config) applyDefaults() {
 	}
 }
 
+// WithDefaults fills in what the file left out.
+func (g Guardrails) WithDefaults() Guardrails {
+	if g.ApprovalsFile == "" {
+		g.ApprovalsFile = DefaultApprovalsFile
+	}
+	if g.BaseBranch == "" {
+		g.BaseBranch = "main"
+	}
+	g.Protected = mergeUnique(DefaultProtected, g.Protected)
+	return g
+}
+
 // DefaultProtected is always protected, whatever the file says, so removing an
 // entry from the list cannot unprotect the list.
 var DefaultProtected = []string{
@@ -461,7 +477,7 @@ var DefaultProtected = []string{
 	".golangci.yml", ".golangci.yaml", ".eslintrc*", "eslint.config.*", ".prettierrc*", ".prettierignore", ".eslintignore", "biome.json",
 	"phpstan.neon*", "phpunit.xml*", "pint.json", ".php-cs-fixer*", "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", ".coveragerc", "tox.ini", "pytest.ini", "mypy.ini",
 	"jest.config.*", "vitest.config.*", ".rubocop.yml", "clippy.toml", "rustfmt.toml", ".swiftlint.yml", "analysis_options.yaml", ".credo.exs", ".tflint.hcl", ".hadolint.yaml",
-	".gitleaks.toml", ".gitleaksignore", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
+	".gitleaks.toml", ".gitleaksignore", ".yamllint*", ".semgrep*", ".semgrep/**", "semgrep.y*ml", ".commitlintrc*", "commitlint.config.*", ".github/actionlint.yaml", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
 }
 
 // DefaultPaidHosts are API hosts that bill per call. Calls to them in a normal run

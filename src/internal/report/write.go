@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // DefaultMaxBytes caps the compact agent report. Roughly 1,000 tokens.
@@ -35,7 +36,11 @@ type AgentReport struct {
 	Failures   []Failure   `json:"failures"`
 	Guardrails []Violation `json:"guardrails,omitempty"`
 	Flaky      []string    `json:"flaky,omitempty"`
+	Warnings   []string    `json:"warnings,omitempty"`
 	Omitted    int         `json:"omitted_failures,omitempty"`
+	OmittedG   int         `json:"omitted_guardrails,omitempty"`
+	OmittedF   int         `json:"omitted_flaky,omitempty"`
+	OmittedW   int         `json:"omitted_warnings,omitempty"`
 	Truncated  bool        `json:"truncated,omitempty"`
 	Record     string      `json:"record"`
 	Logs       []string    `json:"logs,omitempty"`
@@ -52,6 +57,9 @@ func Compact(r *Record, maxBytes int) AgentReport {
 	a := AgentReport{Status: r.Status, ExitCode: r.ExitCode, ExitName: r.ExitName, RunID: r.ID, Tier: r.Tier, Record: filepath.Join(r.Dir, "record.json"), Flaky: r.Flaky}
 	var failed, passed, other int
 	for _, j := range r.Jobs {
+		for _, w := range j.Warnings {
+			a.Warnings = append(a.Warnings, j.Name+": "+w)
+		}
 		switch j.Status {
 		case StatusPass, StatusFlaky:
 			passed++
@@ -94,9 +102,24 @@ func Compact(r *Record, maxBytes int) AgentReport {
 			a.Truncated = true
 		}
 	}
+	for !fits() && len(a.Warnings) > 1 {
+		a.Warnings = a.Warnings[:len(a.Warnings)-1]
+		a.OmittedW++
+		a.Truncated = true
+	}
 	for !fits() && len(a.Failures) > 1 {
 		a.Failures = a.Failures[:len(a.Failures)-1]
 		a.Omitted++
+		a.Truncated = true
+	}
+	for !fits() && len(a.Flaky) > 1 {
+		a.Flaky = a.Flaky[:len(a.Flaky)-1]
+		a.OmittedF++
+		a.Truncated = true
+	}
+	for !fits() && len(a.Guardrails) > 1 {
+		a.Guardrails = a.Guardrails[:len(a.Guardrails)-1]
+		a.OmittedG++
 		a.Truncated = true
 	}
 	for !fits() && len(a.Logs) > 1 {
@@ -124,6 +147,9 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 			line += "  " + j.Reason
 		}
 		fmt.Fprintln(w, line)
+		for _, s := range j.Warnings {
+			fmt.Fprintf(w, "       %s %s\n", paint("33", "warning:"), s)
+		}
 		for i, f := range j.Failures {
 			if i == 5 {
 				fmt.Fprintf(w, "       ... %d more (local-ci failures)\n", len(j.Failures)-5)
@@ -431,17 +457,56 @@ func Verify(r Record) error {
 	return nil
 }
 
-// SigningKey loads or creates the per-user signing key. It lives in the user's
-// config directory, outside every project, so an agent sandbox that mounts only
-// the project cannot read it.
+// KeyDir is where this user's signing key lives: outside every project, so an
+// agent sandbox that mounts only the project cannot read it. "" if there is none.
+func KeyDir() string {
+	if d := os.Getenv("LOCAL_CI_CONFIG_DIR"); d != "" {
+		return d
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "local-ci")
+}
+
+func keyFile(dir string) string { return filepath.Join(dir, "signing.key") }
+
+func readKey(dir string) (ed25519.PrivateKey, error) {
+	b, err := os.ReadFile(keyFile(dir))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(raw) != ed25519.SeedSize {
+		return nil, errors.New("corrupt signing key at " + keyFile(dir))
+	}
+	return ed25519.NewKeyFromSeed(raw), nil
+}
+
+// PublicKey is the public half of the key in dir. It never creates a key.
+func PublicKey(dir string) (ed25519.PublicKey, error) {
+	key, err := readKey(dir)
+	if err != nil {
+		return nil, err
+	}
+	return key.Public().(ed25519.PublicKey), nil
+}
+
+// SignedBy reports whether r carries a signature made with pub's private half.
+// Call Verify as well: this compares keys, it does not check the signature.
+func SignedBy(r Record, pub ed25519.PublicKey) bool {
+	return r.Signature != nil && len(pub) == ed25519.PublicKeySize && r.Signature.PublicKey == base64.StdEncoding.EncodeToString(pub)
+}
+
+// SigningKey loads the key in dir, or creates it on first use.
 func SigningKey(dir string) (ed25519.PrivateKey, error) {
-	path := filepath.Join(dir, "signing.key")
-	if b, err := os.ReadFile(path); err == nil {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil || len(raw) != ed25519.SeedSize {
-			return nil, errors.New("corrupt signing key at " + path)
-		}
-		return ed25519.NewKeyFromSeed(raw), nil
+	if dir == "" {
+		return nil, errors.New("no user config directory to keep a signing key in")
+	}
+	key, err := readKey(dir)
+	if !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -450,10 +515,21 @@ func SigningKey(dir string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(priv.Seed())+"\n"), 0o600); err != nil {
+	// Several first runs may start at once. Link publishes a whole file and fails if
+	// one is already there, so they all end up with the same key.
+	tmp, err := os.CreateTemp(dir, "signing-*.tmp") // mode 0600
+	if err != nil {
 		return nil, err
 	}
-	return priv, nil
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.WriteString(base64.StdEncoding.EncodeToString(priv.Seed()) + "\n")
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), keyFile(dir)); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	return readKey(dir)
 }
 
 // TestsExecuted flattens job tests to sorted "job::test" identifiers.
@@ -473,7 +549,20 @@ func TestsExecuted(jobs []JobResult) []string {
 	return out
 }
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+// ansi matches a terminal's control sequences: colours and cursor moves, titles
+// and links (ended by BEL or ESC \), and the short ones of one or two characters.
+var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]`)
 
 // StripANSI removes terminal escapes from tool output before parsing.
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
+
+// Plain makes text from a repository or a server safe to print: terminal escapes
+// go, and so does every control character except newline and tab.
+func Plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, StripANSI(s))
+}

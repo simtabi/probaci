@@ -33,6 +33,48 @@ type Item struct {
 // because "nothing relevant changed" is exactly the hole they exist to close.
 var alwaysRun = map[string]bool{"guardrails": true, "secret-scan": true, "egress": true}
 
+// withGuardrails adds the guardrails job when the config declares none: the config
+// is part of the change under review, so leaving the job out must not leave the
+// rules out.
+func withGuardrails(jobs []config.Job) []config.Job {
+	taken := map[string]bool{}
+	for _, j := range jobs {
+		if j.Builtin == "guardrails" {
+			return jobs
+		}
+		taken[j.Name] = true
+	}
+	name := "guardrails"
+	for taken[name] {
+		name += "-builtin"
+	}
+	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "guardrails"})
+}
+
+// withEgress adds the egress check when a job can reach the proxy or a model and
+// the config declares no check: without it, a refused paid call would pass unseen.
+func withEgress(cfg *config.Config, jobs []config.Job) []config.Job {
+	reaches := cfg.AIDeclared()
+	taken := map[string]bool{}
+	for _, j := range jobs {
+		if j.Builtin == "egress" {
+			return jobs
+		}
+		taken[j.Name] = true
+		reaches = reaches || j.Install != "" || j.Network == "registry" || j.Network == "open"
+	}
+	if !reaches {
+		return jobs
+	}
+	name := "egress"
+	for taken[name] {
+		name += "-builtin"
+	}
+	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "egress"})
+}
+
+const passedIn = "passed in run "
+
 // Select applies tier, --job, --only-failed and --changed-only, in that order.
 func Select(cfg *config.Config, req Request) ([]Item, error) {
 	switch req.Tier {
@@ -44,30 +86,32 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	for _, n := range req.Jobs {
 		wanted[n] = true
 	}
-	failed := map[string]bool{}
+	passed := map[string]bool{}
 	if req.OnlyFailed {
 		if req.Last == nil {
 			return nil, fmt.Errorf("--only-failed needs a previous run in this worktree")
 		}
 		for _, j := range req.Last.Jobs {
-			if j.Status != report.StatusPass && j.Status != report.StatusSkipped && j.Status != report.StatusFlaky {
-				failed[j.Name] = true
+			// A job that was skipped did not pass, unless it was skipped because it had.
+			if j.Status == report.StatusPass || j.Status == report.StatusFlaky || j.Status == report.StatusSkipped && strings.HasPrefix(j.Reason, passedIn) {
+				passed[j.Name] = true
 			}
 		}
 	}
 	var items []Item
 	found := map[string]bool{}
-	for _, j := range cfg.Jobs {
+	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
+	for _, j := range jobs {
 		it := Item{Job: j}
-		inTier := contains(j.Tiers, req.Tier)
+		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
 		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
 		switch {
 		case !inTier:
 			it.Skip, it.Reason = true, "not in tier "+req.Tier
 		case len(wanted) > 0 && !wanted[j.Name] && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, "not selected by --job"
-		case req.OnlyFailed && !failed[j.Name] && !alwaysRun[j.Builtin]:
-			it.Skip, it.Reason = true, "passed in run "+req.Last.ID
+		case req.OnlyFailed && passed[j.Name] && !alwaysRun[j.Builtin]:
+			it.Skip, it.Reason = true, passedIn+req.Last.ID
 		case req.ChangedOnly && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
 			it.Skip, it.Reason = true, "not affected by changed files"
 		}
@@ -75,8 +119,8 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	}
 	for n := range wanted {
 		if !found[n] {
-			names := make([]string, 0, len(cfg.Jobs))
-			for _, j := range cfg.Jobs {
+			names := make([]string, 0, len(jobs))
+			for _, j := range jobs {
 				names = append(names, j.Name)
 			}
 			sort.Strings(names)

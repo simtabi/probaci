@@ -26,6 +26,7 @@ type ParseInput struct {
 type Parsed struct {
 	Failures []Failure
 	Tests    []TestCase
+	Unread   []string // declared reports that could not be read as what they are
 }
 
 // Parse dispatches on parser name. A failing job always yields at least one
@@ -46,12 +47,19 @@ func Parse(parser string, in ParseInput, failed bool) Parsed {
 		}
 	}
 	for _, f := range in.JUnit {
-		jp := parseJUnitFile(in, f)
+		jp, ok := parseJUnitFile(in, f)
+		if !ok {
+			p.Unread = append(p.Unread, filepath.Base(f))
+		}
 		p.Failures = append(p.Failures, jp.Failures...)
 		p.Tests = append(p.Tests, jp.Tests...)
 	}
 	for _, f := range in.SARIF {
-		p.Failures = append(p.Failures, parseSARIFFile(in, f)...)
+		fs, ok := parseSARIFFile(in, f)
+		if !ok {
+			p.Unread = append(p.Unread, filepath.Base(f))
+		}
+		p.Failures = append(p.Failures, fs...)
 	}
 	if failed && len(p.Failures) == 0 {
 		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: "exited non-zero with no recognisable error lines", Log: tail(in.Log, 8)}}
@@ -214,17 +222,17 @@ type junitCase struct {
 
 var junitLoc = regexp.MustCompile(`([A-Za-z0-9_./-]+\.[a-z]+):(\d+)`)
 
-func parseJUnitFile(in ParseInput, path string) Parsed {
+func parseJUnitFile(in ParseInput, path string) (Parsed, bool) {
 	var p Parsed
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return p
+		return p, false
 	}
 	var root junitSuites
 	if xml.Unmarshal(b, &root) != nil || len(root.Suites) == 0 {
 		var single junitSuite
 		if xml.Unmarshal(b, &single) != nil {
-			return p
+			return p, false
 		}
 		root.Suites = []junitSuite{single}
 	}
@@ -265,7 +273,7 @@ func parseJUnitFile(in ParseInput, path string) Parsed {
 	for _, s := range root.Suites {
 		walk(s)
 	}
-	return p
+	return p, true
 }
 
 type sarifLog struct {
@@ -295,14 +303,14 @@ type sarifLog struct {
 	} `json:"runs"`
 }
 
-func parseSARIFFile(in ParseInput, path string) []Failure {
+func parseSARIFFile(in ParseInput, path string) ([]Failure, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var log sarifLog
 	if json.Unmarshal(b, &log) != nil {
-		return nil
+		return nil, false
 	}
 	var out []Failure
 	for _, r := range log.Runs {
@@ -319,7 +327,7 @@ func parseSARIFFile(in ParseInput, path string) []Failure {
 			out = append(out, f)
 		}
 	}
-	return out
+	return out, true
 }
 
 // ExpandReports resolves report globs relative to the job's work directory.

@@ -18,7 +18,7 @@ export GONOSUMDB ?= github.com/simtabi/*
 VERSION := $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/simtabi/local-ci/src/internal/version.Version=$(VERSION)
 
-.PHONY: build test vet fmt fmt-check lint schemas ci self image tools-image cross snapshot check-build
+.PHONY: build test vet fmt fmt-check lint schemas ci self image tools-image cross snapshot check-build notices container-check
 
 build:
 	@mkdir -p $(dir $(BIN))
@@ -47,6 +47,16 @@ lint:
 schemas:
 	cp $(MODULE)/internal/config/schema/local-ci.schema.json docs/schema/
 	cp $(MODULE)/internal/report/schema/*.json docs/schema/
+
+# The licences of what the binary links, embedded in it and shipped in the archives.
+# A test fails when a dependency changes and this was not run.
+notices:
+	cd $(MODULE) && go run ./internal/tools/notices
+
+# Proves container mode against a real runtime (CONTAINER=docker or podman): builds
+# the tools image, then runs small projects through it and checks what they could do.
+container-check: build tools-image
+	bash $(MODULE)/scripts/container-check.sh $(BIN) $(CONTAINER)
 
 ci: fmt-check vet test
 

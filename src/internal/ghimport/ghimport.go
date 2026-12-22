@@ -9,7 +9,9 @@
 package ghimport
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,9 +42,9 @@ type Result struct {
 }
 
 type workflow struct {
-	Name string                 `yaml:"name"`
-	Env  map[string]string      `yaml:"env"`
-	Jobs map[string]workflowJob `yaml:"jobs"`
+	Name string               `yaml:"name"`
+	Env  map[string]string    `yaml:"env"`
+	Jobs map[string]yaml.Node `yaml:"jobs"` // decoded one by one: a job that does not fit costs only itself
 }
 
 type workflowJob struct {
@@ -52,7 +54,7 @@ type workflowJob struct {
 	If       string            `yaml:"if"`
 	Env      map[string]string `yaml:"env"`
 	Strategy struct {
-		Matrix map[string]any `yaml:"matrix"`
+		Matrix yaml.Node `yaml:"matrix"`
 	} `yaml:"strategy"`
 	Services map[string]struct {
 		Image string            `yaml:"image"`
@@ -63,6 +65,7 @@ type workflowJob struct {
 	Defaults  struct {
 		Run struct {
 			WorkingDirectory string `yaml:"working-directory"`
+			Shell            string `yaml:"shell"`
 		} `yaml:"run"`
 	} `yaml:"defaults"`
 	TimeoutMinutes int `yaml:"timeout-minutes"`
@@ -77,6 +80,8 @@ type step struct {
 	If               string            `yaml:"if"`
 	WorkingDirectory string            `yaml:"working-directory"`
 	Shell            string            `yaml:"shell"`
+	ContinueOnError  string            `yaml:"continue-on-error"`
+	TimeoutMinutes   string            `yaml:"timeout-minutes"`
 }
 
 // Actions that local-ci replaces with its own behaviour, mapped to an image key
@@ -102,7 +107,6 @@ var known = map[string]string{
 	"subosito/flutter-action":                "flutter",
 	"erlef/setup-beam":                       "elixir",
 	"dart-lang/setup-dart":                   "dart",
-	"golangci/golangci-lint-action":          "golang",
 }
 
 // Actions with a direct command equivalent.
@@ -114,7 +118,25 @@ var asCommand = map[string]string{
 }
 
 var secretRe = regexp.MustCompile(`\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}`)
-var exprRe = regexp.MustCompile(`\$\{\{[^}]*\}\}`)
+var exprRe = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
+
+const replaced = " uses ${{ }} expressions; they were replaced with empty strings"
+
+// condition says whether a step with this if: runs locally, and what to report.
+// Locally a job stops at its first failure, so a step for failures never runs.
+func condition(cond string) (runs bool, note string) {
+	c := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(cond), "${{"), "}}"))
+	c = strings.ReplaceAll(strings.ReplaceAll(c, "!cancelled()", "always()"), "!failure()", "success()")
+	switch {
+	case c == "" || c == "success()":
+		return true, ""
+	case (strings.Contains(c, "failure()") || strings.Contains(c, "cancelled()")) && !strings.Contains(c, "||"):
+		return false, "left out: it runs only after a failure (if: " + cond + ")"
+	case c == "always()":
+		return true, "if: always(): locally the step is skipped when an earlier one fails"
+	}
+	return true, "if: " + cond + " is not evaluated; the step always runs locally"
+}
 
 // Import reads every workflow under root/.github/workflows.
 func Import(root string) (*Result, error) {
@@ -141,7 +163,19 @@ func Import(root string) (*Result, error) {
 		}
 		sort.Strings(jobIDs)
 		for _, id := range jobIDs {
-			j := wf.Jobs[id]
+			node := wf.Jobs[id]
+			matrix, computed := firstMatrix(&node)
+			substitute(&node, matrix)
+			var j workflowJob
+			if err := node.Decode(&j); err != nil {
+				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: "cannot be read: " + err.Error()})
+				continue
+			}
+			var axes map[string]any
+			_ = j.Strategy.Matrix.Decode(&axes) // a computed matrix is reported below
+			for _, k := range computed {
+				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: k + " is computed when the workflow runs; its values are empty here"})
+			}
 			for _, m := range secretRe.FindAllStringSubmatch(string(raw), -1) {
 				secrets[m[1]] = true
 			}
@@ -156,21 +190,37 @@ func Import(root string) (*Result, error) {
 				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: "job-level if: is not evaluated; the job always runs locally"})
 			}
 			runsOn := fmt.Sprint(j.RunsOn)
-			if strings.Contains(runsOn, "matrix.") {
-				runsOn += " " + fmt.Sprint(j.Strategy.Matrix["os"])
+			if all, ok := axes["os"]; ok {
+				runsOn += " " + fmt.Sprint(all)
 			}
 			job := config.Job{Name: "gha:" + wfName + ":" + id, Kind: "custom", Tiers: []string{"full"}, Network: "registry", Dir: j.Defaults.Run.WorkingDirectory, Env: map[string]string{}}
-			for k, v := range wf.Env {
-				job.Env[k] = v
+			lost := func(step, reason string) {
+				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Step: step, Reason: reason})
 			}
-			for k, v := range j.Env {
-				job.Env[k] = v
+			env := maps.Clone(wf.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+			maps.Copy(env, j.Env)
+			used := []string{}
+			// A value that holds a secret is set in the script, where the shell has it.
+			var exports []string
+			for _, k := range sortedKeys(env) {
+				if hasOtherExpr(env[k]) {
+					lost("", "env "+k+replaced)
+				}
+				if secretRe.MatchString(env[k]) {
+					exports = append(exports, "export "+k+"="+shellValue(env[k]))
+					used = append(used, env[k])
+				} else {
+					job.Env[k] = exprRe.ReplaceAllString(env[k], "")
+				}
 			}
 			if strings.Contains(runsOn, "macos") || strings.Contains(runsOn, "windows") {
 				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: "runs-on " + runsOn + ": needs a VM; add one under vms: and set vm: on this job"})
 			}
-			if len(j.Strategy.Matrix) > 0 {
-				for k := range j.Strategy.Matrix {
+			if len(axes) > 0 {
+				for k := range axes {
 					if k == "os" {
 						res.Matrix = append(res.Matrix, config.MatrixEntry{Name: "gha-" + wfName + "-" + id})
 					} else if k != "include" && k != "exclude" {
@@ -179,6 +229,11 @@ func Import(root string) (*Result, error) {
 				}
 			}
 			for name, s := range j.Services {
+				for _, k := range sortedKeys(s.Env) {
+					if exprRe.MatchString(s.Env[k]) {
+						lost("", "service "+name+": env "+k+" uses ${{ }} and is kept as text; set a value by hand")
+					}
+				}
 				res.Services[name] = config.Service{Image: s.Image, Env: s.Env}
 				job.Services = append(job.Services, name)
 			}
@@ -192,7 +247,18 @@ func Import(root string) (*Result, error) {
 					action := strings.SplitN(s.Uses, "@", 2)[0]
 					if cmd, ok := asCommand[action]; ok {
 						cmds = append(cmds, cmd)
+						img := "tools"
+						if action == "golangci/golangci-lint-action" {
+							img = "golang"
+							lost(label, "golangci-lint is not in the golang image; set image: to one that has it")
+						}
+						if job.Image == "" {
+							job.Image = img
+						}
 						continue
+					}
+					if action == "actions/download-artifact" {
+						lost(label, "files from another job are not there: each job works in its own copy of the project; build them again in this job, or set runner.workspace: shared")
 					}
 					if img, ok := known[action]; ok {
 						if img != "" && job.Image == "" {
@@ -210,26 +276,30 @@ func Import(root string) (*Result, error) {
 				if s.Run == "" {
 					continue
 				}
+				if s.Shell == "" {
+					s.Shell = j.Defaults.Run.Shell
+				}
 				if s.Shell != "" && s.Shell != "bash" && s.Shell != "sh" {
 					res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Step: label, Reason: "shell " + s.Shell + " is not supported in Linux containers"})
 					continue
 				}
-				run := secretRe.ReplaceAllString(s.Run, "$$$1")
-				if exprRe.MatchString(run) {
-					res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Step: label, Reason: "uses ${{ }} expressions; they were replaced with empty strings"})
-					run = exprRe.ReplaceAllString(run, "")
+				runs, note := condition(s.If)
+				if note != "" {
+					lost(label, note)
 				}
-				if s.WorkingDirectory != "" {
-					run = "(cd " + s.WorkingDirectory + " && " + strings.TrimSpace(run) + ")"
+				if !runs {
+					continue
 				}
-				for k, v := range s.Env {
-					job.Env[k] = exprRe.ReplaceAllString(v, "")
+				if s.TimeoutMinutes != "" {
+					lost(label, "timeout-minutes on a step is not applied; the job's timeout is")
 				}
-				cmds = append(cmds, strings.TrimSpace(run))
-			}
-			for k, v := range job.Env {
-				if strings.Contains(v, "${{") {
-					job.Env[k] = exprRe.ReplaceAllString(v, "")
+				if exprRe.MatchString(s.ContinueOnError) {
+					lost(label, "continue-on-error uses ${{ }}; a failure of this step fails the job")
+				}
+				cmds = append(cmds, stepScript(s, job.Dir, func(what string) { lost(label, what+replaced) }))
+				used = append(used, s.Run)
+				for _, v := range s.Env {
+					used = append(used, v)
 				}
 			}
 			if len(job.Env) == 0 {
@@ -245,7 +315,21 @@ func Import(root string) (*Result, error) {
 			if j.TimeoutMinutes > 0 {
 				job.Timeout = fmt.Sprintf("%dm", j.TimeoutMinutes)
 			}
-			job.Run = "set -e\n" + strings.Join(cmds, "\n")
+			job.Run = jobScript(exports, cmds, job.Dir)
+			for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": id, "GITHUB_WORKFLOW": cmp.Or(wf.Name, ".github/workflows/"+base)} {
+				if strings.Contains(job.Run, name) {
+					if job.Env == nil {
+						job.Env = map[string]string{}
+					}
+					job.Env[name] = v
+				}
+			}
+			for _, m := range secretRe.FindAllStringSubmatch(strings.Join(used, "\n"), -1) {
+				if m[1] != "GITHUB_TOKEN" {
+					job.Secrets = appendUnique(job.Secrets, m[1])
+				}
+			}
+			sort.Strings(job.Secrets)
 			res.Jobs = append(res.Jobs, job)
 		}
 	}
@@ -255,15 +339,6 @@ func Import(root string) (*Result, error) {
 		}
 	}
 	sort.Strings(res.Secrets)
-	for i := range res.Jobs {
-		for _, m := range regexp.MustCompile(`\$([A-Z][A-Z0-9_]+)`).FindAllStringSubmatch(res.Jobs[i].Run, -1) {
-			for _, s := range res.Secrets {
-				if m[1] == s {
-					res.Jobs[i].Secrets = appendUnique(res.Jobs[i].Secrets, s)
-				}
-			}
-		}
-	}
 	if len(res.Services) == 0 {
 		res.Services = nil
 	}

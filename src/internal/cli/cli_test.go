@@ -174,3 +174,16 @@ func TestInitDockerfileUsesTheLocalToolsImage(t *testing.T) {
 		t.Fatalf("the generated config names the registry tools image:\n%s", cfg)
 	}
 }
+
+// A misspelt subcommand printed help and exited 0, which a script reads as a pass.
+func TestAMisspeltSubcommandIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"nope"}, {"config", "nope"}, {"vm", "nope"}, {"vm", "incus", "nope"}, {"remote", "nope"}, {"hooks", "nope"}, {"status", "nope", "nope"}} {
+		if out, code := lci(t, dir, append(args, "--json")...); code != 2 || oneJSON(t, out)["exit_name"] != "usage" {
+			t.Errorf("%v: exit %d %s", args, code, out)
+		}
+	}
+	if out, code := lci(t, dir, "config"); code != 0 || !strings.Contains(out, "validate") {
+		t.Errorf("a group alone shows its help: exit %d %s", code, out)
+	}
+}

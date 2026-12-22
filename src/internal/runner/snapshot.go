@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/vcs"
 )
 
 // Snapshot copies the project into dest so a run never executes against files an
@@ -23,12 +25,7 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 	}
 	if gitx.IsRepo(root) {
 		if staged {
-			prefix := strings.TrimSuffix(filepath.ToSlash(dest), "/") + "/"
-			if _, err := gitx.Run(root, "checkout-index", "--all", "--force", "--prefix="+prefix); err != nil {
-				return 0, err
-			}
-			files, _ := gitx.Run(root, "ls-files")
-			return strings.Count(files, "\n") + 1, nil
+			return stagedSnapshot(root, dest)
 		}
 		files, err := gitx.Files(root)
 		if err != nil {
@@ -57,7 +54,7 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		rel, _ := filepath.Rel(root, p)
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", ".local-ci", "node_modules", "vendor", ".venv", "target", "dist", "build", "__pycache__":
+			case ".git", ".hg", ".svn", ".bzr", ".sl", "CVS", ".local-ci", "node_modules", "vendor", ".venv", "target", "dist", "build", "__pycache__":
 				if rel != "." {
 					return filepath.SkipDir
 				}
@@ -71,6 +68,78 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		return err
 	})
 	return n, err
+}
+
+// stagedSnapshot writes the index's version of the project into dest.
+// checkout-index keeps paths from the top of the repository, so a project in a
+// subdirectory is checked out beside dest first and then moved into place.
+func stagedSnapshot(root, dest string) (int, error) {
+	sub, err := gitx.Run(root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return 0, err
+	}
+	to := dest
+	if sub != "" {
+		if to, err = os.MkdirTemp(filepath.Dir(dest), "index-"); err != nil {
+			return 0, err
+		}
+		defer os.RemoveAll(to)
+	}
+	prefix := strings.TrimSuffix(filepath.ToSlash(to), "/") + "/"
+	if _, err := gitx.Run(root, "checkout-index", "--all", "--force", "--prefix="+prefix); err != nil {
+		return 0, err
+	}
+	n := 0
+	err = filepath.WalkDir(to, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return err
+	})
+	if err != nil || sub == "" || n == 0 {
+		return n, err
+	}
+	if err := os.Remove(dest); err != nil {
+		return 0, err
+	}
+	return n, os.Rename(filepath.Join(to, filepath.FromSlash(sub)), dest)
+}
+
+// CommittedSnapshot writes the project as its last commit has it into dest and
+// returns the system and revision it came from.
+func CommittedSnapshot(ctx context.Context, root, dest string) (string, error) {
+	co := vcs.Detect(root)
+	if co == nil {
+		return "", fmt.Errorf("--committed needs a version-control checkout; %s is in none", root)
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dest), "committed-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	rev, err := co.Export(ctx, tmp)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	sub, err := filepath.Rel(co.Root, abs)
+	if err != nil {
+		return "", err
+	}
+	from := filepath.Join(tmp, sub)
+	if entries, err := os.ReadDir(from); err != nil || len(entries) == 0 {
+		return "", fmt.Errorf("%s %s has no files under %s", co.System, rev, sub)
+	}
+	if err := os.Rename(from, dest); err != nil {
+		return "", err
+	}
+	if dirty, err := co.Dirty(ctx); err == nil && dirty {
+		fmt.Fprintln(os.Stderr, "local-ci: files that are changed or not committed are not part of this run")
+	}
+	return co.System + " " + rev, nil
 }
 
 func copyFile(src, dst string) (bool, error) {
@@ -154,6 +223,9 @@ func tarDir(dir string) (io.Reader, error) {
 	return &buf, nil
 }
 
+// maxEntry bounds one file copied back from a guest.
+const maxEntry = 1 << 30
+
 func untar(r io.Reader, dest string) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -189,8 +261,11 @@ func untar(r io.Reader, dest string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(f, io.LimitReader(tr, 1<<30))
+			n, err := io.Copy(f, io.LimitReader(tr, maxEntry))
 			f.Close()
+			if err == nil && n != h.Size {
+				err = fmt.Errorf("%s is %d bytes; the limit for one file is %d", h.Name, h.Size, int64(maxEntry))
+			}
 			if err != nil {
 				return err
 			}

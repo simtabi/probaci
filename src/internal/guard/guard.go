@@ -6,22 +6,29 @@
 package guard
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
 )
 
 // Rule IDs. Documented in docs/guardrails.md and `local-ci explain guardrails`.
@@ -40,15 +47,19 @@ const (
 	RuleTestsMissing    = "tests-not-executed"
 	RulePaidEgress      = "paid-api-egress"
 	RuleApprovalInvalid = "approval-invalid"
+	RuleHiddenEdit      = "hidden-edit"
 )
 
 // Input is what a guardrail check needs.
 type Input struct {
 	Root   string
 	Config *config.Config
-	// Base is the commit to compare with. Empty means "compare with HEAD" (only
-	// uncommitted changes); a repo with no commits has nothing to compare.
+	// Base is the commit to compare with, from ResolveBase. Empty resolves it here.
 	Base string
+	// Staged judges the index, which is what a commit would contain.
+	Staged bool
+	// Committed judges HEAD, whatever the files on disk hold.
+	Committed bool
 }
 
 // Result lists violations and what was compared.
@@ -57,6 +68,60 @@ type Result struct {
 	Files      int                `json:"files_compared"`
 	Violations []report.Violation `json:"violations"`
 	Approvals  int                `json:"approvals_applied"`
+	// NotChecked says why nothing was compared. Empty means the rules ran.
+	NotChecked string `json:"not_checked,omitempty"`
+}
+
+// Base is what a change is judged against.
+type Base struct {
+	Commit  string            // the fork point; "" when there is nothing to compare with
+	Missing string            // why Commit is empty
+	Rules   config.Guardrails // the settings in force at Commit, not the change's own
+}
+
+// ResolveBase finds the commit a change started from and the guardrail settings
+// there, so that a change cannot choose what it is compared with or relax the
+// rules it is judged by. The branch name comes from the default branch's config;
+// the working config names it only when the default branch has none yet.
+func ResolveBase(root string, cfg *config.Config) Base {
+	b := Base{Rules: cfg.Guardrails.WithDefaults()}
+	switch {
+	case !gitx.IsRepo(root):
+		b.Missing = "not a git repository"
+		return b
+	case gitx.HEAD(root) == "":
+		b.Missing = "the repository has no commits yet"
+		return b
+	}
+	if ref := gitx.DefaultRef(root); ref != "" {
+		if r, ok := rulesAt(root, ref); ok {
+			b.Rules.BaseBranch = r.BaseBranch
+		}
+	}
+	name := b.Rules.BaseBranch
+	if b.Commit = gitx.ForkPoint(root, name); b.Commit == "" {
+		b.Missing = fmt.Sprintf("no commit shared with the base branch %q; fetch it with its history, or set guardrails.base_branch to the branch changes merge into", name)
+		return b
+	}
+	if r, ok := rulesAt(root, b.Commit); ok {
+		b.Rules = r
+		b.Rules.BaseBranch = name
+	}
+	return b
+}
+
+// rulesAt reads the guardrail settings committed at rev, or false if the project
+// had no config there. A config that no longer parses counts as having set nothing.
+func rulesAt(root, rev string) (config.Guardrails, bool) {
+	raw, ok := gitx.Show(root, rev, config.FileName)
+	if !ok {
+		return config.Guardrails{}, false
+	}
+	c := lenient(raw)
+	if c == nil {
+		c = &config.Config{}
+	}
+	return c.Guardrails.WithDefaults(), true
 }
 
 type matcher struct {
@@ -67,6 +132,9 @@ type matcher struct {
 func compile(list []string) []matcher {
 	var out []matcher
 	for _, m := range list {
+		if strings.TrimSpace(m) == "" {
+			continue // an older config at the base may hold one; it would match everything
+		}
 		pat := regexp.QuoteMeta(m)
 		if c := m[0]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
 			pat = `(?:^|[^A-Za-z0-9_.$])` + pat
@@ -85,21 +153,36 @@ var (
 // Check runs every diff-based rule.
 func Check(in Input) (*Result, error) {
 	res := &Result{Base: in.Base}
-	if !gitx.IsRepo(in.Root) || gitx.HEAD(in.Root) == "" {
-		return res, nil
+	if res.Base == "" {
+		b := ResolveBase(in.Root, in.Config)
+		if b.Commit == "" {
+			res.NotChecked = b.Missing
+			return res, nil
+		}
+		res.Base = b.Commit
 	}
-	base := in.Base
-	if base == "" {
-		base = "HEAD"
+	base := res.Base
+	rules, merged := rulesAt(in.Root, base)
+	if !merged {
+		rules = in.Config.Guardrails.WithDefaults()
 	}
-	res.Base = base
-	status, err := gitx.NameStatus(in.Root, base)
+	list := gitx.NameStatus
+	if in.Staged {
+		list = gitx.StagedStatus
+	} else if in.Committed {
+		list = gitx.CommittedStatus
+	}
+	status, err := list(in.Root, base)
 	if err != nil {
 		return nil, err
 	}
-	protected := in.Config.Guardrails.Protected
-	extraSkip := compile(in.Config.Guardrails.ExtraSkipMarkers)
-	extraLint := compile(in.Config.Guardrails.ExtraLintDisables)
+	extraSkip := compile(rules.ExtraSkipMarkers)
+	extraLint := compile(rules.ExtraLintDisables)
+	if !merged {
+		// A change that adds the config cannot also name some other protected file
+		// as its approvals file to get it past the rules.
+		rules.ApprovalsFile = config.DefaultApprovalsFile
+	}
 	files := make([]string, 0, len(status))
 	for f := range status {
 		files = append(files, f)
@@ -107,13 +190,20 @@ func Check(in Input) (*Result, error) {
 	sort.Strings(files)
 	res.Files = len(files)
 	var v []report.Violation
+	hidden, err := gitx.Hidden(in.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range hidden {
+		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to ignore edits to this file (assume-unchanged or skip-worktree), so no diff shows them; undo it with git update-index --no-assume-unchanged --no-skip-worktree"})
+	}
 	for _, f := range files {
 		st := status[f]
 		if strings.HasPrefix(f, ".local-ci/runs/") || f == ".local-ci/last" {
 			continue
 		}
 		isTest := IsTestFile(f)
-		prot := Protected(f, protected)
+		prot := Protected(f, rules.Protected)
 		if st == "D" {
 			switch {
 			case isTest:
@@ -125,21 +215,37 @@ func Check(in Input) (*Result, error) {
 			}
 			continue
 		}
-		if f == config.FileName {
-			v = append(v, configWeakening(in.Root, base, f)...)
+		if f == config.FileName || f == rules.ApprovalsFile {
+			// An approvals file is judged by ApplyApprovals; its entries name paths and
+			// are not exclusions.
+			if f == config.FileName {
+				v = append(v, configWeakening(in, base, f)...)
+			}
+			added, _, err := diffLines(in, base, f, st)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
 		}
 		if strings.HasPrefix(f, ".local-ci/recordings/") && st == "M" {
 			v = append(v, report.Violation{Rule: RuleRecordingEdited, File: f, Message: "a recorded API response was edited; recordings are evidence and must be re-recorded, not changed"})
 			continue
 		}
-		if skipScan(f) {
+		if fixture := strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/"); skipScan(f) || fixture {
+			// Not code, or fixtures that no test runner runs. The secret scan reads
+			// them all the same, and takes a marker there as permission.
+			added, _, err := diffLines(in, base, f, st)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
 		}
-		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
-			continue // fixtures, not test code; Go never runs them as tests
+		added, removed, err := diffLines(in, base, f, st)
+		if err != nil {
+			return nil, err
 		}
-		added, removed := diffLines(in.Root, base, f, st)
 		for _, a := range added {
 			if m := find(a.text, skipM, extraSkip); m != "" && (isTest || looksLikeTest(a.text)) {
 				v = append(v, report.Violation{Rule: RuleSkipAdded, File: f, Line: a.n, Message: "added " + m + " (a skipped test still counts as passing)"})
@@ -151,6 +257,7 @@ func Check(in Input) (*Result, error) {
 				v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + m})
 			}
 		}
+		v = append(v, allowedSecrets(f, content(in, f), added, false)...)
 		if isTest {
 			if dropped := countDecl(removed) - countDecl(added); dropped > 0 {
 				v = append(v, report.Violation{Rule: RuleTestsRemoved, File: f, Message: fmt.Sprintf("%d test declaration(s) removed", dropped)})
@@ -165,10 +272,26 @@ func Check(in Input) (*Result, error) {
 		}
 	}
 	res.Violations = v
-	n, err := ApplyApprovals(in.Root, in.Config, base, res.Violations)
+	n, err := ApplyApprovals(in.Root, rules, base, res.Violations)
+	if in.Staged || in.Committed {
+		// An approval names the content on disk. It covers the index or the commit only
+		// while the two are the same.
+		against := []string{"diff", "--quiet"}
+		if in.Committed {
+			against = append(against, "HEAD")
+		}
+		for i := range res.Violations {
+			if x := &res.Violations[i]; x.Approved && x.File != "" {
+				if _, derr := gitx.Run(in.Root, append(slices.Clone(against), "--", x.File)...); derr != nil {
+					x.Approved = false
+					n--
+				}
+			}
+		}
+	}
 	res.Approvals = n
 	if err != nil {
-		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: in.Config.Guardrails.ApprovalsFile, Message: err.Error()})
+		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: rules.ApprovalsFile, Message: err.Error()})
 	}
 	return res, nil
 }
@@ -207,44 +330,66 @@ func CompareTests(prev, cur *report.Record, maxDrop int) []report.Violation {
 type line struct {
 	n    int
 	text string
+	hunk int // which part of the diff it is from
 }
 
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 // diffLines returns added and removed lines for one file versus base.
-func diffLines(root, base, file, status string) (added, removed []line) {
-	if status == "A" {
+func diffLines(in Input, base, file, status string) (added, removed []line, err error) {
+	root := in.Root
+	if status == "A" && !in.Staged && !in.Committed {
 		if _, tracked := gitx.Show(root, base, file); !tracked {
 			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-			if err != nil || len(b) > 2<<20 {
-				return nil, nil
+			if err != nil {
+				if fi, serr := os.Stat(filepath.Join(root, filepath.FromSlash(file))); os.IsNotExist(serr) || (serr == nil && fi.IsDir()) {
+					return nil, nil, nil // gone since it was listed, a dangling link, or a nested repository
+				}
+				return nil, nil, err
+			}
+			if len(b) > 2<<20 && bytes.IndexByte(b[:8000], 0) >= 0 {
+				return nil, nil, nil // a large binary has no lines to judge
 			}
 			for i, l := range strings.Split(string(b), "\n") {
-				added = append(added, line{i + 1, l})
+				added = append(added, line{i + 1, l, 0})
 			}
-			return added, nil
+			return added, nil, nil
 		}
 	}
-	out, err := gitx.Run(root, "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", file)
-	if err != nil {
-		return nil, nil
+	// --text and --no-textconv: attributes, some of them outside the repository, can
+	// otherwise make git print "Binary files differ" for a test file.
+	// Settings can join parts of the diff with unchanged lines between them.
+	args := []string{"diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
+	if in.Staged {
+		args = append(args, "--cached")
 	}
-	n := 0
+	args = append(args, base)
+	if in.Committed {
+		args = append(args, "HEAD")
+	}
+	out, err := gitx.Run(root, append(args, "--", file)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	inHunk := false
+	n, hunk := 0, 0
 	for _, l := range strings.Split(out, "\n") {
 		if m := hunkRe.FindStringSubmatch(l); m != nil {
 			n, _ = strconv.Atoi(m[1])
+			inHunk = true
+			hunk++
 			continue
 		}
 		switch {
-		case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+		case !inHunk: // the file header
 		case strings.HasPrefix(l, "+"):
-			added = append(added, line{n, l[1:]})
+			added = append(added, line{n, l[1:], hunk})
 			n++
 		case strings.HasPrefix(l, "-"):
-			removed = append(removed, line{0, l[1:]})
+			removed = append(removed, line{0, l[1:], hunk})
 		}
 	}
-	return added, removed
+	return added, removed, nil
 }
 
 func find(s string, lists ...[]matcher) string {
@@ -256,6 +401,47 @@ func find(s string, lists ...[]matcher) string {
 		}
 	}
 	return ""
+}
+
+// content is the file as the run judges it: on disk, staged or committed.
+func content(in Input, f string) string {
+	if in.Staged || in.Committed {
+		rev := ""
+		if in.Committed {
+			rev = "HEAD"
+		}
+		s, _ := gitx.Show(in.Root, rev, f)
+		return s
+	}
+	b, _ := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(f)))
+	return string(b)
+}
+
+// allowedSecrets reports a marker that makes the secret scan pass over a value,
+// when the change brought either of the two. Text that only names the marker is not
+// reported. In code the marker itself is reported as a lint-disable, so markers is
+// false there.
+func allowedSecrets(f, text string, added []line, markers bool) []report.Violation {
+	if len(added) == 0 || !strings.Contains(text, secrets.AllowMarker) {
+		return nil
+	}
+	isNew := map[int]bool{}
+	for _, a := range added {
+		isNew[a.n] = true
+	}
+	var v []report.Violation
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, secrets.AllowMarker) || isNew[i+1] && !markers {
+			continue
+		}
+		same := secrets.Suspicious(l)
+		next := i+1 < len(lines) && secrets.Suspicious(lines[i+1])
+		if (same || next) && isNew[i+1] || next && isNew[i+2] {
+			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: i + 1, Message: secrets.AllowMarker + " hides something that looks like a credential from the secret scan"})
+		}
+	}
+	return v
 }
 
 func countDecl(ls []line) int {
@@ -284,35 +470,118 @@ func looksLikeTest(s string) bool {
 	return strings.Contains(s, "#[") || strings.Contains(s, "@pytest") || strings.Contains(s, "XCT")
 }
 
+// threshold is one limit read from a line of a config.
+type threshold struct {
+	key, name, raw string
+	val            float64
+	max            bool // a higher number is the weaker setting
+	n, hunk        int
+}
+
+func (t threshold) weakerThan(o threshold) bool {
+	if t.max {
+		return t.val > o.val
+	}
+	return t.val < o.val
+}
+
+func readThresholds(f string, l []line) []threshold {
+	name := strings.TrimPrefix(path.Base(f), ".")
+	golangci := strings.HasPrefix(name, "golangci.")
+	// Here a threshold is the most that is let through, not the least that is asked.
+	most := name == "clippy.toml" || name == "codecov.yml" || name == "codecov.yaml"
+	keys := thresholdKeys
+	if golangci {
+		keys = append(slices.Clone(keys), golangciKeys)
+	}
+	var out []threshold
+	for _, a := range l {
+		t := strings.TrimSpace(a.text)
+		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "/*") {
+			continue // commented out is not set
+		}
+		for _, re := range keys {
+			for _, m := range re.FindAllStringSubmatch(a.text, -1) {
+				e := threshold{key: strings.ToLower(m[1]), name: m[1], raw: m[2], n: a.n, hunk: a.hunk}
+				// golangci-lint's own limits, funlen's lines and the like, are all maxima.
+				e.max = golangci || strings.HasPrefix(e.key, "max") || most && e.key == "threshold"
+				if strings.EqualFold(e.raw, "max") {
+					e.val = math.Inf(1) // phpstan's strictest level
+				} else {
+					e.val, _ = strconv.ParseFloat(e.raw, 64)
+				}
+				if golangci && (e.val < 0 || e.val == 0 && strings.HasPrefix(e.key, "max")) {
+					e.val = math.Inf(1) // no limit
+				}
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// thresholds compares the limits of a config. The same name can be there several
+// times. Where a part of the diff has as many before as after, they are compared in
+// order. The rest are compared strictest with strictest, the next with the next, so
+// that sections can change places.
 func thresholds(f string, added, removed []line) []report.Violation {
-	old := map[string]float64{}
-	for _, r := range removed {
-		if m := thresholdKey.FindStringSubmatch(r.text); m != nil {
-			val, _ := strconv.ParseFloat(m[2], 64)
-			old[strings.ToLower(m[1])] = val
-		}
-	}
 	var v []report.Violation
-	for _, a := range added {
-		m := thresholdKey.FindStringSubmatch(a.text)
-		if m == nil {
-			continue
-		}
-		key := strings.ToLower(m[1])
-		nv, _ := strconv.ParseFloat(m[2], 64)
-		ov, ok := old[key]
-		if !ok {
-			continue
-		}
-		lowered := nv < ov
-		// For max-* keys a higher number is the weaker setting; for phpstan "level" a lower one.
-		if strings.HasPrefix(key, "max") {
-			lowered = nv > ov
-		}
-		if lowered {
-			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: a.n, Message: fmt.Sprintf("%s changed from %g to %g", m[1], ov, nv)})
+	compare := func(o, e threshold) {
+		if e.weakerThan(o) {
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %s to %s", e.name, o.raw, e.raw)})
 		}
 	}
+	type place struct {
+		key  string
+		hunk int
+	}
+	group := func(l []threshold) map[place][]threshold {
+		out := map[place][]threshold{}
+		for _, e := range l {
+			p := place{e.key, e.hunk}
+			out[p] = append(out[p], e)
+		}
+		return out
+	}
+	was, now := group(readThresholds(f, removed)), group(readThresholds(f, added))
+	oldRest, newRest := map[string][]threshold{}, map[string][]threshold{}
+	for p, old := range was {
+		if len(now[p]) == len(old) {
+			for i := range old {
+				compare(old[i], now[p][i])
+			}
+			delete(now, p)
+			continue
+		}
+		oldRest[p.key] = append(oldRest[p.key], old...)
+	}
+	for p, es := range now {
+		newRest[p.key] = append(newRest[p.key], es...)
+	}
+	strictest := func(a, b threshold) int {
+		switch {
+		case a.weakerThan(b):
+			return 1
+		case b.weakerThan(a):
+			return -1
+		}
+		return cmp.Compare(a.n, b.n)
+	}
+	for key, old := range oldRest {
+		es := newRest[key]
+		slices.SortFunc(old, strictest)
+		slices.SortFunc(es, strictest)
+		for i, e := range es {
+			compare(old[min(i, len(old)-1)], e) // one more than before must not be weaker than any before
+		}
+		if len(es) < len(old) {
+			o := old[len(es)]
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Message: fmt.Sprintf("%s (was %s) removed", o.name, o.raw)})
+		}
+	}
+	slices.SortFunc(v, func(a, b report.Violation) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Message, b.Message))
+	})
 	return v
 }
 
@@ -380,11 +649,11 @@ func globMatch(pattern, name string) bool {
 	return re.MatchString(name)
 }
 
-var globCache = map[string]*regexp.Regexp{}
+var globCache sync.Map // glob -> *regexp.Regexp; the MCP server runs checks in parallel
 
 func globToRegexp(g string) *regexp.Regexp {
-	if re, ok := globCache[g]; ok {
-		return re
+	if re, ok := globCache.Load(g); ok {
+		return re.(*regexp.Regexp)
 	}
 	var b strings.Builder
 	b.WriteString("^")
@@ -412,7 +681,7 @@ func globToRegexp(g string) *regexp.Regexp {
 	}
 	b.WriteString("$")
 	re := regexp.MustCompile(b.String())
-	globCache[g] = re
+	globCache.Store(g, re)
 	return re
 }
 
@@ -429,24 +698,37 @@ func lenient(raw string) *config.Config {
 	return &c
 }
 
-func configWeakening(root, base, f string) []report.Violation {
-	oldRaw, existed := gitx.Show(root, base, f)
+func configWeakening(in Input, base, f string) []report.Violation {
+	oldRaw, existed := gitx.Show(in.Root, base, f)
 	if !existed {
 		return nil // a new config cannot weaken an older one
 	}
-	b, err := os.ReadFile(filepath.Join(root, f))
-	if err != nil {
-		return nil
+	newRaw := ""
+	if in.Staged {
+		newRaw, _ = gitx.Show(in.Root, "", f)
+	} else if in.Committed {
+		newRaw, _ = gitx.Show(in.Root, "HEAD", f)
+	} else {
+		b, err := os.ReadFile(filepath.Join(in.Root, f))
+		if err != nil {
+			return nil
+		}
+		newRaw = string(b)
 	}
-	o, n := lenient(oldRaw), lenient(string(b))
+	o, n := lenient(oldRaw), lenient(newRaw)
 	if o == nil || n == nil {
 		return []report.Violation{{Rule: RuleConfigWeakened, File: f, Message: "config no longer parses"}}
 	}
 	return DiffConfig(o, n)
 }
 
-// DiffConfig lists every way n is weaker than o.
-func DiffConfig(o, n *config.Config) []report.Violation {
+// DiffConfig lists every way n is weaker than o. A field no rule here knows to be
+// harmless or stricter is reported when it changes, so a field added later is
+// covered from the start. Both sides are compared with their defaults filled in.
+func DiffConfig(before, after *config.Config) []report.Violation {
+	o, n := *before, *after
+	o.ApplyDefaults()
+	n.ApplyDefaults()
 	var v []report.Violation
 	add := func(format string, a ...any) {
 		v = append(v, report.Violation{Rule: RuleConfigWeakened, File: config.FileName, Message: fmt.Sprintf(format, a...)})
@@ -455,85 +737,216 @@ func DiffConfig(o, n *config.Config) []report.Violation {
 	for _, j := range n.Jobs {
 		nj[j.Name] = j
 	}
-	netRank := map[string]int{"": 0, "none": 0, "registry": 1, "open": 2}
 	for _, oj := range o.Jobs {
-		j, ok := nj[oj.Name]
-		if !ok {
+		if j, ok := nj[oj.Name]; ok {
+			diffJob(add, &o, &n, oj, j)
+		} else {
 			add("job %s removed", oj.Name)
-			continue
-		}
-		for _, t := range oj.Tiers {
-			if !contains(j.Tiers, t) {
-				add("job %s no longer runs in %s", oj.Name, t)
-			}
-		}
-		if j.Run != oj.Run || j.Builtin != oj.Builtin {
-			add("job %s command changed", oj.Name)
-		}
-		if j.Retries > oj.Retries {
-			add("job %s retries raised to %d", oj.Name, j.Retries)
-		}
-		if netRank[j.Network] > netRank[oj.Network] {
-			add("job %s network widened from %q to %q", oj.Name, oj.Network, j.Network)
-		}
-		if len(j.Paths) > 0 && len(oj.Paths) == 0 {
-			add("job %s now only runs when some files change", oj.Name)
 		}
 	}
-	if o.Coverage != nil && (n.Coverage == nil || n.Coverage.Min < o.Coverage.Min) {
-		add("coverage threshold lowered")
+	diffRunner(add, &o, &n)
+	diffCoverage(add, o.Coverage, n.Coverage)
+	diffGuardrails(add, o.Guardrails, n.Guardrails)
+	diffAI(add, o.AI, n.AI)
+	for _, k := range changedKeys(o.Services, n.Services) {
+		add("service %s changed or removed", k)
 	}
-	og, ng := o.Guardrails, n.Guardrails
-	for _, p := range og.Protected {
-		if !contains(ng.Protected, p) {
-			add("protected path %s removed", p)
-		}
+	for _, k := range changedKeys(o.Secrets, n.Secrets) {
+		add("the source of secret %s changed or was removed", k)
 	}
-	for _, a := range og.AgentIdentities {
-		if !contains(ng.AgentIdentities, a) {
-			add("agent identity %s removed", a)
-		}
+	for _, k := range changedKeys(o.VMs, n.VMs) {
+		add("vm %s changed or removed", k)
 	}
-	if ng.MaxTestDrop > og.MaxTestDrop {
-		add("max_test_drop raised from %d to %d", og.MaxTestDrop, ng.MaxTestDrop)
-	}
-	if og.RequireSignedApprovals && !ng.RequireSignedApprovals {
-		add("signed approvals no longer required")
-	}
-	if ng.ApprovalsFile != og.ApprovalsFile && og.ApprovalsFile != "" {
-		add("approvals file moved")
-	}
-	if og.BaseBranch != "" && ng.BaseBranch != og.BaseBranch {
-		add("base branch changed")
-	}
-	egRank := map[string]int{"": 0, "fail": 0, "block": 1, "warn": 2}
-	if egRank[n.AI.Egress] > egRank[o.AI.Egress] {
-		add("ai.egress relaxed to %s", n.AI.Egress)
-	}
-	if n.AI.Mode == "live" && o.AI.Mode != "live" {
-		add("ai.mode set to live")
-	}
-	if n.AI.Record && !o.AI.Record {
-		add("ai.record turned on")
-	}
-	for _, h := range o.AI.PaidHosts {
-		if len(n.AI.PaidHosts) > 0 && !contains(n.AI.PaidHosts, h) {
-			add("paid host %s removed", h)
-		}
-	}
-	if n.AI.Eval != nil {
-		if o.AI.Eval == nil || n.AI.Eval.Enabled && !o.AI.Eval.Enabled {
-			if n.AI.Eval.Enabled {
-				add("eval job enabled")
-			}
-		} else if n.AI.Eval.MaxUSD > o.AI.Eval.MaxUSD || n.AI.Eval.MaxRequests > o.AI.Eval.MaxRequests {
-			add("eval caps raised")
-		}
-	}
-	if o.Runner.Isolation != "host" && n.Runner.Isolation == "host" {
-		add("runner isolation changed to host")
+	// Images count through the jobs that use them; project is only a label.
+	for _, f := range changedFields(o, n, "Version", "Project", "Images", "Runner", "Tiers", "Jobs", "Services", "Secrets", "Guardrails", "Coverage", "AI", "VMs") {
+		add("%s changed", f)
 	}
 	return v
+}
+
+type addFunc func(format string, a ...any)
+
+func diffJob(add addFunc, o, n *config.Config, oj, j config.Job) {
+	for _, t := range oj.Tiers {
+		if !contains(j.Tiers, t) {
+			add("job %s no longer runs in %s", oj.Name, t)
+		}
+	}
+	if j.Run != oj.Run || j.Builtin != oj.Builtin {
+		add("job %s command changed", oj.Name)
+	}
+	if j.Retries > oj.Retries {
+		add("job %s retries raised to %d", oj.Name, j.Retries)
+	}
+	netRank := map[string]int{"": 0, "none": 0, "registry": 1, "open": 2}
+	if netRank[j.Network] > netRank[oj.Network] {
+		add("job %s network widened from %q to %q", oj.Name, oj.Network, j.Network)
+	}
+	switch {
+	case len(j.Paths) == 0: // runs whatever changed
+	case len(oj.Paths) == 0:
+		add("job %s now only runs when some files change", oj.Name)
+	default:
+		for _, p := range missing(oj.Paths, j.Paths) {
+			add("job %s no longer runs when %s changes", oj.Name, p)
+		}
+	}
+	for _, p := range missing(oj.AffectedBy, j.AffectedBy) {
+		add("job %s is no longer affected by %s", oj.Name, p)
+	}
+	if was, now := o.JobTimeout(oj), n.JobTimeout(j); now > was {
+		add("job %s timeout raised from %s to %s", oj.Name, was, now)
+	}
+	if was, now := o.Image(oj), n.Image(j); was != now {
+		add("job %s image changed from %s to %s", oj.Name, was, now)
+	}
+	// Tool only makes a missing program fail sooner; Explain is prose.
+	for _, f := range changedFields(oj, j, "Name", "Tiers", "Run", "Builtin", "Retries", "Network", "Paths", "AffectedBy", "Timeout", "Image", "Tool", "Explain") {
+		add("job %s %s changed", oj.Name, f)
+	}
+}
+
+func diffRunner(add addFunc, o, n *config.Config) {
+	if o.Runner.Isolation != "host" && n.Runner.Isolation != o.Runner.Isolation {
+		add("runner isolation changed to %s", n.Runner.Isolation)
+	}
+	for _, h := range missing(n.Runner.Registry, o.Runner.Registry) {
+		add("registry allowlist widened with %s", h)
+	}
+	for _, t := range []string{"pre-commit", "pre-push", "full"} {
+		if was, now := o.TierBudget(t), n.TierBudget(t); now > was {
+			add("%s budget raised from %s to %s", t, was, now)
+		}
+	}
+	if o.Runner.Workspace != "shared" && n.Runner.Workspace == "shared" {
+		add("jobs share one copy of the project again (runner workspace changed to shared)")
+	}
+	// The timeout counts through the jobs that use it; the rest is only speed.
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace") {
+		add("runner %s changed", f)
+	}
+}
+
+func diffCoverage(add addFunc, o, n *config.Coverage) {
+	if o == nil {
+		return
+	}
+	if n == nil || n.Min < o.Min {
+		add("coverage threshold lowered")
+		return
+	}
+	for _, f := range changedFields(*o, *n, "Min") {
+		add("coverage %s changed", f)
+	}
+}
+
+func diffGuardrails(add addFunc, o, n config.Guardrails) {
+	for _, p := range missing(o.Protected, n.Protected) {
+		add("protected path %s removed", p)
+	}
+	for _, a := range missing(o.AgentIdentities, n.AgentIdentities) {
+		add("agent identity %s removed", a)
+	}
+	for _, m := range missing(o.ExtraSkipMarkers, n.ExtraSkipMarkers) {
+		add("skip marker %s removed", m)
+	}
+	for _, m := range missing(o.ExtraLintDisables, n.ExtraLintDisables) {
+		add("lint disable marker %s removed", m)
+	}
+	if n.MaxTestDrop > o.MaxTestDrop {
+		add("max_test_drop raised from %d to %d", o.MaxTestDrop, n.MaxTestDrop)
+	}
+	if o.RequireSignedApprovals && !n.RequireSignedApprovals {
+		add("signed approvals no longer required")
+	}
+	if n.ApprovalsFile != o.ApprovalsFile {
+		add("approvals file moved")
+	}
+	if n.BaseBranch != o.BaseBranch {
+		add("base branch changed")
+	}
+	for _, f := range changedFields(o, n, "Protected", "AgentIdentities", "ExtraSkipMarkers", "ExtraLintDisables", "MaxTestDrop", "RequireSignedApprovals", "ApprovalsFile", "BaseBranch") {
+		add("guardrails %s changed", f)
+	}
+}
+
+func diffAI(add addFunc, o, n config.AI) {
+	egRank := map[string]int{"fail": 0, "warn": 1, "block": 2} // block says nothing about a refused call
+	if egRank[n.Egress] > egRank[o.Egress] {
+		add("ai.egress relaxed to %s", n.Egress)
+	}
+	if n.Mode != o.Mode && n.Mode != "offline" {
+		add("ai.mode set to %s", n.Mode)
+	}
+	if n.Record && !o.Record {
+		add("ai.record turned on")
+	}
+	for _, h := range missing(o.PaidHosts, n.PaidHosts) {
+		add("paid host %s removed", h)
+	}
+	if e := n.Eval; e != nil && e.Enabled {
+		if o.Eval == nil || !o.Eval.Enabled {
+			add("eval job enabled")
+		} else {
+			if e.MaxUSD > o.Eval.MaxUSD || e.MaxRequests > o.Eval.MaxRequests {
+				add("eval caps raised")
+			}
+			for _, f := range changedFields(*o.Eval, *e, "Enabled", "MaxUSD", "MaxRequests") {
+				add("eval %s changed", f)
+			}
+		}
+	}
+	if o.Goldens != nil && !reflect.DeepEqual(o.Goldens, n.Goldens) {
+		add("ai.goldens changed or removed")
+	}
+	for _, f := range changedFields(o, n, "Egress", "Mode", "Record", "PaidHosts", "Eval", "Goldens") {
+		add("ai.%s changed", f)
+	}
+}
+
+// changedFields returns the YAML names of the fields that differ between two
+// values of one struct type, leaving out the named Go fields.
+func changedFields(o, n any, skip ...string) []string {
+	ov, nv := reflect.ValueOf(o), reflect.ValueOf(n)
+	var out []string
+	for i := range ov.NumField() {
+		f := ov.Type().Field(i)
+		if !f.IsExported() || contains(skip, f.Name) {
+			continue
+		}
+		a, b := ov.Field(i), nv.Field(i)
+		if k := f.Type.Kind(); (k == reflect.Slice || k == reflect.Map) && a.Len() == 0 && b.Len() == 0 {
+			continue // absent and empty mean the same
+		}
+		if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+			name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// changedKeys returns the keys of o whose value in n is different or absent.
+func changedKeys[T any](o, n map[string]T) []string {
+	var out []string
+	for k, a := range o {
+		if b, ok := n[k]; !ok || !reflect.DeepEqual(a, b) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// missing returns the entries of l that are not in other.
+func missing(l, other []string) []string {
+	var out []string
+	for _, s := range l {
+		if !contains(other, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func contains(l []string, s string) bool {
@@ -574,32 +987,36 @@ func FileHash(root, f string) string {
 }
 
 // ApplyApprovals marks approved violations. The approvals file counts only when
-// it is committed unchanged, its last commit is by a non-agent identity, and (if
-// required) that commit is signed.
-func ApplyApprovals(root string, cfg *config.Config, base string, vs []report.Violation) (int, error) {
-	af := cfg.Guardrails.ApprovalsFile
+// it is committed unchanged, its last commit was neither written nor made by an
+// agent identity, and (if required) that commit is signed. rules are the settings
+// at the base commit.
+func ApplyApprovals(root string, rules config.Guardrails, base string, vs []report.Violation) (int, error) {
+	af := rules.ApprovalsFile
 	abs := filepath.Join(root, filepath.FromSlash(af))
-	raw, err := os.ReadFile(abs)
-	if err != nil {
+	if _, err := os.Stat(abs); err != nil {
 		return 0, nil
 	}
 	if out, _ := gitx.Run(root, "status", "--porcelain", "--", af); out != "" {
 		return 0, fmt.Errorf("%s has uncommitted changes; approvals count only once a person commits them", af)
 	}
-	author, sha := gitx.LastCommitAuthor(root, af)
-	if sha == "" {
+	sha, author, committer := gitx.LastCommit(root, af)
+	// The content comes from the commit whose author is judged, not from disk.
+	raw, committed := gitx.Show(root, "HEAD", af)
+	if sha == "" || !committed {
 		return 0, fmt.Errorf("%s is not committed", af)
 	}
-	for _, id := range cfg.Guardrails.AgentIdentities {
-		if id != "" && strings.Contains(strings.ToLower(author), strings.ToLower(id)) {
-			return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, author)
+	for _, id := range rules.AgentIdentities {
+		for _, who := range []string{author, committer} {
+			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
+				return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, who)
+			}
 		}
 	}
-	if cfg.Guardrails.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
+	if rules.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
 		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
 	}
 	var a Approvals
-	if err := yaml.Unmarshal(raw, &a); err != nil {
+	if err := yaml.Unmarshal([]byte(raw), &a); err != nil {
 		return 0, fmt.Errorf("%s: %w", af, err)
 	}
 	n := 0
