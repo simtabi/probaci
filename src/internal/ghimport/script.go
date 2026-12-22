@@ -3,6 +3,7 @@ package ghimport
 import (
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -72,12 +73,29 @@ func toRoot(dir string) string {
 // GitHub fills it in before the shell runs; a shell variable there stays as text.
 func quotedSecret(script string) bool {
 	var quote byte
+	var docs []heredoc
 	for i := 0; i < len(script); i++ {
 		c := script[i]
 		switch {
 		case quote == '\'' && c == '$':
 			if at := secretRe.FindStringIndex(script[i:]); at != nil && at[0] == 0 {
 				return true
+			}
+		case quote == 0 && c == '\n' && len(docs) > 0:
+			for _, d := range docs {
+				body, rest := d.split(script[i+1:])
+				if d.quoted && secretRe.MatchString(body) {
+					return true
+				}
+				i = len(script) - len(rest) - 1
+			}
+			docs = nil
+		case quote == 0 && strings.HasPrefix(script[i:], "<<<"):
+			i += 2
+		case quote == 0 && c == '<':
+			if m := heredocRe.FindStringSubmatch(script[i:]); m != nil {
+				docs = append(docs, heredoc{word: strings.Trim(m[1], `\'"`), quoted: strings.ContainsAny(m[1], `\'"`)})
+				i += len(m[0]) - 1
 			}
 		case quote != 0 && c == quote:
 			quote = 0
@@ -92,6 +110,30 @@ func quotedSecret(script string) bool {
 		}
 	}
 	return false
+}
+
+// heredoc is a <<WORD. The shell fills in variables in its text unless WORD is quoted.
+type heredoc struct {
+	word   string
+	quoted bool
+}
+
+var heredocRe = regexp.MustCompile(`^<<-?[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[A-Za-z0-9_]+)`)
+
+// split cuts s after the line that ends the heredoc.
+func (h heredoc) split(s string) (body, rest string) {
+	for at := 0; at < len(s); {
+		line, _, more := strings.Cut(s[at:], "\n")
+		end := at + len(line)
+		if more {
+			end++
+		}
+		if strings.TrimLeft(line, "\t") == h.word {
+			return s[:at], s[end:]
+		}
+		at = end
+	}
+	return s, ""
 }
 
 // stepScript runs one step with its own directory, env and shell, stopping at the

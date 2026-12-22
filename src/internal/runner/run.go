@@ -128,6 +128,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		// Without the list every job would be skipped as "not affected".
 		if opt.Staged {
 			req.Changed, err = gitx.Staged(opt.Root)
+		} else if opt.Committed && gitx.IsRepo(opt.Root) {
+			if e.rec.BaseCommit == "" {
+				req.ChangedOnly = false // nothing says what the commit changed
+			} else {
+				req.Changed, err = gitx.Committed(opt.Root, e.rec.BaseCommit)
+			}
 		} else {
 			req.Changed, err = gitx.Changed(opt.Root, e.rec.BaseCommit)
 		}

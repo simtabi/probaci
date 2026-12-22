@@ -227,6 +227,15 @@ func Staged(dir string) ([]string, error) {
 	return nulList(out), nil
 }
 
+// Committed lists the paths that differ between base and HEAD, relative to dir.
+func Committed(dir, base string) ([]string, error) {
+	out, err := Run(dir, "diff", "--relative", "--name-only", "--no-renames", "-z", base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return nulList(out), nil
+}
+
 // Files lists the files a run snapshot should contain: tracked plus untracked
 // files that are not ignored. Deleted tracked files are omitted.
 func Files(dir string) ([]string, error) {

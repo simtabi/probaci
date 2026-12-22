@@ -26,7 +26,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
 | `focus-marker-added` | `.only`, `fit`, `fdescribe` or similar is added |
 | `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, coverage ignores, ...) |
-| `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, coverage thresholds, phpstan `level`) or a maximum goes up |
+| `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, the limits in `.golangci.yml`) |
 | `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config |
 | `snapshot-deleted` | a snapshot file or snapshot entries are removed |
 | `recording-edited` | a recorded API response is modified |
@@ -46,7 +46,7 @@ Every setting is compared with the one at the fork point, with defaults filled i
 
 So a new image version, an `env` value or a changed `install` needs an approval, because each can change what a check really does. Changing a script that a job calls is not detected: see [limitations](limitations.md).
 
-Files under `testdata/` are fixtures and are not scanned for markers. Markdown and other prose files are not scanned.
+Files under `testdata/` are fixtures and are not scanned for markers, nor are Markdown and other prose files. One marker is looked for in every file: `allow-secret` on or above something that looks like a credential.
 
 ## Approving a legitimate change
 

@@ -154,11 +154,14 @@ func TestTheFirstMatrixValueIsUsed(t *testing.T) {
 
 func TestASecretInSingleQuotesIsReported(t *testing.T) {
 	for run, want := range map[string]bool{
-		`curl -d '{"k": "${{ secrets.K }}"}' x`:              true,
-		`curl -d "${{ secrets.K }}" x`:                       false,
-		`curl -H 'A: b' -d ${{ secrets.K }} 'c'`:             false,
-		`echo "it's ${{ secrets.K }}" 'x'`:                   false,
-		"# don't\n          echo ${{ secrets.K }} # isn't\n": false,
+		`curl -d '{"k": "${{ secrets.K }}"}' x`:                          true,
+		`curl -d "${{ secrets.K }}" x`:                                   false,
+		`curl -H 'A: b' -d ${{ secrets.K }} 'c'`:                         false,
+		`echo "it's ${{ secrets.K }}" 'x'`:                               false,
+		"cat > f <<'EOF'\n          t=${{ secrets.K }}\n          EOF\n": true,
+		"cat > f <<EOF\n          it's here\n          t=${{ secrets.K }}\n          EOF\n          echo 'x'\n": false,
+		"cat <<'A' <<B\n          1\n          A\n          ${{ secrets.K }}\n          B\n":                    false,
+		"# don't\n          echo ${{ secrets.K }} # isn't\n":                                                    false,
 	} {
 		_, _, reasons := importJobs(t, "  a:\n    steps:\n      - run: |\n          "+run+"\n")
 		if got := strings.Contains(reasons, "single quotes"); got != want {

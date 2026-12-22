@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -76,5 +77,39 @@ func TestScanReadsLockFilesAndLongFilesAndNamesWhatItDidNot(t *testing.T) {
 	}
 	if strings.Join(unread, " ") != "data.bin gone.txt" {
 		t.Errorf("not read: %v", unread)
+	}
+}
+
+func TestAPrivateKeyIsMaskedWhateverIsPrintedBeforeItsLines(t *testing.T) {
+	raw := make([]byte, 108)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	b := base64.StdEncoding.EncodeToString(raw)
+	key := []string{"-----BEGIN " + "RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "", b[:64], b[64:128], b[128:], "-----END " + "RSA PRIVATE KEY-----"}
+	for name, prefix := range map[string]func(int) string{
+		"none":    func(int) string { return "" },
+		"diff":    func(int) string { return "-" },
+		"number":  func(i int) string { return fmt.Sprintf("%6d\t", i) },
+		"file":    func(int) string { return "key.pem:" },
+		"compose": func(int) string { return "app-1  | " },
+		"time":    func(i int) string { return fmt.Sprintf("2026-12-22T10:00:0%d.000Z ", i) },
+		"quote":   func(int) string { return `> "` },
+	} {
+		text := ""
+		for i, l := range key {
+			text += prefix(i) + l + "\n"
+		}
+		got := written(t, &secrets.Masker{}, text+"after\n")
+		if strings.Contains(got, b[:64]) || strings.Contains(got, b[64:128]) || strings.Contains(got, b[128:]) || !strings.HasSuffix(got, "\nafter\n") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestTextThatNamesAKeyHidesNothing(t *testing.T) {
+	text := "want a file that starts with -----BEGIN " + "RSA PRIVATE KEY-----\nFAILED\nError: tls_test.go:14 got nil\npanic: nil\n"
+	if got := written(t, &secrets.Masker{}, text); got != text {
+		t.Errorf("the reason of the failure is gone: %q", got)
 	}
 }

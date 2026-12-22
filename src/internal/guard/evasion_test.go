@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -40,20 +41,34 @@ func TestEveryThresholdOnALineAndOfAFileCounts(t *testing.T) {
 	testutil.Isolate(t)
 	one := "coverageThreshold: { global: { branches: 80, functions: 80, lines: 80, statements: 80 } }\n"
 	two := "a:\n  lines: 90\nb:\n  lines: 50\n"
+	golangci := ".golangci.yml"
 	for name, c := range map[string]struct {
 		before, after string
 		want          int
+		file          string
 	}{
-		"the last on a line":     {one, strings.Replace(one, "statements: 80", "statements: 10", 1), 1},
-		"all on a line":          {one, strings.ReplaceAll(one, "80", "10"), 4},
-		"the first of two":       {two, "a:\n  lines: 10\nb:\n  lines: 50\n\n", 1},
-		"both, one of them up":   {two, "a:\n  lines: 60\nb:\n  lines: 60\n", 1},
-		"the two change places":  {two, "b:\n  lines: 50\na:\n  lines: 90\n", 0},
-		"one of two is removed":  {two, "a:\n  lines: 90\n", 1},
-		"raised":                 {two, "a:\n  lines: 95\nb:\n  lines: 55\n", 0},
-		"a maximum of two grows": {"max-warnings: 0\nx: {max-warnings: 5}\n", "max-warnings: 9\nx: {max-warnings: 5}\n", 1},
+		"the last on a line":     {one, strings.Replace(one, "statements: 80", "statements: 10", 1), 1, ""},
+		"all on a line":          {one, strings.ReplaceAll(one, "80", "10"), 4, ""},
+		"the first of two":       {two, "a:\n  lines: 10\nb:\n  lines: 50\n\n", 1, ""},
+		"both, one of them up":   {two, "a:\n  lines: 60\nb:\n  lines: 60\n", 1, ""},
+		"the two change places":  {two, "b:\n  lines: 50\na:\n  lines: 90\n", 0, ""},
+		"one of two is removed":  {two, "a:\n  lines: 90\n", 1, ""},
+		"raised":                 {two, "a:\n  lines: 95\nb:\n  lines: 55\n", 0, ""},
+		"a maximum of two grows": {"max-warnings: 0\nx: {max-warnings: 5}\n", "max-warnings: 9\nx: {max-warnings: 5}\n", 1, ""},
+		"one down, another up":   {two, "a:\n  lines: 70\nb:\n  lines: 95\n", 1, ""},
+		"another word":           {"compression-level: 9\n", "compression-level: 6\n", 0, ""},
+		"phpstan's highest":      {"level: max\n", "level: 1\n", 1, ""},
+		"phpstan's, removed":     {"x: 1\nlevel: max\n", "x: 1\n", 1, ""},
+		"after a space":          {"run: eslint --max-warnings 0\n", "run: eslint --max-warnings 500\n", 1, ""},
+		"a maximum grows":        {"max-statements=50\n", "max-statements=500\n", 1, ""},
+		"a maximum shrinks":      {"max-statements=500\n", "max-statements=50\n", 0, ""},
+		"commented out":          {"lines: 80,\n", "/* lines: 80, */\n", 1, ""},
+		"codecov":                {"target: 80%\n", "target: 10%\n", 1, "codecov.yml"},
+		"golangci stricter":      {"funlen:\n  lines: 600\n", "funlen:\n  lines: 60\n", 0, golangci},
+		"golangci weaker":        {"funlen:\n  lines: 60\n", "funlen:\n  lines: 600\n", 1, golangci},
+		"golangci without limit": {"max-same-issues: 3\n", "max-same-issues: 0\n", 1, golangci},
 	} {
-		if got := violations(t, map[string]string{"jest.config.js": c.before}, map[string]string{"jest.config.js": c.after}); got[guard.RuleThreshold] != c.want {
+		if got := violations(t, map[string]string{cmp.Or(c.file, "jest.config.js"): c.before}, map[string]string{cmp.Or(c.file, "jest.config.js"): c.after}); got[guard.RuleThreshold] != c.want {
 			t.Errorf("%s: %v, want %d", name, got, c.want)
 		}
 	}
@@ -66,6 +81,18 @@ func TestAnAllowedSecretIsReportedInAnyFile(t *testing.T) {
 	for _, f := range []string{"notes.txt", "docs/a.md", "testdata/x.env", "src/testdata/x.env"} {
 		if got := violations(t, map[string]string{f: "a\n"}, map[string]string{f: "a\n# " + marker + "\n" + key + "\n"}); got[guard.RuleLintDisable] != 1 {
 			t.Errorf("%s: %v", f, got)
+		}
+	}
+	for f, comment := range map[string]string{"notes.txt": "# ", "a.go": "// "} {
+		was := "a\n" + comment + marker + "\nb\n"
+		if got := violations(t, map[string]string{f: was}, map[string]string{f: strings.Replace(was, "b\n", key+"\nb\n", 1)}); got[guard.RuleLintDisable] != 1 {
+			t.Errorf("%s: a credential put under a marker that was there: %v", f, got)
+		}
+		if got := violations(t, map[string]string{f: was + key + "\n"}, map[string]string{f: was + comment + marker + "\n" + key + "\n"}); got[guard.RuleLintDisable] != 1 {
+			t.Errorf("%s: a marker put above a credential that was there: %v", f, got)
+		}
+		if got := violations(t, map[string]string{f: comment + marker + "\n" + key + "\n"}, map[string]string{f: comment + marker + "\n" + key + "\nmore\n"}); got[guard.RuleLintDisable] != 0 {
+			t.Errorf("%s: both were there: %v", f, got)
 		}
 	}
 	if got := violations(t, map[string]string{"docs/a.md": "a\n"}, map[string]string{"docs/a.md": "a\nWrite `" + marker + "` above a fixture.\nMore text.\n"}); got[guard.RuleLintDisable] != 0 {

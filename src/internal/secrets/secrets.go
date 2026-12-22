@@ -241,35 +241,65 @@ type Writer struct {
 	m   *Masker
 	w   interface{ Write([]byte) (int, error) }
 	buf []byte
-	key bool // inside a private key
+	key keyState
 	mu  sync.Mutex
 }
 
 var (
 	keyBegin = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
 	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
-	keyBody  = regexp.MustCompile(`^([A-Za-z0-9+/=]*|[A-Za-z-]+: .*)$`)
+	keyRun   = regexp.MustCompile(`[A-Za-z0-9+/=]{40,}`)
+	keyLast  = regexp.MustCompile(`^[A-Za-z0-9+/=]+\W?$`)
+	keyField = regexp.MustCompile(`\b(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): `)
 )
+
+// keyState follows a private key that is printed line by line, with or without
+// something before each line: a line number, a time, the name of a file.
+type keyState struct {
+	open   bool
+	before int // lines since the first
+	at     int // where the key's text starts in a line; -1 until there was one
+}
+
+// hides reports whether a line, without colours, is part of a private key.
+func (k *keyState) hides(text string) bool {
+	if keyBegin.MatchString(text) {
+		*k = keyState{open: !keyEnd.MatchString(text), at: -1}
+		return false // it says that there is a key, and holds none of it
+	}
+	if !k.open {
+		return false
+	}
+	if keyEnd.MatchString(text) {
+		k.open = false
+		return true
+	}
+	if run := keyRun.FindStringIndex(text); run != nil {
+		k.at = run[0]
+		return true
+	}
+	if k.at < 0 { // a few headers and an empty line can come before the key's text
+		k.before++
+		k.open = k.before < 8
+		return keyField.MatchString(text)
+	}
+	k.open = false // the last line of the text is shorter
+	return len(text) > k.at && keyLast.MatchString(text[k.at:])
+}
 
 // line masks one line. A terminal escape inside a secret hides it from String, and
 // whoever shows the log without escapes joins it again, so such a line is written
-// without them. A private key is masked from its first line to its last.
+// without them.
 func (w *Writer) line(s string) string {
 	s = w.m.String(s)
-	if plain := report.Plain(s); plain != s {
+	plain := report.Plain(s)
+	if plain != s {
 		if again := w.m.String(plain); again != plain {
 			s = again
 		}
 	}
-	nl := s[len(strings.TrimRight(s, "\r\n")):]
-	switch text := strings.TrimSpace(report.Plain(s)); {
-	case w.key && keyEnd.MatchString(text):
-		w.key = false
-		return Mask + nl
-	case w.key && keyBody.MatchString(text):
-		return Mask + nl
-	default:
-		w.key = keyBegin.MatchString(text) && !keyEnd.MatchString(text)
+	if w.key.hides(strings.TrimRight(plain, "\r\n")) {
+		return Mask + s[len(strings.TrimRight(s, "\r\n")):]
 	}
 	return s
 }

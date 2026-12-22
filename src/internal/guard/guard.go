@@ -11,7 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -230,7 +230,7 @@ func Check(in Input) (*Result, error) {
 			if err != nil {
 				return nil, err
 			}
-			v = append(v, allowedSecrets(f, added)...)
+			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
 		}
 		if f == rules.ApprovalsFile {
@@ -251,6 +251,7 @@ func Check(in Input) (*Result, error) {
 				v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + m})
 			}
 		}
+		v = append(v, allowedSecrets(f, content(in, f), added, false)...)
 		if isTest {
 			if dropped := countDecl(removed) - countDecl(added); dropped > 0 {
 				v = append(v, report.Violation{Rule: RuleTestsRemoved, File: f, Message: fmt.Sprintf("%d test declaration(s) removed", dropped)})
@@ -323,6 +324,7 @@ func CompareTests(prev, cur *report.Record, maxDrop int) []report.Violation {
 type line struct {
 	n    int
 	text string
+	hunk int // which part of the diff it is from
 }
 
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
@@ -343,7 +345,7 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 				return nil, nil, nil // a large binary has no lines to judge
 			}
 			for i, l := range strings.Split(string(b), "\n") {
-				added = append(added, line{i + 1, l})
+				added = append(added, line{i + 1, l, 0})
 			}
 			return added, nil, nil
 		}
@@ -363,20 +365,21 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 		return nil, nil, err
 	}
 	inHunk := false
-	n := 0
+	n, hunk := 0, 0
 	for _, l := range strings.Split(out, "\n") {
 		if m := hunkRe.FindStringSubmatch(l); m != nil {
 			n, _ = strconv.Atoi(m[1])
 			inHunk = true
+			hunk++
 			continue
 		}
 		switch {
 		case !inHunk: // the file header
 		case strings.HasPrefix(l, "+"):
-			added = append(added, line{n, l[1:]})
+			added = append(added, line{n, l[1:], hunk})
 			n++
 		case strings.HasPrefix(l, "-"):
-			removed = append(removed, line{0, l[1:]})
+			removed = append(removed, line{0, l[1:], hunk})
 		}
 	}
 	return added, removed, nil
@@ -393,16 +396,42 @@ func find(s string, lists ...[]matcher) string {
 	return ""
 }
 
-// allowedSecrets reports a marker that makes the secret scan pass over a value.
-// Text that only names the marker is not reported.
-func allowedSecrets(f string, added []line) []report.Violation {
+// content is the file as the run judges it: on disk, staged or committed.
+func content(in Input, f string) string {
+	if in.Staged || in.Committed {
+		rev := ""
+		if in.Committed {
+			rev = "HEAD"
+		}
+		s, _ := gitx.Show(in.Root, rev, f)
+		return s
+	}
+	b, _ := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(f)))
+	return string(b)
+}
+
+// allowedSecrets reports a marker that makes the secret scan pass over a value,
+// when the change brought either of the two. Text that only names the marker is not
+// reported. In code the marker itself is reported as a lint-disable, so markers is
+// false there.
+func allowedSecrets(f, text string, added []line, markers bool) []report.Violation {
+	if len(added) == 0 || !strings.Contains(text, secrets.AllowMarker) {
+		return nil
+	}
+	isNew := map[int]bool{}
+	for _, a := range added {
+		isNew[a.n] = true
+	}
 	var v []report.Violation
-	for i, a := range added {
-		if !strings.Contains(a.text, secrets.AllowMarker) {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, secrets.AllowMarker) || isNew[i+1] && !markers {
 			continue
 		}
-		if secrets.Suspicious(a.text) || i+1 < len(added) && added[i+1].n == a.n+1 && secrets.Suspicious(added[i+1].text) {
-			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + secrets.AllowMarker + " beside something that looks like a credential"})
+		same := secrets.Suspicious(l)
+		next := i+1 < len(lines) && secrets.Suspicious(lines[i+1])
+		if (same || next) && isNew[i+1] || next && isNew[i+2] {
+			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: i + 1, Message: secrets.AllowMarker + " hides something that looks like a credential from the secret scan"})
 		}
 	}
 	return v
@@ -434,59 +463,111 @@ func looksLikeTest(s string) bool {
 	return strings.Contains(s, "#[") || strings.Contains(s, "@pytest") || strings.Contains(s, "XCT")
 }
 
-func thresholds(f string, added, removed []line) []report.Violation {
-	type entry struct {
-		key, name string
-		val       float64
-		n         int
+// threshold is one limit read from a line of a config.
+type threshold struct {
+	key, name, raw string
+	val            float64
+	max            bool // a higher number is the weaker setting
+	n, hunk        int
+}
+
+func (t threshold) weakerThan(o threshold) bool {
+	if t.max {
+		return t.val > o.val
 	}
-	read := func(l []line) []entry {
-		var out []entry
-		for _, a := range l {
-			t := strings.TrimSpace(a.text)
-			if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") {
-				continue // commented out is not set
-			}
-			for _, m := range thresholdKey.FindAllStringSubmatch(a.text, -1) {
-				val, _ := strconv.ParseFloat(m[2], 64)
-				out = append(out, entry{strings.ToLower(m[1]), m[1], val, a.n})
-			}
+	return t.val < o.val
+}
+
+func readThresholds(f string, l []line) []threshold {
+	golangci := strings.HasPrefix(path.Base(f), ".golangci.")
+	var out []threshold
+	for _, a := range l {
+		t := strings.TrimSpace(a.text)
+		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "/*") {
+			continue // commented out is not set
 		}
-		return out
-	}
-	// A key can be there several times, so the strictest old value is compared with
-	// the strictest new one, the next with the next, and so on. For max-* keys a
-	// higher number is the weaker setting; for the others, phpstan's level too, a lower.
-	group := func(l []entry) map[string][]entry {
-		out := map[string][]entry{}
-		for _, e := range l {
-			out[e.key] = append(out[e.key], e)
-		}
-		for key, es := range out {
-			slices.SortStableFunc(es, func(a, b entry) int {
-				if strings.HasPrefix(key, "max") {
-					return cmp.Compare(a.val, b.val)
+		for _, re := range thresholdKeys {
+			for _, m := range re.FindAllStringSubmatch(a.text, -1) {
+				e := threshold{key: strings.ToLower(m[1]), name: m[1], raw: m[2], n: a.n, hunk: a.hunk}
+				// golangci-lint's own limits, funlen's lines and the like, are all maxima.
+				e.max = golangci || strings.HasPrefix(e.key, "max")
+				if strings.EqualFold(e.raw, "max") {
+					e.val = math.Inf(1) // phpstan's strictest level
+				} else {
+					e.val, _ = strconv.ParseFloat(e.raw, 64)
 				}
-				return cmp.Compare(b.val, a.val)
-			})
+				if golangci && e.val == 0 && strings.HasPrefix(e.key, "max") {
+					e.val = math.Inf(1) // 0 is no limit
+				}
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// thresholds compares the limits of a config. The same name can be there several
+// times. Where a part of the diff has as many before as after, they are compared in
+// order. The rest are compared strictest with strictest, the next with the next, so
+// that sections can change places.
+func thresholds(f string, added, removed []line) []report.Violation {
+	var v []report.Violation
+	compare := func(o, e threshold) {
+		if e.weakerThan(o) {
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %s to %s", e.name, o.raw, e.raw)})
+		}
+	}
+	type place struct {
+		key  string
+		hunk int
+	}
+	group := func(l []threshold) map[place][]threshold {
+		out := map[place][]threshold{}
+		for _, e := range l {
+			p := place{e.key, e.hunk}
+			out[p] = append(out[p], e)
 		}
 		return out
 	}
-	was, now := group(read(removed)), group(read(added))
-	var v []report.Violation
-	for _, key := range slices.Sorted(maps.Keys(was)) {
-		old := was[key]
-		for i, e := range now[key] {
-			o := old[min(i, len(old)-1)] // one more than before must not be weaker than any before
-			if weaker := e.val < o.val; weaker != strings.HasPrefix(key, "max") && e.val != o.val {
-				v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %g to %g", e.name, o.val, e.val)})
+	was, now := group(readThresholds(f, removed)), group(readThresholds(f, added))
+	oldRest, newRest := map[string][]threshold{}, map[string][]threshold{}
+	for p, old := range was {
+		if len(now[p]) == len(old) {
+			for i := range old {
+				compare(old[i], now[p][i])
 			}
+			delete(now, p)
+			continue
 		}
-		if len(now[key]) < len(old) {
-			e := old[len(now[key])]
-			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Message: fmt.Sprintf("%s (was %g) removed", e.name, e.val)})
+		oldRest[p.key] = append(oldRest[p.key], old...)
+	}
+	for p, es := range now {
+		newRest[p.key] = append(newRest[p.key], es...)
+	}
+	strictest := func(a, b threshold) int {
+		switch {
+		case a.weakerThan(b):
+			return 1
+		case b.weakerThan(a):
+			return -1
+		}
+		return cmp.Compare(a.n, b.n)
+	}
+	for key, old := range oldRest {
+		es := newRest[key]
+		slices.SortFunc(old, strictest)
+		slices.SortFunc(es, strictest)
+		for i, e := range es {
+			compare(old[min(i, len(old)-1)], e) // one more than before must not be weaker than any before
+		}
+		if len(es) < len(old) {
+			o := old[len(es)]
+			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Message: fmt.Sprintf("%s (was %s) removed", o.name, o.raw)})
 		}
 	}
+	slices.SortFunc(v, func(a, b report.Violation) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Message, b.Message))
+	})
 	return v
 }
 

@@ -294,12 +294,16 @@ func (m *migration) memory(key string) {
 		return
 	}
 	p := memoryRe.FindStringSubmatch(strings.ToLower(old))
-	if p == nil {
+	size := math.Inf(1)
+	if p != nil {
+		n, _ := strconv.ParseFloat(p[1], 64)
+		size = math.Ceil(n * map[string]float64{"": 1.0 / 1024, "k": 1, "m": 1 << 10, "g": 1 << 20, "t": 1 << 30}[p[2]])
+	}
+	if size > 1<<40 { // a pebibyte
 		m.note(key, fmt.Sprintf("%q is not an amount of memory; set runner.memory", old))
 		return
 	}
-	n, _ := strconv.ParseFloat(p[1], 64)
-	kib := int64(math.Ceil(n * map[string]float64{"": 1.0 / 1024, "k": 1, "m": 1 << 10, "g": 1 << 20, "t": 1 << 30}[p[2]]))
+	kib := int64(size)
 	switch {
 	case kib == 0: // no limit
 		m.note(key, "local-ci always sets a limit; set runner.memory")

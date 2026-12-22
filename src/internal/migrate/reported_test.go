@@ -49,8 +49,8 @@ func TestMemoryInEveryFormDockerTakes(t *testing.T) {
 			}
 		}
 	}
-	for _, old := range []string{"lots", "0", "-1g"} {
-		if cfg, notes := convert(t, "flowforge.toml", `memory_limit = "`+old+`"`); cfg.Runner.Memory == old || notes["memory_limit"] == "" {
+	for _, old := range []string{"lots", "0", "-1g", "99999999999t"} {
+		if cfg, notes := convert(t, "flowforge.toml", `memory_limit = "`+old+`"`); len(cfg.Runner.Memory) > 6 || cfg.Runner.Memory == old || notes["memory_limit"] == "" {
 			t.Errorf("%q: %q %v", old, cfg.Runner.Memory, notes)
 		}
 	}

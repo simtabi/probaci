@@ -54,8 +54,14 @@ var lintDisables = []string{
 // testDecl counts test declarations per language, for "tests removed from a file".
 var testDecl = regexp.MustCompile(`^\s*(?:func (?:Test|Benchmark|Fuzz)[A-Z_]|(?:it|test|specify)\s*\(|def test_|async def test_|public function test|#\[test\]|@Test\b|\[Fact\]|\[Theory\]|it\s+['"]|test\s+['"]|func test[A-Z])`)
 
-// thresholdKey matches config keys that hold a minimum the build must reach.
-var thresholdKey = regexp.MustCompile(`(?i)(threshold|fail[_-]?under|min(?:imum)?(?:[_-]?coverage)?|coverage[_-]?min|branches|lines|functions|statements|level|max[_-]?(?:issues|warnings))\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?)`)
+// thresholdKeys match config keys that hold a limit the build must keep, and its value.
+var thresholdKeys = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(threshold|fail[_-]?under|min(?:imum)?(?:[_-]?coverage)?|coverage[_-]?min)\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?)`),
+	// These are ordinary words, so another name that ends in one, compression-level, is not meant.
+	regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(branches|lines|functions|statements|level)\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?|max\b)`),
+	regexp.MustCompile(`(?i)(max[_-]?(?:issues|issues-per-linter|same-issues|warnings|errors|statements|lines|branches|functions|complexity|args|returns|locals|depth|params))(?:\s*["']?\s*[:=]\s*["']?|\s+)([0-9]+)`),
+	regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(target)\s*["']?\s*:\s*["']?([0-9]+(?:\.[0-9]+)?)%`), // codecov
+}
 
 // ignoreWords mark a widened exclusion inside a lint or coverage config.
 var ignoreWords = regexp.MustCompile(`(?i)\b(ignore|ignores|ignorePatterns|ignoreErrors|exclude|excludes|exclusions|omit|skip|skip-dirs|skip-files|disable|disabled|allowlist|baseline|per-file-ignores|extend-ignore)\b`)

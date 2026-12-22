@@ -104,3 +104,20 @@ func TestConfigShowMasksInsideTheDocument(t *testing.T) {
 		oneJSON(t, out)
 	}
 }
+
+func TestACommittedPreCommitRunLooksAtWhatWasCommitted(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": jobsHead + "  - {name: a, kind: custom, tiers: [pre-commit], paths: ['*.txt'], run: '! grep -q bad a.txt'}\n", "a.txt": "good\n"})
+	testutil.Git(t, dir, "switch", "-qc", "work")
+	testutil.Write(t, dir, map[string]string{"a.txt": "bad\n"})
+	testutil.Git(t, dir, "commit", "-qam", "break it")
+	testutil.Write(t, dir, map[string]string{"a.txt": "good\n"}) // put right on disk only
+	if out, code := lci(t, dir, "run", "--committed", "--tier", "pre-commit", "--json"); code != 1 {
+		t.Errorf("the commit is bad: exit %d %s", code, out)
+	}
+	testutil.Git(t, dir, "switch", "-qfc", "alone")
+	testutil.Git(t, dir, "branch", "-D", "main")
+	if out, code := lci(t, dir, "run", "--committed", "--tier", "pre-commit", "--json"); code != 1 {
+		t.Errorf("without a base every job runs: exit %d %s", code, out)
+	}
+}
