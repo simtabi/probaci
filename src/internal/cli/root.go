@@ -104,7 +104,27 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
 		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
 	)
+	for _, c := range root.Commands() {
+		refuseUnknown(c)
+	}
 	return root
+}
+
+// refuseUnknown makes a group of commands fail on a name it does not have. Cobra
+// prints the help and succeeds.
+func refuseUnknown(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		refuseUnknown(sub)
+	}
+	if !c.HasSubCommands() || c.Runnable() {
+		return
+	}
+	c.RunE = func(c *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return exitcode.New(exitcode.Usage, "%s has no command %q", c.CommandPath(), args[0])
+		}
+		return c.Help()
+	}
 }
 
 func printer(g *globals) *output.Printer { return output.New(g.json) }

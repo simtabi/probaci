@@ -607,7 +607,7 @@ func TestListenTakesTheNextPortUnlessOneWasChosen(t *testing.T) {
 	}
 	defer first.Close()
 	port := first.Addr().(*net.TCPAddr).Port
-	if _, err := Listen("127.0.0.1", port, true); err == nil || !strings.Contains(err.Error(), "--port") {
+	if _, err := Listen("127.0.0.1", port, true); err == nil || !strings.Contains(err.Error(), "leave --port out") {
 		t.Errorf("a chosen port that is taken: %v", err)
 	}
 	next, err := Listen("127.0.0.1", port, false)

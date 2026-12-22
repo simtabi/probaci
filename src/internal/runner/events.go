@@ -107,10 +107,14 @@ func (w *lineWriter) flush() {
 	}
 }
 
-// line masks again after removing escapes: one in the middle of a secret hides
-// it from the first pass and is gone in what a person reads.
+// line gets text that is masked already. An escape in the middle of a secret hides
+// it from that pass, so where one was removed the text is masked again.
 func (w *lineWriter) line(s string) {
-	w.to.send(Event{Type: EventLine, Job: w.job, Text: w.mask.String(report.Plain(s))})
+	text := report.Plain(s)
+	if text != s {
+		text = w.mask.String(text)
+	}
+	w.to.send(Event{Type: EventLine, Job: w.job, Text: text})
 }
 
 // output is where a job's text goes: its log, and the receiver of events.

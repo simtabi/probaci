@@ -145,8 +145,6 @@ func (s *Server) current(w http.ResponseWriter, r *http.Request) {
 // browser has, and the end.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
-	// The server's limit on reading a request would otherwise end the stream.
-	_ = rc.SetReadDeadline(time.Time{})
 	after, _ := strconv.Atoi(cmp.Or(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")))
 	run, changed, ok := s.live.get(after)
 	if !ok {

@@ -90,6 +90,8 @@ func (repoDetector) Detect(t Tree, dir string) (*Package, bool) {
 
 // semgrepDetector adds static security analysis where the project has its own
 // Semgrep rules. local-ci ships none: Semgrep's rules may not be redistributed.
+// Git's list of files is not used: a run's snapshot is in a folder git ignores,
+// where Semgrep would find nothing, and has no ignored files itself.
 type semgrepDetector struct{}
 
 func (semgrepDetector) Name() string { return "semgrep" }
@@ -102,8 +104,8 @@ func (semgrepDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if t.Exists(rules) {
 			return &Package{Languages: []string{}, Image: "semgrep", Checks: []Check{{
 				Name: "sast", Kind: KindSAST, Tool: "semgrep", Tiers: []string{TierFull}, Network: "none",
-				Run:   `semgrep scan --error --metrics off --disable-version-check --config ` + rules + ` --sarif --sarif-output "$LOCAL_CI_OUT/semgrep.sarif" .`,
-				SARIF: "semgrep.sarif",
+				Run:   `semgrep scan --error --metrics off --disable-version-check --no-git-ignore --config ` + rules + ` --sarif --sarif-output "$LOCAL_CI_OUT/semgrep.sarif" .`,
+				SARIF: "$LOCAL_CI_OUT/semgrep.sarif",
 			}}}, true
 		}
 	}

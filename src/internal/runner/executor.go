@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
@@ -123,28 +124,96 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 		env["NO_PROXY"], env["no_proxy"] = "localhost,127.0.0.1", "localhost,127.0.0.1"
 	}
 	cmd.Env = sortedEnv(env)
-	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stdout
 	setProcessGroup(cmd)
-	// A background process keeps the output open; the job is still over.
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	read, write, err := os.Pipe()
+	if err != nil {
+		return -1, envErr("output: %v", err)
+	}
+	defer read.Close()
+	cmd.Stdout, cmd.Stderr = write, write
+	err = cmd.Start()
+	write.Close()
+	if err != nil {
 		return -1, envErr("start: %v", err)
 	}
+	out := copyOutput(read, s.Stdout)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	cancelled := false
 	select {
-	case err := <-done:
+	case err = <-done:
 		killProcessGroup(cmd) // what the job left running ends with it
-		if errors.Is(err, exec.ErrWaitDelay) {
-			return cmd.ProcessState.ExitCode(), nil
-		}
-		return exitStatus(err)
 	case <-ctx.Done():
 		killProcessGroup(cmd)
-		if err := <-done; err != nil && ctx.Err() == nil {
-			return exitStatus(err)
-		}
+		err = <-done
+		cancelled = true
+	}
+	out.finish()
+	if cancelled {
 		return -1, ctx.Err()
+	}
+	return exitStatus(err)
+}
+
+const (
+	// outputIdle is how long to wait for more output once the job's process ended
+	// and nothing arrives: a process that left its group can hold the pipe open.
+	outputIdle = 2 * time.Second
+	// outputLeft is more than a pipe holds. What comes after that much is not the
+	// job's any more.
+	outputLeft = 2 << 20
+)
+
+// jobOutput copies a job's output to its log.
+type jobOutput struct {
+	mu    sync.Mutex
+	to    io.Writer
+	n     int64
+	limit int64 // no more than this is taken; 0 while the job runs
+	shut  bool
+	done  chan struct{}
+}
+
+func copyOutput(from io.Reader, to io.Writer) *jobOutput {
+	o := &jobOutput{to: to, done: make(chan struct{})}
+	go func() {
+		defer close(o.done)
+		_, _ = io.Copy(o, from)
+	}()
+	return o
+}
+
+func (o *jobOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.shut || o.limit > 0 && o.n > o.limit {
+		return 0, io.ErrClosedPipe
+	}
+	o.n += int64(len(p))
+	return o.to.Write(p)
+}
+
+// finish waits for the rest of the output, for as long as it keeps coming. Nothing
+// is written after it returns.
+func (o *jobOutput) finish() {
+	o.mu.Lock()
+	last := o.n
+	o.limit = o.n + outputLeft
+	o.mu.Unlock()
+	for {
+		select {
+		case <-o.done:
+			return
+		case <-time.After(outputIdle):
+		}
+		o.mu.Lock() // waits for a write that is going on
+		o.shut = o.n == last
+		last = o.n
+		shut := o.shut
+		o.mu.Unlock()
+		if shut {
+			return
+		}
 	}
 }
 

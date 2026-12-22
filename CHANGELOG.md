@@ -88,6 +88,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The end of a job's output is no longer lost on the host runner.** Two seconds after the job's
+  process ended, whatever had not been read was dropped, so a long log on a busy machine could miss
+  the lines that say what failed. Output is now read for as long as it keeps coming.
+- **A misspelt subcommand (`local-ci config nope`) exits 2.** It printed the help and exited 0.
 - **The first commit of a repository is checked.** `pre-commit` and `--changed-only` did not count staged
   files as changed before there was a commit, so every job was skipped and the run passed.
 - **An imported GitHub workflow does what the workflow does.** Each step gets its own shell, `env`,
