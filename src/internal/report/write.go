@@ -431,17 +431,56 @@ func Verify(r Record) error {
 	return nil
 }
 
-// SigningKey loads or creates the per-user signing key. It lives in the user's
-// config directory, outside every project, so an agent sandbox that mounts only
-// the project cannot read it.
+// KeyDir is where this user's signing key lives: outside every project, so an
+// agent sandbox that mounts only the project cannot read it. "" if there is none.
+func KeyDir() string {
+	if d := os.Getenv("LOCAL_CI_CONFIG_DIR"); d != "" {
+		return d
+	}
+	d, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "local-ci")
+}
+
+func keyFile(dir string) string { return filepath.Join(dir, "signing.key") }
+
+func readKey(dir string) (ed25519.PrivateKey, error) {
+	b, err := os.ReadFile(keyFile(dir))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(raw) != ed25519.SeedSize {
+		return nil, errors.New("corrupt signing key at " + keyFile(dir))
+	}
+	return ed25519.NewKeyFromSeed(raw), nil
+}
+
+// PublicKey is the public half of the key in dir. It never creates a key.
+func PublicKey(dir string) (ed25519.PublicKey, error) {
+	key, err := readKey(dir)
+	if err != nil {
+		return nil, err
+	}
+	return key.Public().(ed25519.PublicKey), nil
+}
+
+// SignedBy reports whether r carries a signature made with pub's private half.
+// Call Verify as well: this compares keys, it does not check the signature.
+func SignedBy(r Record, pub ed25519.PublicKey) bool {
+	return r.Signature != nil && len(pub) == ed25519.PublicKeySize && r.Signature.PublicKey == base64.StdEncoding.EncodeToString(pub)
+}
+
+// SigningKey loads the key in dir, or creates it on first use.
 func SigningKey(dir string) (ed25519.PrivateKey, error) {
-	path := filepath.Join(dir, "signing.key")
-	if b, err := os.ReadFile(path); err == nil {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil || len(raw) != ed25519.SeedSize {
-			return nil, errors.New("corrupt signing key at " + path)
-		}
-		return ed25519.NewKeyFromSeed(raw), nil
+	if dir == "" {
+		return nil, errors.New("no user config directory to keep a signing key in")
+	}
+	key, err := readKey(dir)
+	if !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -450,10 +489,21 @@ func SigningKey(dir string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(priv.Seed())+"\n"), 0o600); err != nil {
+	// Several first runs may start at once. Link publishes a whole file and fails if
+	// one is already there, so they all end up with the same key.
+	tmp, err := os.CreateTemp(dir, "signing-*.tmp") // mode 0600
+	if err != nil {
 		return nil, err
 	}
-	return priv, nil
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.WriteString(base64.StdEncoding.EncodeToString(priv.Seed()) + "\n")
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), keyFile(dir)); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	return readKey(dir)
 }
 
 // TestsExecuted flattens job tests to sorted "job::test" identifiers.

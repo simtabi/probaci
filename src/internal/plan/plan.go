@@ -33,6 +33,24 @@ type Item struct {
 // because "nothing relevant changed" is exactly the hole they exist to close.
 var alwaysRun = map[string]bool{"guardrails": true, "secret-scan": true, "egress": true}
 
+// withGuardrails adds the guardrails job when the config declares none: the config
+// is part of the change under review, so leaving the job out must not leave the
+// rules out.
+func withGuardrails(jobs []config.Job) []config.Job {
+	taken := map[string]bool{}
+	for _, j := range jobs {
+		if j.Builtin == "guardrails" {
+			return jobs
+		}
+		taken[j.Name] = true
+	}
+	name := "guardrails"
+	for taken[name] {
+		name += "-builtin"
+	}
+	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "guardrails"})
+}
+
 // Select applies tier, --job, --only-failed and --changed-only, in that order.
 func Select(cfg *config.Config, req Request) ([]Item, error) {
 	switch req.Tier {
@@ -57,9 +75,10 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	}
 	var items []Item
 	found := map[string]bool{}
-	for _, j := range cfg.Jobs {
+	jobs := withGuardrails(cfg.Jobs)
+	for _, j := range jobs {
 		it := Item{Job: j}
-		inTier := contains(j.Tiers, req.Tier)
+		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" // every tier, whatever the config says
 		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
 		switch {
 		case !inTier:
@@ -75,8 +94,8 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	}
 	for n := range wanted {
 		if !found[n] {
-			names := make([]string, 0, len(cfg.Jobs))
-			for _, j := range cfg.Jobs {
+			names := make([]string, 0, len(jobs))
+			for _, j := range jobs {
 				names = append(names, j.Name)
 			}
 			sort.Strings(names)

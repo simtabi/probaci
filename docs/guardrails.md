@@ -4,7 +4,17 @@ An agent under pressure to pass will be tempted to make the checks easier instea
 
 ## What they compare
 
-The working tree against the merge base of `guardrails.base_branch` (on the base branch itself, against HEAD), file by file, plus the executed tests against the last passing run of the same tier. Guardrails run in every tier and in every narrowed run: `--job`, `--changed-only` and `--only-failed` never skip them.
+The working tree against the commit it forked from the base branch, file by file, plus the executed tests against the last passing run of the same tier. The fork point is the merge base with `origin/<base branch>`, or with the local branch when origin has none. On the base branch itself that covers commits you have not pushed; with no origin copy it is HEAD, so only uncommitted edits are compared.
+
+Guardrails run in every run, even when the config declares no `guardrails` job or leaves it out of a tier. `--job`, `--changed-only` and `--only-failed` never skip them.
+
+### The change does not set its own rules
+
+The settings under `guardrails` are read from the fork point, not from the change being checked, and `base_branch` from the config on the default branch (origin's default, else `main` or `master`). A change to these settings therefore takes effect once it is merged. Until the first `.local-ci.yml` is merged, the working one is used.
+
+### When there is nothing to compare with
+
+Outside git, before the first commit, or when the base branch is missing or shares no history (a shallow clone), the rules cannot run. The `pre-push` and `full` tiers then fail with exit 4, because they can be posted as a commit status. `pre-commit` reports the job as skipped, `not checked`, with the reason.
 
 ## Rules
 
@@ -49,7 +59,7 @@ approvals:
     by: Dana Reviewer
 ```
 
-An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, or the current commit on the base branch itself. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
+An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
 
 ## The evidence
 

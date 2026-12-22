@@ -12,7 +12,7 @@ Fifteen commands, each with `--help`, examples and `--json`.
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
 | `status [path]` | configuration and last run |
 | `status post [path]` | GitHub commit status for HEAD; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
-| `verify <record.json>` | check a record's hash and signature |
+| `verify <record.json>` | check a record's hash and signature, and whether this machine signed it |
 | `vm build <template>` | `packer init` and `packer build` on `vm/packer/<template>`; `--only` |
 | `vm start\|reset\|stop <name>` | lifecycle of a VM declared in the config |
 | `vm list` | VMs known to installed providers and declared in the config |

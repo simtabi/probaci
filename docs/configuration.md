@@ -75,7 +75,7 @@ A secret reaches only the job that lists it, is held in memory only, and is mask
 | `protected` | always includes the defaults (`.local-ci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
 | `approvals_file` | `.local-ci/approvals.yml` | human approvals |
 | `agent_identities` | none | git author names/emails whose commits cannot approve |
-| `base_branch` | `main` | diff base |
+| `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
 | `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
 | `require_signed_approvals` | `false` | approvals must be in a signed commit |
 | `extra_skip_markers`, `extra_lint_disables` | none | project-specific markers |

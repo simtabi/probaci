@@ -17,6 +17,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/ghimport"
+	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/mcpserver"
 	"github.com/simtabi/local-ci/src/internal/report"
@@ -96,6 +97,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			root := det.Root
 			res := &InitResult{Root: root}
 			cfg := config.Generate(det.Result)
+			cfg.Guardrails.BaseBranch = gitx.DefaultBranch(root)
 			if det.Workflows != nil {
 				cfg.Jobs = append(cfg.Jobs, det.Workflows.Jobs...)
 				for name, s := range det.Workflows.Services {

@@ -21,6 +21,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
 	"github.com/simtabi/local-ci/src/internal/status"
@@ -59,7 +60,7 @@ func cmdStatus(g *globals) *cobra.Command {
 		Long: `post sets the commit status (context from remote.status_context, default
 local-ci/pre-push) on the exact HEAD commit. It refuses unless the run passed, was
 a whole pre-push or full tier (not partial), ran on a clean tree at that commit,
-and its record hash verifies. The description carries short forms of the config
+its record hash verifies, and this machine's key signed it. The description carries short forms of the config
 hash, the image digest and the record hash; the full values are in --json.
 
 The token comes from GITHUB_TOKEN or GH_TOKEN, else ` + "`gh auth token`" + `. It needs
@@ -135,14 +136,18 @@ func cmdVerify(g *globals) *cobra.Command {
 			if err != nil {
 				out["error"] = err.Error()
 			}
+			ours := false
 			if r.Signature != nil {
 				out["public_key"] = r.Signature.PublicKey
+				key, kerr := report.PublicKey(report.KeyDir())
+				ours = kerr == nil && err == nil && report.SignedBy(r, key)
 			}
+			out["signed_by_this_machine"] = ours
 			if e := printer(g).Emit(out, func(w io.Writer) {
 				if err != nil {
 					fmt.Fprintln(w, "INVALID: "+err.Error())
 				} else {
-					fmt.Fprintf(w, "valid %s signed=%v\n", r.RecordHash, r.Signature != nil)
+					fmt.Fprintf(w, "valid %s signed=%v by-this-machine=%v\n", r.RecordHash, r.Signature != nil, ours)
 				}
 			}); e != nil {
 				return e
@@ -355,11 +360,17 @@ func remoteWorkflow(cfg *config.Config) string {
 // with the compact report on stderr blocks (Claude Code, Codex) or denies (Cursor).
 func cmdHook(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use:    "hook <claude|codex|cursor> <post-edit|stop>",
-		Short:  "Agent hook entry point (called by generated hook configs)",
+		Use:    "hook <claude|codex|cursor|git> <post-edit|stop|pre-push>",
+		Short:  "Hook entry point (called by generated git and agent hooks)",
 		Hidden: true,
 		Args:   cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
+			if args[0] == "git" && args[1] == "pre-push" {
+				if err := hooks.CheckPush(".", os.Stdin); err != nil {
+					return exitcode.New(exitcode.CheckFailed, "push refused: %v", err)
+				}
+				return nil
+			}
 			var ev map[string]any
 			_ = json.NewDecoder(bufio.NewReader(io.LimitReader(os.Stdin, 1<<20))).Decode(&ev)
 			root := "."

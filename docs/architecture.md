@@ -77,7 +77,7 @@ Parsers turn tool output into failures: JUnit XML, SARIF, `go test -json`, and a
 
 ## Why the guardrails are diff-based
 
-A weakening is a change, so local-ci compares the working tree with the merge base of the base branch (or HEAD on the base branch), file by file, and checks the test count against the last passing run of the same tier. See [guardrails](guardrails.md).
+A weakening is a change, so local-ci compares the working tree with the commit it forked from the base branch, file by file, under the settings that were in force there, and checks the test count against the last passing run of the same tier. See [guardrails](guardrails.md).
 
 ---
 

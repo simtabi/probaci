@@ -8,6 +8,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Guardrails run on every run**, whether or not the config declares the `guardrails` job. Removing
+  the job, or dropping a tier from it, used to turn off every rule. **A project without the job starts
+  getting the checks.**
+- **A change can no longer choose what it is compared with or relax its own rules.** The `guardrails`
+  settings come from the commit the change forked from, and `base_branch` from the default branch's
+  config, so a change to them takes effect after it merges. Unpushed commits on the base branch are now
+  compared with origin's copy.
+- **`pre-push` and `full` exit 4 when guardrails have no base to compare with**: outside git, before the
+  first commit, or when the base branch is missing. They used to pass without checking anything.
+  `pre-commit` reports the job as `not checked`. If your base branch is not `main`, set
+  `guardrails.base_branch`; `init` now writes the default branch's name.
+- **`status post` accepts only a record signed by this machine's key.** An edited record with its
+  signature removed used to be accepted. `verify` now reports `signed_by_this_machine`.
+- **The pre-push hook refuses a push of anything but the checked-out commit in a clean tree.** Run
+  `local-ci hooks install` again to get this. A `lefthook.yml` you wrote by hand needs
+  `use_stdin: true` and `local-ci hook git pre-push` before the tier.
 - **A tracked file marked `assume-unchanged` or `skip-worktree` is now a `hidden-edit` violation**
   (exit 5) and makes the run dirty. Git hides edits to such a file, so a run could pass on content
   that was in no commit. If you use either flag on purpose, clear it with
@@ -58,6 +74,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ignore-widened`, and approvals for `test-count-dropped` and `tests-not-executed` never applied.
 - **The diff rules see what git can be told to hide:** files with a `-diff` or `textconv` attribute,
   lines starting with `++` or `--`, new text files over 2 MiB, and commits swapped with `git replace`.
+- Several first runs at once now share one signing key, and a signing key that cannot be read is reported
+  instead of silently leaving records unsigned.
 - Several MCP runs at once no longer race on shared caches.
 - A record no longer says clean when the tree changed while it was being copied, or when `git status`
   failed.

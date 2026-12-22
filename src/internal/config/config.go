@@ -431,14 +431,7 @@ func (c *Config) applyDefaults() {
 			c.Tiers[name] = t
 		}
 	}
-	g := &c.Guardrails
-	if g.ApprovalsFile == "" {
-		g.ApprovalsFile = DefaultApprovalsFile
-	}
-	if g.BaseBranch == "" {
-		g.BaseBranch = "main"
-	}
-	g.Protected = mergeUnique(DefaultProtected, g.Protected)
+	c.Guardrails = c.Guardrails.WithDefaults()
 	if c.AI.Mode == "" {
 		c.AI.Mode = "offline"
 	}
@@ -454,6 +447,18 @@ func (c *Config) applyDefaults() {
 	if c.Remote.StatusContext == "" {
 		c.Remote.StatusContext = "local-ci/pre-push"
 	}
+}
+
+// WithDefaults fills in what the file left out.
+func (g Guardrails) WithDefaults() Guardrails {
+	if g.ApprovalsFile == "" {
+		g.ApprovalsFile = DefaultApprovalsFile
+	}
+	if g.BaseBranch == "" {
+		g.BaseBranch = "main"
+	}
+	g.Protected = mergeUnique(DefaultProtected, g.Protected)
+	return g
 }
 
 // DefaultProtected is always protected, whatever the file says, so removing an

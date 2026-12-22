@@ -21,6 +21,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/guard"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/local-ci/src/internal/status"
 )
 
 // builtin runs an in-process check. Builtins run on the host against the run
@@ -72,6 +73,15 @@ func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base})
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
+		return
+	}
+	if res.NotChecked != "" {
+		r.Status, r.Reason = report.StatusSkipped, "not checked: "+res.NotChecked
+		if status.Postable(e.rec.Tier) {
+			// A pass here could be posted as proof that the rules held.
+			r.Status = report.StatusError
+		}
+		fmt.Fprintln(log, r.Reason)
 		return
 	}
 	fmt.Fprintf(log, "compared %d changed files against %s; %d approvals applied\n", res.Files, res.Base, res.Approvals)

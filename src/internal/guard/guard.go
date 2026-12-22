@@ -49,8 +49,7 @@ const (
 type Input struct {
 	Root   string
 	Config *config.Config
-	// Base is the commit to compare with. Empty means "compare with HEAD" (only
-	// uncommitted changes); a repo with no commits has nothing to compare.
+	// Base is the commit to compare with, from ResolveBase. Empty resolves it here.
 	Base string
 }
 
@@ -60,6 +59,60 @@ type Result struct {
 	Files      int                `json:"files_compared"`
 	Violations []report.Violation `json:"violations"`
 	Approvals  int                `json:"approvals_applied"`
+	// NotChecked says why nothing was compared. Empty means the rules ran.
+	NotChecked string `json:"not_checked,omitempty"`
+}
+
+// Base is what a change is judged against.
+type Base struct {
+	Commit  string            // the fork point; "" when there is nothing to compare with
+	Missing string            // why Commit is empty
+	Rules   config.Guardrails // the settings in force at Commit, not the change's own
+}
+
+// ResolveBase finds the commit a change started from and the guardrail settings
+// there, so that a change cannot choose what it is compared with or relax the
+// rules it is judged by. The branch name comes from the default branch's config;
+// the working config names it only when the default branch has none yet.
+func ResolveBase(root string, cfg *config.Config) Base {
+	b := Base{Rules: cfg.Guardrails.WithDefaults()}
+	switch {
+	case !gitx.IsRepo(root):
+		b.Missing = "not a git repository"
+		return b
+	case gitx.HEAD(root) == "":
+		b.Missing = "the repository has no commits yet"
+		return b
+	}
+	if ref := gitx.DefaultRef(root); ref != "" {
+		if r, ok := rulesAt(root, ref); ok {
+			b.Rules.BaseBranch = r.BaseBranch
+		}
+	}
+	name := b.Rules.BaseBranch
+	if b.Commit = gitx.ForkPoint(root, name); b.Commit == "" {
+		b.Missing = fmt.Sprintf("no commit shared with the base branch %q; fetch it with its history, or set guardrails.base_branch to the branch changes merge into", name)
+		return b
+	}
+	if r, ok := rulesAt(root, b.Commit); ok {
+		b.Rules = r
+		b.Rules.BaseBranch = name
+	}
+	return b
+}
+
+// rulesAt reads the guardrail settings committed at rev, or false if the project
+// had no config there. A config that no longer parses counts as having set nothing.
+func rulesAt(root, rev string) (config.Guardrails, bool) {
+	raw, ok := gitx.Show(root, rev, config.FileName)
+	if !ok {
+		return config.Guardrails{}, false
+	}
+	c := lenient(raw)
+	if c == nil {
+		c = &config.Config{}
+	}
+	return c.Guardrails.WithDefaults(), true
 }
 
 type matcher struct {
@@ -70,6 +123,9 @@ type matcher struct {
 func compile(list []string) []matcher {
 	var out []matcher
 	for _, m := range list {
+		if strings.TrimSpace(m) == "" {
+			continue // an older config at the base may hold one; it would match everything
+		}
 		pat := regexp.QuoteMeta(m)
 		if c := m[0]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
 			pat = `(?:^|[^A-Za-z0-9_.$])` + pat
@@ -88,29 +144,29 @@ var (
 // Check runs every diff-based rule.
 func Check(in Input) (*Result, error) {
 	res := &Result{Base: in.Base}
-	if !gitx.IsRepo(in.Root) || gitx.HEAD(in.Root) == "" {
-		return res, nil
+	if res.Base == "" {
+		b := ResolveBase(in.Root, in.Config)
+		if b.Commit == "" {
+			res.NotChecked = b.Missing
+			return res, nil
+		}
+		res.Base = b.Commit
 	}
-	base := in.Base
-	if base == "" {
-		base = "HEAD"
+	base := res.Base
+	rules, merged := rulesAt(in.Root, base)
+	if !merged {
+		rules = in.Config.Guardrails.WithDefaults()
 	}
-	res.Base = base
 	status, err := gitx.NameStatus(in.Root, base)
 	if err != nil {
 		return nil, err
 	}
-	protected := in.Config.Guardrails.Protected
-	extraSkip := compile(in.Config.Guardrails.ExtraSkipMarkers)
-	extraLint := compile(in.Config.Guardrails.ExtraLintDisables)
-	// A change cannot name some other protected file as its approvals file to get
-	// it past the rules, so a name other than the default must be in the base too.
-	approvals := in.Config.Guardrails.ApprovalsFile
-	if approvals != config.DefaultApprovalsFile {
-		old, _ := gitx.Show(in.Root, base, config.FileName)
-		if c := lenient(old); c == nil || c.Guardrails.ApprovalsFile != approvals {
-			approvals = config.DefaultApprovalsFile
-		}
+	extraSkip := compile(rules.ExtraSkipMarkers)
+	extraLint := compile(rules.ExtraLintDisables)
+	if !merged {
+		// A change that adds the config cannot also name some other protected file
+		// as its approvals file to get it past the rules.
+		rules.ApprovalsFile = config.DefaultApprovalsFile
 	}
 	files := make([]string, 0, len(status))
 	for f := range status {
@@ -132,7 +188,7 @@ func Check(in Input) (*Result, error) {
 			continue
 		}
 		isTest := IsTestFile(f)
-		prot := Protected(f, protected)
+		prot := Protected(f, rules.Protected)
 		if st == "D" {
 			switch {
 			case isTest:
@@ -155,7 +211,7 @@ func Check(in Input) (*Result, error) {
 		if skipScan(f) {
 			continue
 		}
-		if f == approvals {
+		if f == rules.ApprovalsFile {
 			continue // judged by ApplyApprovals; its entries name paths and are not exclusions
 		}
 		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
@@ -190,10 +246,10 @@ func Check(in Input) (*Result, error) {
 		}
 	}
 	res.Violations = v
-	n, err := ApplyApprovals(in.Root, in.Config, base, res.Violations)
+	n, err := ApplyApprovals(in.Root, rules, base, res.Violations)
 	res.Approvals = n
 	if err != nil {
-		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: in.Config.Guardrails.ApprovalsFile, Message: err.Error()})
+		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: rules.ApprovalsFile, Message: err.Error()})
 	}
 	return res, nil
 }
@@ -518,7 +574,8 @@ func DiffConfig(o, n *config.Config) []report.Violation {
 	if o.Coverage != nil && (n.Coverage == nil || n.Coverage.Min < o.Coverage.Min) {
 		add("coverage threshold lowered")
 	}
-	og, ng := o.Guardrails, n.Guardrails
+	// Defaults first: leaving a default behind is as much a change as editing a value.
+	og, ng := o.Guardrails.WithDefaults(), n.Guardrails.WithDefaults()
 	for _, p := range og.Protected {
 		if !contains(ng.Protected, p) {
 			add("protected path %s removed", p)
@@ -535,10 +592,10 @@ func DiffConfig(o, n *config.Config) []report.Violation {
 	if og.RequireSignedApprovals && !ng.RequireSignedApprovals {
 		add("signed approvals no longer required")
 	}
-	if ng.ApprovalsFile != og.ApprovalsFile && og.ApprovalsFile != "" {
+	if ng.ApprovalsFile != og.ApprovalsFile {
 		add("approvals file moved")
 	}
-	if og.BaseBranch != "" && ng.BaseBranch != og.BaseBranch {
+	if ng.BaseBranch != og.BaseBranch {
 		add("base branch changed")
 	}
 	egRank := map[string]int{"": 0, "fail": 0, "block": 1, "warn": 2}
@@ -610,9 +667,10 @@ func FileHash(root, f string) string {
 
 // ApplyApprovals marks approved violations. The approvals file counts only when
 // it is committed unchanged, its last commit was neither written nor made by an
-// agent identity, and (if required) that commit is signed.
-func ApplyApprovals(root string, cfg *config.Config, base string, vs []report.Violation) (int, error) {
-	af := cfg.Guardrails.ApprovalsFile
+// agent identity, and (if required) that commit is signed. rules are the settings
+// at the base commit.
+func ApplyApprovals(root string, rules config.Guardrails, base string, vs []report.Violation) (int, error) {
+	af := rules.ApprovalsFile
 	abs := filepath.Join(root, filepath.FromSlash(af))
 	if _, err := os.Stat(abs); err != nil {
 		return 0, nil
@@ -626,14 +684,14 @@ func ApplyApprovals(root string, cfg *config.Config, base string, vs []report.Vi
 	if sha == "" || !committed {
 		return 0, fmt.Errorf("%s is not committed", af)
 	}
-	for _, id := range cfg.Guardrails.AgentIdentities {
+	for _, id := range rules.AgentIdentities {
 		for _, who := range []string{author, committer} {
 			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
 				return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, who)
 			}
 		}
 	}
-	if cfg.Guardrails.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
+	if rules.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
 		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
 	}
 	var a Approvals

@@ -10,6 +10,9 @@ Start with `local-ci doctor`; every failing check has a fix line.
 | Exit 4, `could not start the container` | the image could not be pulled or the daemon refused a flag; the job log has the runtime's message |
 | Exit 4, `tool not found` | the job's `tool:` or command is missing from its image; set `image:` to a variant that has it |
 | Exit 4, `network unreachable` | a job allowed network could not reach it: proxy, DNS or certificates; on macOS inside some sandboxes Go programs cannot verify TLS certificates |
+| Exit 4, `not checked: no commit shared with the base branch` | fetch the base branch with its history, or set `guardrails.base_branch` to the branch changes merge into |
+| `push refused` | the pre-push hook allows only the checked-out commit with no uncommitted changes; check that commit out, and commit or stash the rest |
+| `was not signed by this machine's key` | run the tier on this machine, then `local-ci status post` |
 | Exit 5 | a guardrail tripped; `local-ci failures` names the rule, `local-ci explain <rule>` says what to do |
 | Exit 5 `approval-invalid` | commit the approvals file yourself (not as an agent identity) |
 | Exit 6 | a job hit `timeout` or the tier hit its budget; find the hang before raising either (a human edit) |

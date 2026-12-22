@@ -14,6 +14,7 @@ What local-ci cannot do yet, and what it would take.
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
+| The base is found through local git refs. Someone who can move `origin/<base>`, or the local base branch when there is no origin, can hide a change from the guardrails on that machine | comparing with the base branch as the server reports it, for example in the remote workflow |
 | The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
 | `status post` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
 | The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |

@@ -9,17 +9,17 @@ local-ci status post            # after a passing pre-push run on a clean tree
 local-ci status post --dry-run --json
 ```
 
-posts `local-ci/pre-push` (`remote.status_context`) = `success` on HEAD, with a description carrying the first eight characters of the config hash, the image digest (a hash over every image reference the run used) and the record hash. `--json` prints the full values. It refuses unless the run passed, was a whole pre-push or full tier (not `--job`, `--changed-only` or `--only-failed`), ran on a clean tree at that commit, and its record hash verifies. Anyone can check a record:
+posts `local-ci/pre-push` (`remote.status_context`) = `success` on HEAD, with a description carrying the first eight characters of the config hash, the image digest (a hash over every image reference the run used) and the record hash. `--json` prints the full values. It refuses unless the run passed, was a whole pre-push or full tier (not `--job`, `--changed-only` or `--only-failed`), ran on a clean tree at that commit, its record hash verifies, and this machine's key signed it. Post from the machine that ran the tier. Anyone can check a record:
 
 ```sh
 local-ci verify .local-ci/runs/<id>/record.json
 ```
 
-Records are signed with an ed25519 key kept in the user's config directory (`~/Library/Application Support/local-ci` on macOS, `~/.config/local-ci` on Linux), outside every project, so a sandboxed agent that sees only the project cannot sign one. The token comes from `GITHUB_TOKEN`/`GH_TOKEN` or `gh auth token`; it needs commit-status write access.
+Records are signed with an ed25519 key kept in the user's config directory (`~/Library/Application Support/local-ci` on macOS, `~/.config/local-ci` on Linux), outside every project, so a sandboxed agent that sees only the project cannot sign one. An agent that runs as you, without a sandbox, can read the key. `verify` reports `signed_by_this_machine`; an unsigned record can still be `valid`, which only means its hash matches. The token comes from `GITHUB_TOKEN`/`GH_TOKEN` or `gh auth token`; it needs commit-status write access.
 
 ## Bypasses are visible
 
-The pre-push git hook (`local-ci hooks install`) runs the pre-push tier and blocks a failing push, then posts the status. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
+The pre-push git hook (`local-ci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. A hook installed by an earlier version lacks this check until you run `local-ci hooks install` again. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
 
 ## The trimmed remote workflow
 

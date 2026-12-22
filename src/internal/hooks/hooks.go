@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,12 @@ var Scripts = map[string]string{
 		"exec local-ci run --tier pre-commit --staged\n",
 	"pre-push": "#!/bin/sh\n" + Marker + "\n" +
 		"prev=\"$(dirname \"$0\")/pre-push.pre-local-ci\"\n" +
-		"[ -x \"$prev\" ] && { \"$prev\" \"$@\" || exit $?; }\n" +
+		"# git lists the pushed refs on stdin; the earlier hook may want them too.\n" +
+		"refs=\n" +
+		"[ -t 0 ] || refs=$(cat)\n" +
+		"[ -x \"$prev\" ] && { printf '%s\\n' \"$refs\" | \"$prev\" \"$@\" || exit $?; }\n" +
+		"# The tier tests what is checked out, so only that may be pushed.\n" +
+		"printf '%s\\n' \"$refs\" | local-ci hook git pre-push || exit 1\n" +
 		"# A failing pre-push run blocks the push. `git push --no-verify` skips this,\n" +
 		"# and the missing local-ci/pre-push commit status then shows the bypass.\n" +
 		"local-ci run --tier pre-push || exit 1\n" +
@@ -43,7 +49,8 @@ pre-commit:
 pre-push:
   jobs:
     - name: local-ci
-      run: local-ci run --tier pre-push
+      use_stdin: true
+      run: local-ci hook git pre-push && local-ci run --tier pre-push
 `
 
 // Result describes what changed.
@@ -136,6 +143,42 @@ func Uninstall(root string) (*Result, error) {
 		res.Notes = append(res.Notes, "run `lefthook uninstall` to remove lefthook's own hook shims")
 	}
 	return res, nil
+}
+
+// CheckPush reads the refs git gives a pre-push hook, one per line as
+// "<local ref> <local sha> <remote ref> <remote sha>", and refuses a push of
+// anything but the checked-out commit in a clean tree: that is all the pre-push
+// tier tests. Deleting a remote branch pushes no code and is allowed.
+func CheckPush(root string, refs io.Reader) error {
+	b, err := io.ReadAll(io.LimitReader(refs, 1<<20))
+	if err != nil {
+		return err
+	}
+	pushed := false
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) != 4 {
+			return fmt.Errorf("cannot read the pushed refs from git: %q", l)
+		}
+		if strings.Trim(f[1], "0") == "" {
+			continue // a deletion
+		}
+		pushed = true
+		commit, err := gitx.Run(root, "rev-parse", "--verify", "-q", f[1]+"^{commit}") // a tag object names a commit
+		if err != nil {
+			return fmt.Errorf("%s does not point at a commit", f[0])
+		}
+		if head := gitx.HEAD(root); commit != head {
+			return fmt.Errorf("%s is %.12s but %.12s is checked out, and only the checked-out commit is tested; check it out and push again", f[0], commit, head)
+		}
+	}
+	if pushed && gitx.Dirty(root) {
+		return errors.New("there are uncommitted changes, so the tests would not run on what is pushed; commit or stash them and push again")
+	}
+	return nil
 }
 
 // lefthookInstall runs `lefthook install`, bounded so a hung lefthook cannot

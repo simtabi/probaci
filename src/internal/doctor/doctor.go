@@ -3,9 +3,9 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/report"
 )
 
 // Check is one finding.
@@ -162,8 +163,10 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 		}
 	}
-	if d, err := os.UserConfigDir(); err == nil {
-		if _, err := os.Stat(filepath.Join(d, "local-ci", "signing.key")); err != nil {
+	if d := report.KeyDir(); d != "" {
+		if _, err := report.PublicKey(d); err != nil && !errors.Is(err, os.ErrNotExist) {
+			add(Check{Name: "signing-key", Status: "warn", Detail: err.Error() + "; records are not signed and cannot be posted", Fix: "move that file aside; the next run makes a new key"})
+		} else if err != nil {
 			add(Check{Name: "signing-key", Status: "warn", Detail: "no run-record signing key yet; one is created on the first run", Fix: ""})
 		} else {
 			add(Check{Name: "signing-key", Status: "ok"})

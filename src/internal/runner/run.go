@@ -109,10 +109,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		e.rec.Commit = gitx.HEAD(opt.Root)
 		e.rec.Branch = gitx.Branch(opt.Root)
 		e.rec.Dirty = gitx.Dirty(opt.Root)
-		if e.rec.Branch != cfg.Guardrails.BaseBranch {
-			e.rec.BaseCommit = gitx.MergeBase(opt.Root, cfg.Guardrails.BaseBranch)
-		}
 	}
+	base := guard.ResolveBase(opt.Root, cfg)
+	e.rec.BaseCommit = base.Commit
 	req := opt.Request
 	if req.ChangedOnly && req.Changed == nil {
 		// Without the list every job would be skipped as "not affected".
@@ -211,8 +210,8 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 
 	// Assemble the record in config order.
-	for _, j := range cfg.Jobs {
-		if r, ok := e.results[j.Name]; ok {
+	for _, it := range items {
+		if r, ok := e.results[it.Job.Name]; ok {
 			e.rec.Jobs = append(e.rec.Jobs, *r)
 		}
 	}
@@ -241,12 +240,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	// Test-count regression against the last passing run of this tier.
 	if !e.rec.Selection.Partial {
-		if prev := e.lastPassing(); prev != nil {
-			dropped := guard.CompareTests(prev, e.rec, cfg.Guardrails.MaxTestDrop)
+		if prev := e.lastPassing(base.Rules.BaseBranch); prev != nil {
+			dropped := guard.CompareTests(prev, e.rec, base.Rules.MaxTestDrop)
 			// These come after the diff rules, so a person's approvals are applied again.
-			// On the base branch there is no fork point; the commit itself stands in.
 			// An unusable approvals file is reported by the guardrails job.
-			_, _ = guard.ApplyApprovals(opt.Root, cfg, firstNonEmpty(e.rec.BaseCommit, e.rec.Commit), dropped)
+			_, _ = guard.ApplyApprovals(opt.Root, base.Rules, base.Commit, dropped)
 			e.rec.Guardrails = append(e.rec.Guardrails, dropped...)
 		}
 	}
@@ -258,19 +256,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	e.rec.Status = map[bool]string{true: "pass", false: "fail"}[code == exitcode.Pass]
 
 	if !opt.NoSign {
-		sd := firstNonEmpty(opt.SigningDir, os.Getenv("LOCAL_CI_CONFIG_DIR"))
-		if sd == "" {
-			if d, err := os.UserConfigDir(); err == nil {
-				sd = filepath.Join(d, "local-ci")
-			}
+		key, err := report.SigningKey(firstNonEmpty(opt.SigningDir, report.KeyDir()))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "local-ci: the run record is not signed, so it cannot be posted: %v\n", err)
 		}
-		if sd != "" {
-			if key, err := report.SigningKey(sd); err == nil {
-				report.Finalize(e.rec, key)
-			} else {
-				report.Finalize(e.rec, nil)
-			}
-		}
+		report.Finalize(e.rec, key)
 	} else {
 		report.Finalize(e.rec, nil)
 	}
@@ -300,8 +290,8 @@ func (e *engine) store(r *report.JobResult) {
 	e.mu.Unlock()
 }
 
-func (e *engine) lastPassing() *report.Record {
-	for _, branch := range []string{e.cfg.Guardrails.BaseBranch, e.rec.Branch} {
+func (e *engine) lastPassing(base string) *report.Record {
+	for _, branch := range []string{base, e.rec.Branch} {
 		if id := e.st.LastPassing(e.rec.Tier, branch); id != "" {
 			var r report.Record
 			if store.ReadJSON(filepath.Join(e.st.RunDir(id), "record.json"), &r) == nil {

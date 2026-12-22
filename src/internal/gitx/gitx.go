@@ -134,14 +134,53 @@ func nulList(out string) []string {
 	return l
 }
 
-// MergeBase finds the fork point with base, trying origin/<base> then <base>.
-func MergeBase(dir, base string) string {
-	for _, ref := range []string{"origin/" + base, base} {
-		if out, err := Run(dir, "merge-base", "HEAD", ref); err == nil && out != "" {
+// refCommit resolves a full ref name to its commit, or "".
+func refCommit(dir, ref string) string {
+	out, _ := Run(dir, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	return out
+}
+
+// ForkPoint is the commit a change to branch starts from: the merge base of HEAD
+// with origin/<branch>, else with the local branch. On the branch itself with no
+// origin copy it is HEAD, so only uncommitted edits are a change. It is "" when
+// there is no such branch or no shared history (a shallow clone, for example).
+func ForkPoint(dir, branch string) string {
+	branch = strings.TrimPrefix(branch, "origin/")
+	for _, ref := range []string{"refs/remotes/origin/" + branch, "refs/heads/" + branch} {
+		if refCommit(dir, ref) != "" {
+			out, _ := Run(dir, "merge-base", "HEAD", ref)
 			return out
 		}
 	}
 	return ""
+}
+
+// DefaultRef is the ref of the repository's default branch: what origin calls its
+// default, else main or master at origin, else a local main or master, else "".
+func DefaultRef(dir string) string {
+	for _, ref := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"} {
+		if refCommit(dir, ref) != "" {
+			return ref
+		}
+	}
+	return ""
+}
+
+// DefaultBranch names the branch changes are merged into: the default branch, else
+// the current one, else main.
+func DefaultBranch(dir string) string {
+	ref := DefaultRef(dir)
+	if ref == "refs/remotes/origin/HEAD" {
+		ref, _ = Run(dir, "symbolic-ref", "-q", ref)
+	}
+	if ref == "" {
+		ref, _ = Run(dir, "symbolic-ref", "-q", "HEAD") // also answers before the first commit
+	}
+	name := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/origin/"), "refs/heads/")
+	if name == "" {
+		return "main"
+	}
+	return name
 }
 
 // Changed lists files changed relative to base (committed, staged, unstaged and
