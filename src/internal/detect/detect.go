@@ -239,6 +239,7 @@ func finish(p *Package) {
 			c.Name = p.Dir + ":" + c.Name
 		}
 	}
+	sort.Strings(p.Frameworks) // some detectors read them from a map
 	sort.Strings(p.Services)
 	p.Services = uniq(p.Services)
 	p.AIProviders = uniq(p.AIProviders)
@@ -266,6 +267,7 @@ func linkDependencies(res *Result) {
 				}
 			}
 		}
+		sort.Strings(deps)
 		p.DependsOn = uniq(deps)
 	}
 }

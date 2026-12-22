@@ -62,11 +62,16 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	}
 
 	isolation := "container"
+	// The same choice runner.DetectRuntime makes for a run.
+	runtimes := []string{"docker", "podman", "nerdctl"}
 	if cfg != nil {
 		isolation = cfg.Runner.Isolation
+		if r := cfg.Runner.Runtime; r != "" && r != "auto" {
+			runtimes = []string{r}
+		}
 	}
 	runtimeFound := ""
-	for _, bin := range []string{"docker", "podman", "nerdctl"} {
+	for _, bin := range runtimes {
 		if _, err := LookPath(bin); err == nil {
 			runtimeFound = bin
 			break
@@ -74,11 +79,15 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	}
 	switch {
 	case runtimeFound == "" && isolation == "container":
-		add(Check{Name: "container-runtime", Status: "fail", Detail: "no docker, podman or nerdctl on PATH", Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
+		add(Check{Name: "container-runtime", Status: "fail", Detail: "not on PATH: " + strings.Join(runtimes, ", "), Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
 	case runtimeFound != "":
-		out, err := Probe(runtimeFound, "version", "--format", "{{.Server.Version}} {{.Server.Platform.Name}}")
+		out, err := Probe(runtimeFound, runtimeQuery(runtimeFound)...)
 		if err != nil {
-			add(Check{Name: "container-runtime", Status: "fail", Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
+			status := "fail"
+			if isolation == "host" {
+				status = "warn" // no job needs it
+			}
+			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
 			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out})
 			if strings.Contains(out, "Docker Desktop") {
@@ -179,6 +188,18 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		}
 	}
 	return rep
+}
+
+// runtimeQuery asks a runtime for its server's version, which fails when the server
+// is not reachable. Only docker has Server.Platform; podman and nerdctl reject it.
+func runtimeQuery(bin string) []string {
+	switch bin {
+	case "podman":
+		return []string{"info", "--format", "{{.Version.Version}}"}
+	case "nerdctl":
+		return []string{"info", "--format", "{{.ServerVersion}}"}
+	}
+	return []string{"version", "--format", "{{.Server.Version}} {{.Server.Platform.Name}}"}
 }
 
 func vmFix(p string) string {

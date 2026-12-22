@@ -67,7 +67,7 @@ func Scan(root string, files []string) ([]Finding, int) {
 			allow := strings.Contains(line, allowMarker)
 			if !allow && !prevAllow {
 				for _, r := range scanRules {
-					if r.re.MatchString(line) && !placeholder(line) {
+					if hasSecret(r.re, line) {
 						out = append(out, Finding{File: f, Line: n, Rule: r.id})
 						break
 					}
@@ -87,8 +87,19 @@ func skipFile(f string) bool {
 	return strings.HasPrefix(f, ".local-ci/runs/")
 }
 
-// placeholder skips obvious examples like sk-XXXXXXXX or user:password@.
-func placeholder(line string) bool {
-	l := strings.ToLower(line)
+// hasSecret judges each matched value, not the line: a real key often sits next to
+// a word like "example".
+func hasSecret(re *regexp.Regexp, line string) bool {
+	for _, m := range re.FindAllString(line, -1) {
+		if !placeholder(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeholder skips obvious examples like sk-XXXXXXXX or user:password@example.com.
+func placeholder(value string) bool {
+	l := strings.ToLower(value)
 	return strings.Contains(l, "xxxxxxxx") || strings.Contains(l, "your-") || strings.Contains(l, "<redacted>") || strings.Contains(l, "example") || strings.Contains(l, "${")
 }
