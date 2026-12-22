@@ -76,8 +76,13 @@ type Server struct {
 	opt   Options
 	mu    sync.Mutex
 	stats Stats
-	ln    net.Listener
-	srv   *http.Server
+	// unmetered is why spend can no longer be known; once set, nothing more is sent.
+	unmetered string
+	// paid is held for the length of a call when a dollar cap applies: a call's cost
+	// is known only from its answer, so the next one waits for it.
+	paid sync.Mutex
+	ln   net.Listener
+	srv  *http.Server
 }
 
 // Start listens on addr.
@@ -175,6 +180,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest, rewriteModel(body, s.opt.LocalModel), "", false)
 		return
 	case "live":
+		if s.opt.MaxUSD > 0 {
+			s.paid.Lock()
+			defer s.paid.Unlock()
+		}
 		if msg := s.checkCap(); msg != "" {
 			fail(w, http.StatusTooManyRequests, msg)
 			return
@@ -203,6 +212,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, rest, key))
 }
 
+// checkCap reserves one request, or says why no more may be sent. The request is
+// counted here, under the same lock as the check, so parallel calls cannot pass
+// the cap together.
 func (s *Server) checkCap() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,6 +228,12 @@ func (s *Server) checkCap() string {
 		s.stats.CapHit = fmt.Sprintf("spend cap $%.2f reached", s.opt.MaxUSD)
 		return "local-ci: eval " + s.stats.CapHit
 	}
+	if s.unmetered != "" {
+		s.stats.Refused++
+		s.stats.CapHit = "spend unknown: " + s.unmetered
+		return "local-ci: eval stopped, " + s.stats.CapHit
+	}
+	s.stats.Forwarded++
 	return ""
 }
 
@@ -226,23 +244,34 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, bod
 		return
 	}
 	for k, v := range r.Header {
-		if !strings.EqualFold(k, "Host") && !strings.EqualFold(k, "Content-Length") {
+		// Without Accept-Encoding the client decompresses by itself, so the usage
+		// block can be read and a recording holds text.
+		if !strings.EqualFold(k, "Host") && !strings.EqualFold(k, "Content-Length") && !strings.EqualFold(k, "Accept-Encoding") {
 			req.Header[k] = v
 		}
 	}
 	resp, err := s.opt.Client.Do(req)
 	if err != nil {
+		if meter && r.Context().Err() != nil {
+			// The caller hung up after the request went out; it may have been billed.
+			s.stopSpending(r.Method + " " + r.URL.Path + " was cancelled before its answer arrived")
+		}
 		fail(w, http.StatusBadGateway, "local-ci ai proxy: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	rb, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	in, out, metered := usage(rb)
 	s.mu.Lock()
-	s.stats.Forwarded++
 	if meter {
-		s.stats.SpendUSD += cost(rb, s.opt.PriceInPerM, s.opt.PriceOutPerM)
+		s.stats.SpendUSD += in*s.opt.PriceInPerM/1e6 + out*s.opt.PriceOutPerM/1e6
+	} else {
+		s.stats.Forwarded++ // a metered call was counted by checkCap
 	}
 	s.mu.Unlock()
+	if meter && r.Method == http.MethodPost && resp.StatusCode < 300 && !strings.HasSuffix(r.URL.Path, "/count_tokens") && (!metered || readErr != nil) {
+		s.stopSpending("the answer to " + r.Method + " " + r.URL.Path + " carried no usage (for an OpenAI chat stream, send stream_options.include_usage)")
+	}
 	if save != "" && resp.StatusCode < 500 {
 		c := Cassette{Provider: strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], Method: r.Method, Path: r.URL.Path, Request: json.RawMessage(canonical(body)), Status: resp.StatusCode, Type: resp.Header.Get("Content-Type"), Body: string(rb), Recorded: time.Now().UTC().Format(time.RFC3339)}
 		if !json.Valid(c.Request) {
@@ -277,27 +306,69 @@ func load(path string) (*Cassette, error) {
 	return &c, nil
 }
 
-// cost estimates spend from a response's usage block. OpenAI chat uses
-// prompt/completion_tokens; Anthropic and the OpenAI Responses API use
-// input/output_tokens.
-func cost(body []byte, inPerM, outPerM float64) float64 {
-	var v struct {
-		Usage map[string]any `json:"usage"`
+// stopSpending refuses every later paid call: a cap on spend that cannot be read
+// is not a cap.
+func (s *Server) stopSpending(why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opt.MaxUSD > 0 && s.unmetered == "" {
+		s.unmetered = why
 	}
-	if json.Unmarshal(body, &v) != nil || v.Usage == nil {
-		return 0
-	}
-	num := func(keys ...string) float64 {
-		for _, k := range keys {
-			if f, ok := v.Usage[k].(float64); ok {
-				return f
+}
+
+// usage reads the token counts from an answer, plain JSON or a stream of
+// server-sent events. A stream reports running totals, so the largest value of
+// each count is the final one. ok is false when no count was found.
+func usage(body []byte) (in, out float64, ok bool) {
+	docs := [][]byte{body}
+	if !json.Valid(body) {
+		docs = nil
+		for _, l := range bytes.Split(body, []byte("\n")) {
+			if d, found := bytes.CutPrefix(bytes.TrimSpace(l), []byte("data:")); found {
+				docs = append(docs, d)
 			}
 		}
-		return 0
 	}
-	in := num("prompt_tokens", "input_tokens")
-	out := num("completion_tokens", "output_tokens")
-	return in*inPerM/1e6 + out*outPerM/1e6
+	for _, d := range docs {
+		var v struct {
+			tokenCounts
+			Message  tokenCounts `json:"message"`  // Anthropic message_start
+			Response tokenCounts `json:"response"` // OpenAI Responses API events
+		}
+		if json.Unmarshal(d, &v) != nil {
+			continue
+		}
+		for _, c := range []tokenCounts{v.tokenCounts, v.Message, v.Response} {
+			if c.Usage != nil {
+				ok = true
+				in = max(in, c.Usage.PromptTokens, c.Usage.InputTokens)
+				out = max(out, c.Usage.CompletionTokens, c.Usage.OutputTokens)
+			}
+			if c.Gemini != nil {
+				ok = true
+				in = max(in, c.Gemini.Prompt)
+				out = max(out, c.Gemini.Candidates+c.Gemini.Thoughts)
+			}
+		}
+	}
+	return in, out, ok
+}
+
+// tokenCounts holds the usage blocks the known providers send. OpenAI chat uses
+// prompt/completion_tokens; Anthropic and the OpenAI Responses API use
+// input/output_tokens; Gemini uses usageMetadata.
+type tokenCounts struct {
+	Usage *struct {
+		PromptTokens     float64 `json:"prompt_tokens"`
+		CompletionTokens float64 `json:"completion_tokens"`
+		InputTokens      float64 `json:"input_tokens"`
+		OutputTokens     float64 `json:"output_tokens"`
+	} `json:"usage"`
+	Gemini *struct {
+		Prompt     float64 `json:"promptTokenCount"`
+		Candidates float64 `json:"candidatesTokenCount"`
+		Thoughts   float64 `json:"thoughtsTokenCount"`
+	} `json:"usageMetadata"`
 }
 
 func rewriteModel(body []byte, model string) []byte {

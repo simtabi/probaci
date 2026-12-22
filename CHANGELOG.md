@@ -13,6 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that was in no commit. If you use either flag on purpose, clear it with
   `git update-index --no-assume-unchanged --no-skip-worktree <file>`, or have a person approve it.
   Files that a sparse checkout leaves out do not count.
+- **`$LOCAL_CI_OUT` reaches a job only as an environment variable.** Its value used to be pasted into
+  the script, so a project path with a space lost the output or overwrote a neighbouring file, a path
+  with shell characters ran as shell, and VM jobs wrote to a path that exists only on the host.
+  **Inside single quotes the variable is no longer expanded**; use double quotes. Generated configs
+  now quote it.
+- **A declared `junit` or `sarif` path that is a link out of the run, or not a regular file, is not
+  read.** A named pipe there used to hang the run.
+- **The eval spend cap stops an eval whose cost it cannot read.** A successful paid answer with no
+  token usage, or a call the client cancelled, used to count as free. For an OpenAI chat stream, send
+  `stream_options.include_usage`. With `max_usd` set, paid calls now go one at a time.
 - **`run --changed-only` exits 4 when git cannot list the changed files**, for example outside a git
   repository. It used to skip every job and could pass.
 - The Go toolchain is 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
@@ -34,6 +44,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from the repository's top with paths from the project, so config changes and added skip markers
   passed; `--staged` ran jobs in the wrong layout; its own run state made every run dirty.
 - **File names outside ASCII** no longer escape the guardrails, `--changed-only` and the secret scan.
+- **Declared secrets are masked in JUnit and SARIF reports, test names, timed-out jobs and the files a
+  job leaves in `$LOCAL_CI_OUT`**, including each line of a multi-line secret and its XML and JSON
+  escaped forms. They used to reach the record and the reports.
+- **Eval caps hold** for streamed and compressed answers, for Gemini's usage format, and for parallel
+  requests: 20 at once used to pass a cap of 2. Compressed answers are also recorded as text.
 - A record no longer says clean when the tree changed while it was being copied, or when `git status`
   failed.
 - `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy
