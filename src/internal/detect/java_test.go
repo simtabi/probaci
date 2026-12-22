@@ -9,6 +9,15 @@ import (
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
+func TestPoetryKeepsItsVirtualenvInTheProject(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{"pyproject.toml": "[project]\nname = \"x\"\n", "poetry.lock": ""})
+	res, err := detect.Run(dir, detect.Options{})
+	if err != nil || !strings.HasPrefix(res.Packages[0].Install, "POETRY_VIRTUALENVS_IN_PROJECT=true ") {
+		t.Errorf("%v %+v", err, res)
+	}
+}
+
 func TestJavaDependenciesAreAudited(t *testing.T) {
 	for name, c := range map[string]struct {
 		files map[string]string

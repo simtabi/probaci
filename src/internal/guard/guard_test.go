@@ -260,3 +260,11 @@ func TestDiffConfigEgressAndEval(t *testing.T) {
 		}
 	}
 }
+
+// block says nothing about a refused call, so it is the loosest setting.
+func TestSilencingTheEgressWarningIsAWeakening(t *testing.T) {
+	at := func(s string) *config.Config { return &config.Config{AI: config.AI{Egress: s}} }
+	if len(guard.DiffConfig(at("warn"), at("block"))) == 0 || len(guard.DiffConfig(at("block"), at("warn"))) != 0 {
+		t.Error("warn to block must be reported, and block to warn must not")
+	}
+}

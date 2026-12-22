@@ -169,3 +169,10 @@ func TestASecretInSingleQuotesIsReported(t *testing.T) {
 		}
 	}
 }
+
+func TestADownloadFromAnotherJobIsReported(t *testing.T) {
+	res, _, err := importOne(t, "      - uses: actions/download-artifact@v5\n      - uses: actions/upload-artifact@v5\n      - run: 'true'\n")
+	if err != nil || len(res.Unmapped) != 1 || !strings.Contains(res.Unmapped[0].Reason, "files from another job") {
+		t.Errorf("%v %+v", err, res.Unmapped)
+	}
+}

@@ -97,4 +97,9 @@ func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
 	if n := len(items); n != 3 { // the two, and guardrails
 		t.Errorf("a declared check was added again: %d items", n)
 	}
+	for _, it := range items {
+		if it.Job.Name == "mine" && it.Skip {
+			t.Errorf("a check declared for another tier is skipped: %s", it.Reason)
+		}
+	}
 }

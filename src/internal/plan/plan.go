@@ -103,7 +103,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
 	for _, j := range jobs {
 		it := Item{Job: j}
-		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || len(j.Tiers) == 0 // the added checks run in every tier
+		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
 		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
 		switch {
 		case !inTier:

@@ -66,7 +66,7 @@ criteria:
 
 ## Egress guard
 
-Paid hosts (`ai.paid_hosts`, defaulting to OpenAI, Anthropic, Google AI, Cohere, Mistral, Groq, Together, Fireworks, DeepSeek, xAI, OpenRouter, Perplexity, Replicate, Hugging Face Inference, Azure OpenAI, Bedrock, ElevenLabs, Stripe, Twilio and SendGrid) are refused and recorded by the egress proxy. The setting decides what the run says about it, and the call is refused either way. With `ai.egress: fail` (default) any attempt fails the run with `paid-api-egress`; `warn` adds a warning; `block` leaves it in the run record only. The check runs whether or not the config has an `egress` job, once a job installs, has `network: registry` or `open`, or the config has an `ai` section.
+Paid hosts (`ai.paid_hosts`, defaulting to OpenAI, Anthropic, Google AI, Cohere, Mistral, Groq, Together, Fireworks, DeepSeek, xAI, OpenRouter, Perplexity, Replicate, Hugging Face Inference, Azure OpenAI, Bedrock, ElevenLabs, Stripe, Twilio and SendGrid) are refused and recorded by the egress proxy. The setting decides what the run says about it, and the call is refused either way. With `ai.egress: fail` (default) any attempt fails the run with `paid-api-egress`; `warn` adds a warning; `block` leaves it in the run record only. The check runs in every tier, whether or not the config has an `egress` job, once a job installs, has `network: registry` or `open`, or the config has an `ai` section.
 
 ---
 

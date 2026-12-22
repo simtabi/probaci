@@ -200,9 +200,12 @@ func Plan(in RunInput) (*PlanResult, error) {
 		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
 		if j.Builtin == "" {
 			p.Timeout = opt.Config.JobTimeout(j).String()
-			if j.VM == "" && opt.Config.Runner.Isolation != "host" {
+			if j.VM == "" && !runner.OnHost(opt.Config) {
 				p.Image = opt.Config.Image(j)
 			}
+		}
+		if ev := opt.Config.AI.Eval; j.Builtin == "eval" && p.Skip == "" && (ev == nil || !ev.Enabled) {
+			p.Skip = "ai.eval.enabled is false"
 		}
 		res.Jobs = append(res.Jobs, p)
 	}

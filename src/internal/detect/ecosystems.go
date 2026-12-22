@@ -362,7 +362,8 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Install = "uv sync --frozen"
 	case t.Exists(join(dir, "poetry.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"poetry"}, []string{"poetry.lock"}, "poetry run "
-		p.Install = "poetry install --no-interaction"
+		// In the project, as each job sees its own copy of it and a container's HOME is gone.
+		p.Install = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-interaction"
 	case t.Exists(join(dir, "Pipfile.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"pipenv"}, []string{"Pipfile.lock"}, "pipenv run "
 		// A container's HOME is gone after the install, so the virtualenv goes in the project.

@@ -281,11 +281,17 @@ func (k *keyState) hides(text string) bool {
 	}
 	after := k.at >= 0 && k.others == 0 // the last line of a key is shorter
 	switch run := keyRun.FindStringIndex(text); {
-	case run != nil:
+	case run != nil && !pathLike(text[run[0]:run[1]]):
 		k.at, k.others = run[0], 0
 		return true
-	case looksEncoded(text) || keyField.MatchString(text):
+	case keyField.MatchString(text):
 		k.others = 0
+		return true
+	case run != nil || looksEncoded(text):
+		// Perhaps a short line of the key, perhaps a path or a test's name. It is hidden,
+		// but it does not keep the search going, or one stray header could hide a whole log.
+		k.others++
+		k.open = k.others < maxOthers
 		return true
 	case after && len(text) > k.at && keyLast.MatchString(text[k.at:]):
 		k.others++
@@ -296,6 +302,10 @@ func (k *keyState) hides(text string) bool {
 	}
 	return false
 }
+
+// pathLike reports whether s has far more slashes than base64, where one character in
+// 64 is one.
+func pathLike(s string) bool { return strings.Count(s, "/")*12 > len(s) }
 
 // looksEncoded reports whether s holds base64. A long name has no digit or no capital.
 func looksEncoded(s string) bool {

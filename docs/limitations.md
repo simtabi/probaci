@@ -25,7 +25,7 @@ What local-ci cannot do yet, and what it would take.
 | Limits written as a list (ESLint's `max-lines: [error, 300]`) or under RuboCop's `Max:` are not compared | reading each tool's own format |
 | `remote logs` masks the values of `env` and `dotenv` secrets; it names the others, which are masked only when they look like a credential | asking the password manager for them |
 | On the host runner a job runs as you, so one that goes looking for it can reach another job's copy of the project, or the original. Containers and VMs see only their own | running the jobs in containers |
-| Installed tools that hold absolute paths, such as a Python virtualenv on the host runner, still point at the original snapshot | installing again in each copy, which is slower |
+| Installed tools that hold absolute paths, such as a Python virtualenv on the host runner, still point at the original snapshot. A Python project installed in editable mode (`pip install -e .`, `uv sync`) is imported from there, so its coverage can come out empty | the container runner, where every copy has the same path, or `runner.workspace: shared` |
 | `status post`, `remote logs` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
 | The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |

@@ -42,7 +42,7 @@ images: {tools: "localhost/local-ci:tools"}
 jobs:
   - {name: not-root, kind: lint, tiers: [pre-push], image: tools, run: 'test "\$(id -u)" != 0'}
   - {name: no-capabilities, kind: lint, tiers: [pre-push], image: tools, run: 'grep -Eq "^CapEff:[[:space:]]*0+\$" /proc/self/status'}
-  - {name: read-only-root, kind: lint, tiers: [pre-push], image: tools, run: '! touch /usr/planted 2>/dev/null && touch /tmp/fine'}
+  - {name: read-only-root, kind: lint, tiers: [pre-push], image: tools, run: 'grep -Eq "^[^ ]+ / [^ ]+ ro(,| )" /proc/mounts && touch /tmp/fine'}
   - {name: no-network, kind: lint, tiers: [pre-push], image: tools, run: '! curl -sS -m 10 -o /dev/null https://proxy.golang.org/'}
   - {name: registry-only, kind: lint, tiers: [pre-push], image: tools, network: registry, run: 'curl -sS -m 30 -o /dev/null https://proxy.golang.org/ && ! curl -sS -m 10 -o /dev/null https://example.com/'}
   - {name: writes-output, kind: lint, tiers: [pre-push], image: tools, run: 'echo out > "\$LOCAL_CI_OUT/file.txt"'}

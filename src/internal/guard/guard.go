@@ -871,7 +871,7 @@ func diffGuardrails(add addFunc, o, n config.Guardrails) {
 }
 
 func diffAI(add addFunc, o, n config.AI) {
-	egRank := map[string]int{"fail": 0, "block": 1, "warn": 2}
+	egRank := map[string]int{"fail": 0, "warn": 1, "block": 2} // block says nothing about a refused call
 	if egRank[n.Egress] > egRank[o.Egress] {
 		add("ai.egress relaxed to %s", n.Egress)
 	}

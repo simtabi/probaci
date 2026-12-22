@@ -106,8 +106,8 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	defer func() {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
 		// run that ended before its record was written leaves nothing worth keeping.
-		_ = os.RemoveAll(e.work)
-		_ = os.RemoveAll(filepath.Join(e.runDir, "workspaces"))
+		removeTree(e.work)
+		removeTree(filepath.Join(e.runDir, "workspaces"))
 		if !recorded {
 			_ = os.RemoveAll(dir)
 		}
@@ -226,6 +226,18 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		}
 		wg.Wait()
 		e.stopServices()
+		if cfg.Runner.Workspace == "shared" {
+			// Later jobs may merge or rewrite a report, so what is there now counts.
+			out := filepath.Join(e.runDir, "jobs", "shared-workspace", "out")
+			err := e.keepResults(e.work, out)
+			if err == nil && fileExists(out) {
+				err = e.maskOutputs(out)
+			}
+			if err != nil {
+				_ = os.RemoveAll(out) // unmasked files must not stay
+				return nil, exitcode.New(exitcode.Environment, "keep the reports: %v", err)
+			}
+		}
 	}
 	for _, j := range post {
 		run(j, e.builtin)
@@ -360,20 +372,21 @@ func (e *engine) lastPassing(base string) *report.Record {
 	return nil
 }
 
+// OnHost reports whether jobs without a VM run as processes on this machine. Inside
+// local-ci's own image the image is the sandbox, and there is no container runtime to
+// nest into, so the override is honoured only there.
+func OnHost(cfg *config.Config) bool {
+	return cfg.Runner.Isolation == "host" || os.Getenv("LOCAL_CI_ISOLATION") == "host" && insideContainer()
+}
+
 func (e *engine) pickExecutor(items []plan.Item) {
 	if e.opt.Executor != nil {
 		e.exec = e.opt.Executor
 		e.rec.Host.Runtime = e.exec.Name()
 		return
 	}
-	iso := e.cfg.Runner.Isolation
-	// Inside local-ci's own image the image is the sandbox, and there is no
-	// container runtime to nest into. The override is honoured only there.
-	if os.Getenv("LOCAL_CI_ISOLATION") == "host" && insideContainer() {
-		iso = "host"
-	}
-	switch iso {
-	case "host":
+	switch {
+	case OnHost(e.cfg):
 		e.exec = Host{}
 	default:
 		bin, err := DetectRuntime(e.cfg.Runner.Runtime)
@@ -673,7 +686,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), work, out); maskErr == nil {
 		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), work, out)
 	}
-	if maskErr == nil {
+	if maskErr == nil && work != e.work {
 		maskErr = e.keepResults(work, out)
 	}
 	if maskErr == nil {
@@ -916,9 +929,9 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
 			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
 		}
+		e.workMu.Lock() // first, so waiting for a copy does not use up the install's time
 		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 		defer cancel()
-		e.workMu.Lock()
 		code, err := e.exec.Exec(ictx, spec)
 		e.workMu.Unlock()
 		_ = flush()

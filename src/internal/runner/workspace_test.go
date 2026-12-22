@@ -130,3 +130,36 @@ func TestAPaidCallIsJudgedByTheEgressSetting(t *testing.T) {
 		}
 	}
 }
+
+// With one shared folder a job may merge what others wrote, and the last state counts.
+func TestInASharedFolderTheMergedReportCounts(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"a.txt": "a\n", config.FileName: strings.Replace(wsHead, "WORKSPACE", ", workspace: shared", 1) + `coverage: {min: 80, report: coverage.out, format: go}
+ai: {mode: offline, goldens: {outputs: out, expect: goldens}}
+jobs:
+  - {name: unit, kind: test, tiers: [pre-commit], run: "printf 'mode: set\\nx.go:1.1,2.2 1 1\\nx.go:3.1,4.2 1 0\\n' > coverage.out; mkdir out; echo '{\"n\":1}' > out/a.json"}
+  - {name: merge, kind: test, tiers: [pre-commit], run: "printf 'mode: set\\nx.go:1.1,2.2 1 1\\nx.go:3.1,4.2 1 1\\n' > coverage.out; echo '{\"n\":2}' > out/a.json"}
+  - {name: cov, kind: coverage, tiers: [pre-commit], builtin: coverage}
+  - {name: gold, kind: golden, tiers: [pre-commit], builtin: golden}
+`, "goldens/a.json": `{"n":2}`})
+	res := run(t, dir, "pre-commit", nil)
+	for _, n := range []string{"unit", "merge", "cov", "gold"} {
+		if j := job(res.Record, n); j.Status != report.StatusPass {
+			t.Errorf("%s: %+v", n, j)
+		}
+	}
+}
+
+func TestReadOnlyFoldersAreRemovedWithTheRun(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"a.txt": "a\n", config.FileName: strings.Replace(wsHead, "WORKSPACE", "", 1) +
+		"jobs:\n  - {name: t, kind: lint, tiers: [pre-commit], run: 'mkdir -p cache/mod/x && echo a > cache/mod/x/f && chmod 555 cache/mod/x cache/mod'}\n"})
+	res := run(t, dir, "pre-commit", nil)
+	if j := job(res.Record, "t"); j.Status != report.StatusPass {
+		t.Fatalf("%+v", j)
+	}
+	if left, _ := os.ReadDir(filepath.Join(res.Record.Dir, "workspaces")); len(left) != 0 {
+		t.Errorf("%d workspaces left behind", len(left))
+		_ = filepath.WalkDir(res.Record.Dir, func(p string, d os.DirEntry, _ error) error { return os.Chmod(p, 0o755) })
+	}
+}

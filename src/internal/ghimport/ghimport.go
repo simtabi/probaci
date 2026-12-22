@@ -257,6 +257,9 @@ func Import(root string) (*Result, error) {
 						}
 						continue
 					}
+					if action == "actions/download-artifact" {
+						lost(label, "files from another job are not there: each job works in its own copy of the project; build them again in this job, or set runner.workspace: shared")
+					}
 					if img, ok := known[action]; ok {
 						if img != "" && job.Image == "" {
 							job.Image = img

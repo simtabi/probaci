@@ -70,6 +70,7 @@ func TestEveryWayToWeakenAConfigIsReported(t *testing.T) {
 		"goldens moved":         swap("expect: golden", "expect: out"),
 		"paid hosts replaced":   swap("ai: {", "ai: {paid_hosts: [example.test], "),
 		"local model":           swap("ai: {", "ai: {mode: local, local_model: {backend: ollama, model: m}, "),
+		"egress silenced":       swap("ai: {", "ai: {egress: block, "),
 		"recordings moved":      swap("ai: {", "ai: {recordings: other, "),
 		"eval command":          swap("run: ./eval", "run: ./other"),
 		"eval price":            swap("max_requests: 5", "max_requests: 5, price_per_mtok_in: 0.0001"),

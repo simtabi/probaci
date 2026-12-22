@@ -150,3 +150,13 @@ func TestAPrivateKeyIsMaskedHoweverItIsBroken(t *testing.T) {
 		}
 	}
 }
+
+// A header without its key, as in a test's name, must not hide the log behind it.
+func TestAStrayKeyHeaderDoesNotHideTheRestOfTheLog(t *testing.T) {
+	for _, line := range []string{"/Users/dev/Projects/app2/src/Main:12: undefined: x", "/Users/dev1/Projects/opensource/packages/application/src/Main:12: undefined: x", "--- FAIL: TestReadsOAuth2TokensFromDisk"} {
+		got := written(t, &secrets.Masker{}, "--- RUN rejects -----BEGIN "+"PRIVATE KEY-----\n"+strings.Repeat(line+"\n", 30))
+		if n := strings.Count(got, line); n < 22 {
+			t.Errorf("%d of 30 lines left: %s", n, line)
+		}
+	}
+}

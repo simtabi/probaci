@@ -113,6 +113,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The generated Poetry install keeps its virtualenv in the project, so jobs in containers find it.
+- After a private key header in a log, paths and test names no longer keep hiding the lines that follow.
 - An AI recording made in container mode held the run's token in place of the provider's name, and the
   query of a call, where Gemini takes its key, was dropped before it reached the provider.
 - A process that a job left behind and that keeps printing no longer holds the job past its timeout.
@@ -261,6 +263,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The import of a GitHub workflow says so when a job downloads files that another job uploaded.
 - `run --dry-run` lists the jobs, commands, images and networks of a run without running anything.
 - `licenses` prints the licences of the software inside the binary. The archives carry the same file.
 - An `audit` job for Maven projects, and for Gradle ones with a `gradle.lockfile`, using trivy.

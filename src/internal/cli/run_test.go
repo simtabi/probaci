@@ -111,11 +111,11 @@ func TestDryRunListsTheJobsAndRunsNothing(t *testing.T) {
 	testutil.Isolate(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n" +
-		"  - {name: check, kind: custom, tiers: [pre-push], run: \"touch '" + marker + "' # \\e[31mred\"}\n  - {name: later, kind: custom, tiers: [full], run: 'true'}\n"})
+		"  - {name: check, kind: custom, tiers: [pre-push], run: \"touch '" + marker + "' # \\e[31mred\"}\n  - {name: later, kind: custom, tiers: [full], run: 'true'}\n  - {name: real, kind: eval, tiers: [pre-push], builtin: eval}\n"})
 	out, code := lci(t, dir, "run", "--dry-run", "--json")
 	doc := oneJSON(t, out)
 	jobs, _ := doc["jobs"].([]any)
-	if code != 0 || doc["dry_run"] != true || doc["tier"] != "pre-push" || len(jobs) != 3 {
+	if code != 0 || doc["dry_run"] != true || doc["tier"] != "pre-push" || len(jobs) != 4 {
 		t.Fatalf("exit %d %s", code, out)
 	}
 	seen := map[string]map[string]any{}
@@ -128,10 +128,13 @@ func TestDryRunListsTheJobsAndRunsNothing(t *testing.T) {
 	if j := seen["later"]; j["skip"] != "not in tier pre-push" {
 		t.Errorf("later: %v", j)
 	}
+	if j := seen["real"]; j["skip"] != "ai.eval.enabled is false" {
+		t.Errorf("real: %v", j)
+	}
 	if j := seen["guardrails"]; j == nil || j["skip"] != nil {
 		t.Errorf("the added guardrails are not listed: %v", j)
 	}
-	if out, code := lci(t, dir, "run", "--dry-run"); code != 0 || strings.Contains(out, "\x1b") || !strings.Contains(out, "2 job(s) would run, 1 skipped") {
+	if out, code := lci(t, dir, "run", "--dry-run"); code != 0 || strings.Contains(out, "\x1b") || !strings.Contains(out, "2 job(s) would run, 2 skipped") {
 		t.Errorf("exit %d %q", code, out)
 	}
 	for _, p := range []string{marker, filepath.Join(dir, ".local-ci")} {

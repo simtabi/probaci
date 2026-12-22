@@ -17,7 +17,7 @@ func (e *engine) workspace(slug string) (dir string, drop func(), err error) {
 		return e.work, func() {}, nil
 	}
 	dir = filepath.Join(e.runDir, "workspaces", slug)
-	drop = func() { _ = os.RemoveAll(dir) }
+	drop = func() { removeTree(dir) }
 	e.workMu.RLock() // an install may be writing to the original
 	defer e.workMu.RUnlock()
 	if err := cloneTree(e.work, dir); err != nil {
@@ -25,6 +25,21 @@ func (e *engine) workspace(slug string) (dir string, drop func(), err error) {
 		return "", nil, err
 	}
 	return dir, drop, nil
+}
+
+// removeTree removes dir, including folders a job made read-only, as a Go module
+// cache does.
+func removeTree(dir string) {
+	if os.RemoveAll(dir) == nil {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700) // called before the folder is read
+		}
+		return nil
+	})
+	_ = os.RemoveAll(dir)
 }
 
 // beforeRun is the time given to reports and model outputs that came with the
