@@ -119,7 +119,7 @@ func tierRank(j Job) int {
 func coverageFor(res *detect.Result) *Coverage {
 	for _, p := range res.Packages {
 		for _, ch := range p.Checks {
-			if strings.Contains(ch.Run, "coverprofile=$LOCAL_CI_OUT/coverage.out") {
+			if strings.Contains(ch.Run, `coverprofile="$LOCAL_CI_OUT/coverage.out"`) {
 				return &Coverage{Min: 0, Format: "go", Report: "coverage.out"}
 			}
 		}

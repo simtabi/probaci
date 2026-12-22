@@ -146,7 +146,7 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
 		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
 		if contains(p.TestFrameworks, "vitest") {
-			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=$LOCAL_CI_OUT/junit.xml"
+			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=\"$LOCAL_CI_OUT/junit.xml\""
 			c.JUnit = "$LOCAL_CI_OUT/junit.xml"
 		}
 		p.Checks = append(p.Checks, c)
@@ -268,10 +268,10 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit $LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	} else if _, ok := all["phpunit/phpunit"]; ok || t.Exists(join(dir, "phpunit.xml")) || t.Exists(join(dir, "phpunit.xml.dist")) {
 		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit $LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
 	if contains(p.Frameworks, "laravel") && t.Exists(join(dir, "database/migrations")) {
 		p.Checks = append(p.Checks, Check{Name: "migrations", Kind: KindMigration, Run: "php artisan migrate:fresh --force && php artisan migrate:rollback --force", Tiers: full, Paths: []string{"database/**"}})
@@ -389,7 +389,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "tests")) {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=$LOCAL_CI_OUT/junit.xml", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
 	for fw, mark := range map[string]string{"django": "django", "fastapi": "fastapi", "flask": "flask", "airflow": "apache-airflow", "dbt": "dbt-core"} {
 		if has(strings.ToLower(text), mark) {
@@ -439,7 +439,7 @@ func (goDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: "golangci-lint run", Tiers: pc, Tool: "golangci-lint", Paths: paths})
 	}
 	p.Checks = append(p.Checks,
-		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=$LOCAL_CI_OUT/coverage.out ./...", Parser: "go-test", Tiers: pp, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$LOCAL_CI_OUT/coverage.out\" ./...", Parser: "go-test", Tiers: pp, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "go build ./...", Tiers: pp, Paths: paths},
 		Check{Name: "vulncheck", Kind: KindAudit, Run: "govulncheck ./...", Tool: "govulncheck", Tiers: pp, Network: "registry", Paths: paths})
 	p.BuildCommands = []string{"go build ./..."}

@@ -66,7 +66,7 @@ secrets:
   SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
 ```
 
-A secret reaches only the job that lists it, is held in memory only, and is masked in logs, reports and the record.
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not.
 
 ## `guardrails`
 

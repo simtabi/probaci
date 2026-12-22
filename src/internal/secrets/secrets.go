@@ -6,11 +6,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
+	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -151,26 +155,68 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(://[^:/\s]+:)[^@\s]{3,}(@)`),
 }
 
-// Add registers values to redact. Values shorter than 4 bytes are ignored: masking
-// "a" would destroy the log without protecting anything.
+// Add registers values to redact, with the forms they take inside XML and JSON
+// reports, and each line of a multi-line value, since logs are masked by the line.
+// Values shorter than 4 bytes are ignored: masking "a" would destroy the log
+// without protecting anything.
 func (m *Masker) Add(vals ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, v := range vals {
-		if len(v) >= 4 {
-			m.values = append(m.values, v)
+		for _, part := range append([]string{v}, strings.Split(v, "\n")...) {
+			part = strings.TrimSuffix(part, "\r")
+			if len(part) < 4 {
+				continue
+			}
+			for _, form := range []string{part, jsonText(part, true), jsonText(part, false), xmlText(part), html.EscapeString(part), xmlTextOnly.Replace(part)} {
+				if !slices.Contains(m.values, form) {
+					m.values = append(m.values, form)
+				}
+			}
 		}
 	}
 	sort.Slice(m.values, func(i, j int) bool { return len(m.values[i]) > len(m.values[j]) })
 }
 
-// String redacts s.
-func (m *Masker) String(s string) string {
+// jsonText is v as it appears between the quotes of a JSON string. Go escapes
+// &, < and > unless told not to; most other encoders leave them alone.
+func jsonText(v string, escapeHTML bool) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(escapeHTML)
+	if enc.Encode(v) != nil {
+		return v
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(b.String(), "\n"), `"`), `"`)
+}
+
+// xmlText is v as Go's XML encoder writes it.
+func xmlText(v string) string {
+	var b bytes.Buffer
+	if xml.EscapeText(&b, []byte(v)) != nil {
+		return v
+	}
+	return b.String()
+}
+
+// xmlTextOnly escapes what XML requires in element text and leaves quotes alone,
+// as many report writers do.
+var xmlTextOnly = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// Registered redacts only the values given to Add. It is for a job's own output
+// files, where text that merely looks like a credential may be real content.
+func (m *Masker) Registered(s string) string {
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for _, v := range m.values {
 		s = strings.ReplaceAll(s, v, Mask)
 	}
-	m.mu.RUnlock()
+	return s
+}
+
+// String redacts s.
+func (m *Masker) String(s string) string {
+	s = m.Registered(s)
 	for i, p := range patterns {
 		switch i {
 		case 8:

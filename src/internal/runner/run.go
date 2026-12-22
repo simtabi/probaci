@@ -530,12 +530,10 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
-	outPath := out
-	if e.inContainer() && vmCfg == nil {
-		outPath = "/out"
-	}
+	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
+	// keeps the variable: a path pasted into it would be read as shell.
 	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out,
-		Script: strings.ReplaceAll(script, "$LOCAL_CI_OUT", outPath), Env: env, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
+		Script: script, Env: env, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	if e.inContainer() && vmCfg == nil {
 		spec.Caches = e.cacheRoot()
 	}
@@ -559,9 +557,19 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 			logText = logText[i:]
 		}
 	}
-	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText,
-		JUnit: report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}),
-		SARIF: report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)})}
+	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
+	var maskErr error
+	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), out); maskErr == nil {
+		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(e.work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), out)
+	}
+	if maskErr == nil {
+		maskErr = e.maskOutputs(out)
+	}
+	if maskErr != nil {
+		// Unmasked files must not stay in the run directory.
+		_ = os.RemoveAll(out)
+		return code, report.Parsed{}, report.StatusError, "mask the job's output: " + e.masker.String(maskErr.Error())
+	}
 	switch {
 	case errors.Is(jctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
 		p := report.Parse(j.Parser, in, true)
@@ -570,7 +578,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env map
 	case ctx.Err() != nil:
 		return -1, report.Parsed{}, report.StatusCancelled, "run cancelled or tier budget exhausted"
 	case err != nil:
-		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "local-ci doctor"}}}, report.StatusError, err.Error()
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.masker.String(err.Error()), Next: "local-ci doctor"}}}, report.StatusError, e.masker.String(err.Error())
 	case code == 127:
 		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "command or tool not found: " + lastLine(logText), Next: "local-ci doctor; install the tool in the image, or set image:"}}}, report.StatusError, "tool not found"
 	}
