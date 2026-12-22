@@ -67,15 +67,29 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 	default:
 		r.Status, r.Reason = report.StatusError, "unknown builtin "+j.Builtin
 	}
+	// What a check quotes comes from the repository or its history.
+	clean := func(s string) string { return e.masker.String(report.Plain(s)) }
+	r.Reason = clean(r.Reason)
+	for i := range r.Warnings {
+		r.Warnings[i] = clean(r.Warnings[i])
+	}
+	for i := range r.Failures {
+		f := &r.Failures[i]
+		f.Message = clean(f.Message)
+		for k := range f.Log {
+			f.Log[k] = clean(f.Log[k])
+		}
+	}
+	var masked bytes.Buffer
+	mw, flush := e.output(&masked, j.Name)
+	_, _ = mw.Write(log.Bytes())
+	_ = flush()
 	if logPath != "" {
-		if err := os.WriteFile(logPath, []byte(e.masker.String(log.String())), 0o644); err != nil && r.Status == report.StatusPass && len(r.Failures) == 0 {
+		if err := os.WriteFile(logPath, masked.Bytes(), 0o644); err != nil && r.Status == report.StatusPass && len(r.Failures) == 0 {
 			// A real failure keeps its own status; only a pass that left no log becomes an error.
 			r.Status, r.Reason = report.StatusError, "could not write the job log: "+err.Error()
 		}
 	}
-	lw := e.events.lines(j.Name, e.masker)
-	_, _ = io.WriteString(lw, log.String())
-	lw.flush()
 	if len(r.Failures) > 0 && r.Status == report.StatusPass {
 		r.Status = report.StatusFail
 	}
@@ -85,7 +99,7 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 
 func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	base := e.rec.BaseCommit
-	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base, Staged: e.opt.Staged})
+	res, err := guard.Check(guard.Input{Root: e.opt.Root, Config: e.cfg, Base: base, Staged: e.opt.Staged, Committed: e.opt.Committed})
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
 		return
@@ -109,7 +123,10 @@ func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 	}
 	fmt.Fprintf(log, "compared %d changed files against %s; %d approvals applied\n", res.Files, res.Base, res.Approvals)
 	e.mu.Lock()
-	e.rec.Guardrails = append(e.rec.Guardrails, res.Violations...)
+	for _, v := range res.Violations {
+		v.Message = e.masker.String(report.Plain(v.Message))
+		e.rec.Guardrails = append(e.rec.Guardrails, v)
+	}
 	e.mu.Unlock()
 	for _, v := range res.Violations {
 		fmt.Fprintf(log, "%s %s:%d %s approved=%v\n", v.Rule, v.File, v.Line, v.Message, v.Approved)
@@ -151,6 +168,11 @@ func (e *engine) commitlint(r *report.JobResult, log *bytes.Buffer) {
 		return
 	}
 	r.Warnings = cfg.Notes
+	if cfg.Rules() == 0 {
+		r.Status, r.Reason = report.StatusSkipped, "not checked: "+name+" turns on no rule that local-ci reads"
+		r.Warnings = append(r.Warnings, r.Reason)
+		return
+	}
 	if e.rec.BaseCommit == "" {
 		r.Status, r.Reason = report.StatusSkipped, "not checked: no base commit to compare with"
 		return
@@ -194,8 +216,11 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 			return
 		}
 	}
-	found, scanned := secrets.Scan(e.work, files)
-	fmt.Fprintf(log, "builtin scanner: %d files scanned, %d findings\n", scanned, len(found))
+	found, scanned, unread := secrets.Scan(e.work, files)
+	fmt.Fprintf(log, "builtin scanner: %d files scanned, %d findings, %d not read (binary, too large or unreadable)\n", scanned, len(found), len(unread))
+	for _, u := range unread {
+		fmt.Fprintln(log, "not read: "+u)
+	}
 	for _, f := range found {
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "secrets", File: f.File, Line: f.Line, Rule: f.Rule, Message: "possible committed secret (" + f.Rule + "); remove it and rotate the credential", Next: "local-ci explain secret-scan"})
 	}
@@ -734,7 +759,9 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 	}
 	// The script runs on this machine with live credentials, in a folder that every
 	// other job could write to.
-	now, err := checksums(e.work)
+	work := filepath.Join(out, "..", "eval-work")
+	defer os.RemoveAll(work)
+	now, err := copyReviewed(e.work, work, e.evalSums)
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
 		return
@@ -779,7 +806,7 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	mw := e.masker.NewWriter(log)
-	code, err := Host{}.Exec(cctx, Spec{Job: j.Name, Work: e.work, Subdir: j.Dir, Out: out, Script: ev.Run, Env: env, Network: "open", Stdout: mw})
+	code, err := Host{}.Exec(cctx, Spec{Job: j.Name, Work: work, Subdir: j.Dir, Out: out, Script: ev.Run, Env: env, Network: "open", Stdout: mw})
 	_ = mw.Flush()
 	st := s.Stats()
 	e.mu.Lock()
@@ -799,6 +826,21 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "eval", Rule: "spend-cap", Message: "eval stopped: " + st.CapHit})
 		r.Status = report.StatusFail
 	}
+}
+
+// copyReviewed copies the files listed in sums to dest and returns their checksums
+// as they are there. Files that jobs added stay behind: a script would import them.
+func copyReviewed(from, dest string, sums map[string]string) (map[string]string, error) {
+	for rel := range sums {
+		src, to := filepath.Join(from, rel), filepath.Join(dest, rel)
+		if _, err := os.Lstat(src); os.IsNotExist(err) {
+			continue // reported as changed
+		}
+		if _, err := copyFile(src, to); err != nil {
+			return nil, err
+		}
+	}
+	return checksums(dest)
 }
 
 // checksums identifies every file under dir by content, and links by their target.

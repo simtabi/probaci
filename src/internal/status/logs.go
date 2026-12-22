@@ -50,11 +50,32 @@ func bad(conclusion string) bool {
 	return true
 }
 
+// RemoteLogs is what GitHub says about the workflow runs of a commit.
+type RemoteLogs struct {
+	Runs       int         `json:"runs"`       // all of them
+	Unfinished int         `json:"unfinished"` // queued or still going: neither passed nor failed
+	Failed     []RemoteRun `json:"failed_runs"`
+}
+
+// perPage is the most GitHub returns at once.
+const perPage = 100
+
+type apiJob struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Conclusion string `json:"conclusion"`
+	URL        string `json:"html_url"`
+	Steps      []struct {
+		Name       string `json:"name"`
+		Conclusion string `json:"conclusion"`
+	} `json:"steps"`
+}
+
 // FailedLogs returns the runs that failed for sha, or the one run named, with the
 // last lines of each failed job's log. The logs are somebody else's text: control
 // characters are removed and then mask is applied, in that order, so an escape
 // sequence inside a secret does not hide it.
-func (c Client) FailedLogs(ctx context.Context, repo, sha string, run int64, lines int, mask func(string) string) ([]RemoteRun, error) {
+func (c Client) FailedLogs(ctx context.Context, repo, sha string, run int64, lines int, mask func(string) string) (*RemoteLogs, error) {
 	clean := func(s string) string { return mask(report.Plain(s)) }
 	type apiRun struct {
 		ID         int64  `json:"id"`
@@ -73,39 +94,43 @@ func (c Client) FailedLogs(ctx context.Context, repo, sha string, run int64, lin
 		if !shaRe.MatchString(sha) {
 			return nil, fmt.Errorf("%q is not a commit SHA", sha)
 		}
-		var list struct {
-			Runs []apiRun `json:"workflow_runs"`
+		for page := 1; ; page++ {
+			var list struct {
+				Runs []apiRun `json:"workflow_runs"`
+			}
+			if err := c.get(ctx, repo, fmt.Sprintf("/actions/runs?per_page=%d&page=%d&head_sha=%s", perPage, page, url.QueryEscape(sha)), &list); err != nil {
+				return nil, err
+			}
+			if runs = append(runs, list.Runs...); len(list.Runs) < perPage {
+				break
+			}
 		}
-		if err := c.get(ctx, repo, "/actions/runs?per_page=50&head_sha="+url.QueryEscape(sha), &list); err != nil {
-			return nil, err
-		}
-		runs = list.Runs
 	}
-	out := []RemoteRun{}
+	out := &RemoteLogs{Runs: len(runs), Failed: []RemoteRun{}}
 	for _, r := range runs {
+		if r.Conclusion == "" {
+			out.Unfinished++
+		}
 		if !bad(r.Conclusion) {
 			continue
 		}
 		rr := RemoteRun{ID: r.ID, Name: clean(r.Name), Conclusion: clean(r.Conclusion), URL: clean(r.URL), Jobs: []RemoteJob{}}
-		var jobs struct {
-			Jobs []struct {
-				ID         int64  `json:"id"`
-				Name       string `json:"name"`
-				Conclusion string `json:"conclusion"`
-				URL        string `json:"html_url"`
-				Steps      []struct {
-					Name       string `json:"name"`
-					Conclusion string `json:"conclusion"`
-				} `json:"steps"`
-			} `json:"jobs"`
+		var jobs []apiJob
+		for page := 1; ; page++ {
+			var list struct {
+				Jobs []apiJob `json:"jobs"`
+			}
+			if err := c.get(ctx, repo, fmt.Sprintf("/actions/runs/%d/jobs?filter=latest&per_page=%d&page=%d", r.ID, perPage, page), &list); err != nil {
+				return nil, err
+			}
+			if jobs = append(jobs, list.Jobs...); len(list.Jobs) < perPage {
+				break
+			}
 		}
-		if err := c.get(ctx, repo, fmt.Sprintf("/actions/runs/%d/jobs?filter=latest&per_page=100", r.ID), &jobs); err != nil {
-			return nil, err
-		}
-		if len(jobs.Jobs) == 0 {
+		if len(jobs) == 0 {
 			rr.Note = "GitHub refused the run before any job started; its page says why (often billing or an invalid workflow file)"
 		}
-		for _, j := range jobs.Jobs {
+		for _, j := range jobs {
 			if !bad(j.Conclusion) {
 				continue
 			}
@@ -135,7 +160,7 @@ func (c Client) FailedLogs(ctx context.Context, repo, sha string, run int64, lin
 			}
 			rr.Jobs = append(rr.Jobs, rj)
 		}
-		out = append(out, rr)
+		out.Failed = append(out.Failed, rr)
 	}
 	return out, nil
 }

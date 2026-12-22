@@ -27,7 +27,7 @@ func TestScanJudgesTheValueNotTheLine(t *testing.T) {
 	for n := range files {
 		names = append(names, n)
 	}
-	found, scanned := secrets.Scan(dir, names)
+	found, scanned, _ := secrets.Scan(dir, names)
 	if scanned != len(files) {
 		t.Fatalf("scanned %d of %d", scanned, len(files))
 	}

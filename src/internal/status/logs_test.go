@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,10 +58,11 @@ func TestFailedLogsAreMaskedCleanedAndShort(t *testing.T) {
 	api := githubWith(t, strings.Join(lines, "\n")+"\n")
 	var mask secrets.Masker
 	mask.Add(secret)
-	runs, err := status.Client{BaseURL: api.URL, Token: randomHex(t)}.FailedLogs(context.Background(), "acme/app", "abc123", 0, 50, mask.String)
+	res, err := status.Client{BaseURL: api.URL, Token: randomHex(t)}.FailedLogs(context.Background(), "acme/app", "abc123", 0, 50, mask.String)
 	if err != nil {
 		t.Fatal(err)
 	}
+	runs := res.Failed
 	if len(runs) != 2 || runs[1].Note == "" || len(runs[0].Jobs) != 2 {
 		t.Fatalf("runs: %+v", runs)
 	}
@@ -111,4 +113,37 @@ func randomHex(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return hex.EncodeToString(b)
+}
+
+func TestEveryPageOfRunsAndJobsIsRead(t *testing.T) {
+	testutil.RequireListen(t)
+	page := func(r *http.Request, all []string) string {
+		n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		return strings.Join(all[min((n-1)*per, len(all)):min(n*per, len(all))], ",")
+	}
+	runs := []string{`{"id":1,"name":"going","conclusion":null}`}
+	jobs := []string{}
+	for i := 2; i <= 101; i++ {
+		runs = append(runs, fmt.Sprintf(`{"id":%d,"name":"ok","conclusion":"success"}`, i))
+		jobs = append(jobs, `{"id":1,"name":"ok","conclusion":"success"}`)
+	}
+	runs = append(runs, `{"id":500,"name":"ci","conclusion":"failure"}`)
+	jobs = append(jobs, `{"id":9,"name":"last","conclusion":"failure"}`)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/app/actions/runs", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"workflow_runs":[%s]}`, page(r, runs))
+	})
+	mux.HandleFunc("GET /repos/acme/app/actions/runs/500/jobs", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"jobs":[%s]}`, page(r, jobs))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	res, err := status.Client{BaseURL: srv.URL}.FailedLogs(context.Background(), "acme/app", "abc123", 0, 10, func(s string) string { return s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Runs != 102 || res.Unfinished != 1 || len(res.Failed) != 1 || len(res.Failed[0].Jobs) != 1 || res.Failed[0].Jobs[0].Name != "last" {
+		t.Errorf("%+v", res)
+	}
 }

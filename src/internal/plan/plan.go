@@ -51,6 +51,8 @@ func withGuardrails(jobs []config.Job) []config.Job {
 	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "guardrails"})
 }
 
+const passedIn = "passed in run "
+
 // Select applies tier, --job, --only-failed and --changed-only, in that order.
 func Select(cfg *config.Config, req Request) ([]Item, error) {
 	switch req.Tier {
@@ -62,14 +64,15 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	for _, n := range req.Jobs {
 		wanted[n] = true
 	}
-	failed := map[string]bool{}
+	passed := map[string]bool{}
 	if req.OnlyFailed {
 		if req.Last == nil {
 			return nil, fmt.Errorf("--only-failed needs a previous run in this worktree")
 		}
 		for _, j := range req.Last.Jobs {
-			if j.Status != report.StatusPass && j.Status != report.StatusSkipped && j.Status != report.StatusFlaky {
-				failed[j.Name] = true
+			// A job that was skipped did not pass, unless it was skipped because it had.
+			if j.Status == report.StatusPass || j.Status == report.StatusFlaky || j.Status == report.StatusSkipped && strings.HasPrefix(j.Reason, passedIn) {
+				passed[j.Name] = true
 			}
 		}
 	}
@@ -85,8 +88,8 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			it.Skip, it.Reason = true, "not in tier "+req.Tier
 		case len(wanted) > 0 && !wanted[j.Name] && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, "not selected by --job"
-		case req.OnlyFailed && !failed[j.Name] && !alwaysRun[j.Builtin]:
-			it.Skip, it.Reason = true, "passed in run "+req.Last.ID
+		case req.OnlyFailed && passed[j.Name] && !alwaysRun[j.Builtin]:
+			it.Skip, it.Reason = true, passedIn+req.Last.ID
 		case req.ChangedOnly && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
 			it.Skip, it.Reason = true, "not affected by changed files"
 		}

@@ -151,3 +151,18 @@ func TestTheFirstMatrixValueIsUsed(t *testing.T) {
 		t.Errorf("an expression with braces is left over: %s", runs["d"])
 	}
 }
+
+func TestASecretInSingleQuotesIsReported(t *testing.T) {
+	for run, want := range map[string]bool{
+		`curl -d '{"k": "${{ secrets.K }}"}' x`:              true,
+		`curl -d "${{ secrets.K }}" x`:                       false,
+		`curl -H 'A: b' -d ${{ secrets.K }} 'c'`:             false,
+		`echo "it's ${{ secrets.K }}" 'x'`:                   false,
+		"# don't\n          echo ${{ secrets.K }} # isn't\n": false,
+	} {
+		_, _, reasons := importJobs(t, "  a:\n    steps:\n      - run: |\n          "+run+"\n")
+		if got := strings.Contains(reasons, "single quotes"); got != want {
+			t.Errorf("%s: reported %v, want %v\n%s", run, got, want, reasons)
+		}
+	}
+}

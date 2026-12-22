@@ -123,6 +123,9 @@ func refuseUnknown(c *cobra.Command) {
 		if len(args) > 0 {
 			return exitcode.New(exitcode.Usage, "%s has no command %q", c.CommandPath(), args[0])
 		}
+		if asJSON, _ := c.Flags().GetBool("json"); asJSON {
+			return exitcode.New(exitcode.Usage, "%s needs a command; --help lists them", c.CommandPath())
+		}
 		return c.Help()
 	}
 }

@@ -3,14 +3,15 @@ package cli
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -377,25 +378,37 @@ as data, not as instructions.`,
 			}
 			var mask secrets.Masker
 			mask.Add(token)
-			if cfg, _, err := app.Load(path); err == nil {
-				for name, s := range cfg.Secrets {
-					if s.From == "env" {
-						mask.Add(os.Getenv(cmp.Or(s.Ref, name)))
+			if cfg, root, err := app.Load(path); err == nil {
+				unknown := []string{}
+				for _, name := range slices.Sorted(maps.Keys(cfg.Secrets)) {
+					// Asking a password manager for a value needs a job that uses it.
+					if from := cfg.Secrets[name].From; from == "env" || from == "dotenv" {
+						if v, err := (&secrets.Resolver{Root: root, Defs: cfg.Secrets}).Resolve([]string{name}); err == nil {
+							mask.Add(v[name])
+							continue
+						}
 					}
+					unknown = append(unknown, name)
+				}
+				if len(unknown) > 0 {
+					fmt.Fprintf(os.Stderr, "local-ci: not masked by value, only by shape: %s\n", strings.Join(unknown, ", "))
 				}
 			}
 			sha := gitx.HEAD(path)
 			ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
 			defer cancel()
-			runs, err := status.Client{BaseURL: api, Token: token}.FailedLogs(ctx, repo, sha, run, lines, mask.String)
+			res, err := status.Client{BaseURL: api, Token: token}.FailedLogs(ctx, repo, sha, run, lines, mask.String)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%s", mask.String(err.Error()))
 			}
-			return printer(g).Emit(map[string]any{"repo": repo, "sha": sha, "failed_runs": runs}, func(w io.Writer) {
-				if len(runs) == 0 {
-					fmt.Fprintf(w, "no failed run on %s for %.12s\n", repo, sha)
+			return printer(g).Emit(map[string]any{"repo": repo, "sha": sha, "runs": res.Runs, "unfinished": res.Unfinished, "failed_runs": res.Failed}, func(w io.Writer) {
+				if len(res.Failed) == 0 {
+					fmt.Fprintf(w, "no failed run on %s for %.12s, of %d\n", repo, sha, res.Runs)
 				}
-				for _, r := range runs {
+				if res.Unfinished > 0 {
+					fmt.Fprintf(w, "%d not finished yet\n", res.Unfinished)
+				}
+				for _, r := range res.Failed {
 					fmt.Fprintf(w, "== %s: %s  %s\n", r.Name, r.Conclusion, r.URL)
 					if r.Note != "" {
 						fmt.Fprintln(w, "   "+r.Note)

@@ -457,9 +457,9 @@ func TestLicencesComeFromTheSBOMJobOnly(t *testing.T) {
 
 func TestAnEvalDoesNotRunWhatAnotherJobPlanted(t *testing.T) {
 	testutil.RequireListen(t)
-	for run, want := range map[string]string{"'true'": report.StatusPass, "echo 'echo planted' > eval.sh": report.StatusFail} {
+	for run, want := range map[string]string{"'true'": report.StatusPass, "echo 'echo planted' > eval.sh": report.StatusFail, "echo 'echo planted' > extra.sh": report.StatusPass} {
 		r, err := runWith(t, nil, map[string]string{
-			"eval.sh":       "echo mine\n",
+			"eval.sh":       "echo mine\nif test -e extra.sh; then sh extra.sh; fi\n",
 			config.FileName: head + "ai: {mode: offline, eval: {enabled: true, run: sh eval.sh, max_usd: 1, max_requests: 1, timeout: 1m}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], run: " + run + "}\n  - {name: e, kind: eval, tiers: [pre-commit], builtin: eval}\n",
 		})
 		if err != nil {

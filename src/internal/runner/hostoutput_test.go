@@ -56,3 +56,21 @@ func TestAnEscapedProcessDoesNotHoldTheJob(t *testing.T) {
 		}
 	}
 }
+
+// A process that left the job's group and prints now and then used to hold the job
+// past its timeout for as long as it lived.
+func TestATimeoutHoldsWhateverStillPrints(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Log("perl is not installed: not tried")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	began := time.Now()
+	script := "perl -MPOSIX=setsid -e 'fork and exit; setsid(); $| = 1; for (1..30) { print qq(x\\n); sleep 1 }'; sleep 60"
+	_, err := (runner.Host{}).Exec(ctx, runner.Spec{Script: script, Work: t.TempDir(), Out: t.TempDir(), Network: "open", Stdout: &slowWriter{}})
+	if took := time.Since(began); err == nil || took > 10*time.Second {
+		t.Errorf("a timeout of 1s took %s: %v", took, err)
+	}
+}

@@ -7,14 +7,17 @@ package guard
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +28,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
 )
 
 // Rule IDs. Documented in docs/guardrails.md and `local-ci explain guardrails`.
@@ -54,6 +58,8 @@ type Input struct {
 	Base string
 	// Staged judges the index, which is what a commit would contain.
 	Staged bool
+	// Committed judges HEAD, whatever the files on disk hold.
+	Committed bool
 }
 
 // Result lists violations and what was compared.
@@ -163,6 +169,8 @@ func Check(in Input) (*Result, error) {
 	list := gitx.NameStatus
 	if in.Staged {
 		list = gitx.StagedStatus
+	} else if in.Committed {
+		list = gitx.CommittedStatus
 	}
 	status, err := list(in.Root, base)
 	if err != nil {
@@ -215,14 +223,18 @@ func Check(in Input) (*Result, error) {
 			v = append(v, report.Violation{Rule: RuleRecordingEdited, File: f, Message: "a recorded API response was edited; recordings are evidence and must be re-recorded, not changed"})
 			continue
 		}
-		if skipScan(f) {
+		if fixture := strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/"); skipScan(f) || fixture && f != rules.ApprovalsFile {
+			// Not code, or fixtures that no test runner runs. The secret scan reads
+			// them all the same, and takes a marker there as permission.
+			added, _, err := diffLines(in, base, f, st)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, allowedSecrets(f, added)...)
 			continue
 		}
 		if f == rules.ApprovalsFile {
 			continue // judged by ApplyApprovals; its entries name paths and are not exclusions
-		}
-		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
-			continue // fixtures, not test code; Go never runs them as tests
 		}
 		added, removed, err := diffLines(in, base, f, st)
 		if err != nil {
@@ -254,12 +266,16 @@ func Check(in Input) (*Result, error) {
 	}
 	res.Violations = v
 	n, err := ApplyApprovals(in.Root, rules, base, res.Violations)
-	if in.Staged {
-		// An approval names the content on disk. It covers the index only while the
-		// two are the same.
+	if in.Staged || in.Committed {
+		// An approval names the content on disk. It covers the index or the commit only
+		// while the two are the same.
+		against := []string{"diff", "--quiet"}
+		if in.Committed {
+			against = append(against, "HEAD")
+		}
 		for i := range res.Violations {
 			if x := &res.Violations[i]; x.Approved && x.File != "" {
-				if _, derr := gitx.Run(in.Root, "diff", "--quiet", "--", x.File); derr != nil {
+				if _, derr := gitx.Run(in.Root, append(slices.Clone(against), "--", x.File)...); derr != nil {
 					x.Approved = false
 					n--
 				}
@@ -314,7 +330,7 @@ var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 // diffLines returns added and removed lines for one file versus base.
 func diffLines(in Input, base, file, status string) (added, removed []line, err error) {
 	root := in.Root
-	if status == "A" && !in.Staged {
+	if status == "A" && !in.Staged && !in.Committed {
 		if _, tracked := gitx.Show(root, base, file); !tracked {
 			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 			if err != nil {
@@ -338,7 +354,11 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 	if in.Staged {
 		args = append(args, "--cached")
 	}
-	out, err := gitx.Run(root, append(args, base, "--", file)...)
+	args = append(args, base)
+	if in.Committed {
+		args = append(args, "HEAD")
+	}
+	out, err := gitx.Run(root, append(args, "--", file)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -371,6 +391,21 @@ func find(s string, lists ...[]matcher) string {
 		}
 	}
 	return ""
+}
+
+// allowedSecrets reports a marker that makes the secret scan pass over a value.
+// Text that only names the marker is not reported.
+func allowedSecrets(f string, added []line) []report.Violation {
+	var v []report.Violation
+	for i, a := range added {
+		if !strings.Contains(a.text, secrets.AllowMarker) {
+			continue
+		}
+		if secrets.Suspicious(a.text) || i+1 < len(added) && added[i+1].n == a.n+1 && secrets.Suspicious(added[i+1].text) {
+			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + secrets.AllowMarker + " beside something that looks like a credential"})
+		}
+	}
+	return v
 }
 
 func countDecl(ls []line) int {
@@ -412,35 +447,43 @@ func thresholds(f string, added, removed []line) []report.Violation {
 			if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") {
 				continue // commented out is not set
 			}
-			if m := thresholdKey.FindStringSubmatch(a.text); m != nil {
+			for _, m := range thresholdKey.FindAllStringSubmatch(a.text, -1) {
 				val, _ := strconv.ParseFloat(m[2], 64)
 				out = append(out, entry{strings.ToLower(m[1]), m[1], val, a.n})
 			}
 		}
 		return out
 	}
-	was, now := read(removed), read(added)
-	old := map[string]float64{}
-	for _, e := range was {
-		old[e.key] = e.val
+	// A key can be there several times, so the strictest old value is compared with
+	// the strictest new one, the next with the next, and so on. For max-* keys a
+	// higher number is the weaker setting; for the others, phpstan's level too, a lower.
+	group := func(l []entry) map[string][]entry {
+		out := map[string][]entry{}
+		for _, e := range l {
+			out[e.key] = append(out[e.key], e)
+		}
+		for key, es := range out {
+			slices.SortStableFunc(es, func(a, b entry) int {
+				if strings.HasPrefix(key, "max") {
+					return cmp.Compare(a.val, b.val)
+				}
+				return cmp.Compare(b.val, a.val)
+			})
+		}
+		return out
 	}
+	was, now := group(read(removed)), group(read(added))
 	var v []report.Violation
-	kept := map[string]bool{}
-	for _, e := range now {
-		kept[e.key] = true
-		ov, ok := old[e.key]
-		// For max-* keys a higher number is the weaker setting; for phpstan "level" a lower one.
-		weaker := e.val < ov
-		if strings.HasPrefix(e.key, "max") {
-			weaker = e.val > ov
+	for _, key := range slices.Sorted(maps.Keys(was)) {
+		old := was[key]
+		for i, e := range now[key] {
+			o := old[min(i, len(old)-1)] // one more than before must not be weaker than any before
+			if weaker := e.val < o.val; weaker != strings.HasPrefix(key, "max") && e.val != o.val {
+				v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %g to %g", e.name, o.val, e.val)})
+			}
 		}
-		if ok && weaker {
-			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Line: e.n, Message: fmt.Sprintf("%s changed from %g to %g", e.name, ov, e.val)})
-		}
-	}
-	for _, e := range was {
-		if !kept[e.key] {
-			kept[e.key] = true // once per key
+		if len(now[key]) < len(old) {
+			e := old[len(now[key])]
 			v = append(v, report.Violation{Rule: RuleThreshold, File: f, Message: fmt.Sprintf("%s (was %g) removed", e.name, e.val)})
 		}
 	}
@@ -568,6 +611,8 @@ func configWeakening(in Input, base, f string) []report.Violation {
 	newRaw := ""
 	if in.Staged {
 		newRaw, _ = gitx.Show(in.Root, "", f)
+	} else if in.Committed {
+		newRaw, _ = gitx.Show(in.Root, "HEAD", f)
 	} else {
 		b, err := os.ReadFile(filepath.Join(in.Root, f))
 		if err != nil {

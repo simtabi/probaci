@@ -93,7 +93,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.observe(msg)
 	case Result:
 		m.result, m.took = &msg, time.Since(m.started)
-		if m.leaving {
+		if m.leaving || msg.Code == exitcode.Cancelled { // by a key here, or by a signal
 			return m, tea.Quit
 		}
 	case tea.KeyPressMsg:

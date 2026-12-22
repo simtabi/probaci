@@ -140,6 +140,9 @@ func readable(v string) bool { return plainVersion.MatchString(v) }
 // Where the declaration is a range this does not fully read, the answer is yes.
 func satisfies(pin, declared string) bool {
 	got := numbers(pin)
+	if len(got) == 0 {
+		return true
+	}
 	for _, alt := range strings.Split(declared, "||") {
 		alt = strings.TrimSpace(alt)
 		op := alt[:len(alt)-len(strings.TrimLeft(alt, "^~>=<! "))]

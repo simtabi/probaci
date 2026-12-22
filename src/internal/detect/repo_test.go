@@ -123,7 +123,7 @@ func TestVersionMismatches(t *testing.T) {
 	}
 	for with, want := range map[string]string{
 		"go-version: '1.27'": "", "go-version: 1.27.5": "", "go-version: '1.26.x'": "go.mod says 1.27",
-		"go-version: stable": "", "go-version: '${{ matrix.go }}'": "", "go-version: '${{ matrix.old }}'": "sets go-version to 1.20",
+		"go-version: stable": "", "php-version: '99999999999999999999999'": "", "go-version: '${{ matrix.go }}'": "", "go-version: '${{ matrix.old }}'": "sets go-version to 1.20",
 		"go-version: '${{ env.GO }}'": "", "node-version: 22": "", "node-version: '20'": ".nvmrc says v22.1.0",
 		"node-version: '${{ matrix.node }}'": ".nvmrc says v22.1.0",
 		"php-version: '8.4'":                 "", "php-version: '8.2'": "api/composer.json says ^8.3", "php-version: '9.0'": "api/composer.json says ^8.3", "python-version: '3.9'": "",

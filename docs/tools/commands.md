@@ -28,7 +28,7 @@ Eighteen commands, each with `--help`, examples and `--json`.
 | `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
-| `remote logs` | the end of each failed GitHub job's log for HEAD, masked; `--run`, `--lines`, `--api-url` |
+| `remote logs` | the end of each failed GitHub job's log for HEAD, masked, and how many runs have not finished; `--run`, `--lines`, `--api-url` |
 
 ## <a name="exit-codes"></a>Exit codes
 

@@ -142,6 +142,17 @@ func Load(root, name string) (*Config, error) {
 	return c, nil
 }
 
+// Rules is how many rules Check applies.
+func (c *Config) Rules() int {
+	n := 0
+	for name, r := range c.rules {
+		if r.level > 0 && supported(name, r) {
+			n++
+		}
+	}
+	return n
+}
+
 // supported reports whether Check applies the rule as it is configured.
 func supported(name string, r rule) bool {
 	switch name {
@@ -189,7 +200,7 @@ type Problem struct {
 var (
 	header = regexp.MustCompile(`^(\w*)(?:\((.*)\))?!?: (.*)$`)
 	// The messages git and hosts write themselves, which commitlint ignores too.
-	ignored = regexp.MustCompile(`^(Merge (pull request|branch|tag|remote-tracking branch|commit)\b|Merged .+ (in|into) |[Rr]evert\b|(fixup|squash|amend)! |v?\d+\.\d+\.\d+\S*$|Initial commit$)`)
+	ignored = regexp.MustCompile(`^(Merge (pull request|branch|tag|remote-tracking branch|commit)\b|Merged .+ (in|into) |[Rr]evert |(fixup|squash|amend)! |v?\d+\.\d+\.\d+\S*$|Initial commit$)`)
 	footer  = regexp.MustCompile(`^([\w-]+|BREAKING CHANGE)(: | #)\S`)
 )
 

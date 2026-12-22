@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/report"
 )
 
 // Resolver fetches secret values. Values are held only in memory for the job's
@@ -146,7 +147,8 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:sk|rk|pk)-(?:proj-|ant-|live_|test_)?[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}`),
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{40,}`),
-	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\b[rsp]k_(?:live|test)_[0-9A-Za-z]{16,}`),
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
@@ -159,7 +161,7 @@ var patterns = []*regexp.Regexp{
 var keptAround = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}()`),
 	regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{20,}()`),
-	regexp.MustCompile(`(?i)(://[^:/\s]+:)[^@\s]{3,}(@)`),
+	regexp.MustCompile(`(?i)(://[^:/\s"<>]+:)[^@\s"<>]{3,}(@)`),
 }
 
 // Add registers values to redact, with the forms they take inside XML and JSON
@@ -239,7 +241,37 @@ type Writer struct {
 	m   *Masker
 	w   interface{ Write([]byte) (int, error) }
 	buf []byte
+	key bool // inside a private key
 	mu  sync.Mutex
+}
+
+var (
+	keyBegin = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
+	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
+	keyBody  = regexp.MustCompile(`^([A-Za-z0-9+/=]*|[A-Za-z-]+: .*)$`)
+)
+
+// line masks one line. A terminal escape inside a secret hides it from String, and
+// whoever shows the log without escapes joins it again, so such a line is written
+// without them. A private key is masked from its first line to its last.
+func (w *Writer) line(s string) string {
+	s = w.m.String(s)
+	if plain := report.Plain(s); plain != s {
+		if again := w.m.String(plain); again != plain {
+			s = again
+		}
+	}
+	nl := s[len(strings.TrimRight(s, "\r\n")):]
+	switch text := strings.TrimSpace(report.Plain(s)); {
+	case w.key && keyEnd.MatchString(text):
+		w.key = false
+		return Mask + nl
+	case w.key && keyBody.MatchString(text):
+		return Mask + nl
+	default:
+		w.key = keyBegin.MatchString(text) && !keyEnd.MatchString(text)
+	}
+	return s
 }
 
 // NewWriter returns a masking writer.
@@ -256,13 +288,13 @@ func (w *Writer) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		if _, err := w.w.Write([]byte(w.m.String(string(w.buf[:i+1])))); err != nil {
+		if _, err := w.w.Write([]byte(w.line(string(w.buf[:i+1])))); err != nil {
 			return 0, err
 		}
 		w.buf = w.buf[i+1:]
 	}
 	if len(w.buf) > 64<<10 {
-		_, err := w.w.Write([]byte(w.m.String(string(w.buf))))
+		_, err := w.w.Write([]byte(w.line(string(w.buf))))
 		w.buf = w.buf[:0]
 		if err != nil {
 			return 0, err
@@ -278,7 +310,7 @@ func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	_, err := w.w.Write([]byte(w.m.String(string(w.buf))))
+	_, err := w.w.Write([]byte(w.line(string(w.buf))))
 	w.buf = nil
 	return err
 }

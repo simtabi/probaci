@@ -22,12 +22,14 @@ What local-ci cannot do yet, and what it would take.
 | The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
 | Guardrails, hooks, `--staged`, `--changed-only` and commit statuses need git. In a checkout of another system the tier runs, with a warning that nothing checked for weakened checks | reading each system's history |
 | `run --committed` refuses Perforce and CVS checkouts, which it only recognises | exporting from their servers; Sapling is covered by a stand-in program, not a real checkout |
+| `remote logs` masks the values of `env` and `dotenv` secrets; it names the others, which are masked only when they look like a credential | asking the password manager for them |
+| A job can overwrite a script that a later job of the same run executes: jobs share one copy of the project | a check of the tracked files before each job |
 | `status post`, `remote logs` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |
 | The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
 | Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
 | Git submodules are not part of a run; it says so when a project has them | copying each submodule at its recorded commit |
-| The `eval` job runs on this machine with live credentials; it refuses to start when another job changed the project, but its own script is trusted | running the eval in a container behind the same capped server |
+| The `eval` job runs on this machine with live credentials; it runs in a copy without what other jobs added and refuses to start when one changed the project, but its own script is trusted | running the eval in a container behind the same capped server |
 | macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |
 
 ---

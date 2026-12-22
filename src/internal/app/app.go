@@ -130,6 +130,24 @@ func ShowConfig(path string) (*ShownConfig, error) {
 	return &ShownConfig{Path: filepath.Join(root, config.FileName), Hash: cfg.Hash(), Config: cfg, JSON: mask.String(string(j)), YAML: mask.String(string(y))}, nil
 }
 
+// snapshotConfig is the config in the index or the last commit, which is what the
+// guardrails judge: jobs from an edit on disk would be checked by nobody. A config
+// that git does not have yet is taken from disk.
+func snapshotConfig(root string, disk *config.Config, staged bool) (*config.Config, error) {
+	if !gitx.IsRepo(root) {
+		return disk, nil
+	}
+	rev, where := "HEAD", config.FileName+" in the last commit"
+	if staged {
+		rev, where = "", config.FileName+" as staged"
+	}
+	raw, ok := gitx.Show(root, rev, config.FileName)
+	if !ok {
+		return disk, nil
+	}
+	return config.Parse([]byte(raw), where)
+}
+
 // Run executes a tier and returns the compact report and exit code.
 func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.AgentReport, exitcode.Code, error) {
 	if in.Staged && in.Committed {
@@ -138,6 +156,11 @@ func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.A
 	cfg, root, err := Load(in.Path)
 	if err != nil {
 		return nil, exitcode.Of(err), err
+	}
+	if in.Staged || in.Committed {
+		if cfg, err = snapshotConfig(root, cfg, in.Staged); err != nil {
+			return nil, exitcode.Of(err), err
+		}
 	}
 	if in.Tier == "" {
 		in.Tier = "pre-push"

@@ -25,12 +25,16 @@ var skipMarkers = []string{
 	j("[Fact(", "Skip"), j("[Theory(", "Skip"), j("[", "Ignore"),
 	j("XCT", "Skip"), j("@tag ", ":skip"), j("skip", ": true"),
 	j("pending", "("), j("x", "context("),
+	j("t.", "Skipf("), j("b.", "Skipf("), j("b.", "SkipNow("), j("f.", "Skip("), j("f.", "Skipf("), j("f.", "SkipNow("),
+	j("it.skip", ".each"), j("test.skip", ".each"), j("describe.skip", ".each"), j("test.", "describe.skip("), j("test.", "fixme("), j("test.", "describe.fixme("),
+	j("#[", "ignore ="), j("#[", "ignore="),
 }
 
 // focusMarkers run only one test, silently dropping the rest.
 var focusMarkers = []string{
 	j("it.", "only("), j("test.", "only("), j("describe.", "only("), j("f", "it("), j("f", "describe("), j("context.", "only("),
 	j("->", "only("), j("@pytest.mark.", "only"),
+	j("it.only", ".each"), j("test.only", ".each"), j("describe.only", ".each"), j("test.", "describe.only("),
 }
 
 // lintDisables suppress a linter, type checker or scanner.
@@ -42,6 +46,8 @@ var lintDisables = []string{
 	j("rubocop:", "disable"), j("#[", "allow("), j("#![", "allow("), j("@Suppress", "Warnings"), j("#pragma warning ", "disable"),
 	j("swiftlint:", "disable"), j("// ", "ignore:"), j("// ignore_for_", "file:"), j("shellcheck ", "disable="), j("hadolint ", "ignore"),
 	j("gitleaks:", "allow"), j("local-ci:", "allow-secret"), j("istanbul ", "ignore"), j("c8 ", "ignore"), j("v8 ", "ignore"), j("pragma: no ", "cover"),
+	j("flake8: ", "noqa"), j("flake8:", "noqa"), j("# type:", "ignore"), j("#type: ", "ignore"), j("#type:", "ignore"),
+	j("pylint:", "disable"), j("#pylint: ", "disable"), j("pyright:", "ignore"), j("#pyright: ", "ignore"), j("mypy:", "ignore"), j("#mypy: ", "ignore"),
 	j("credo:", "disable"), j("tflint-", "ignore"), j("no", "semgrep"), j("yamllint ", "disable"),
 }
 

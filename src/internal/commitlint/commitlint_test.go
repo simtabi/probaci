@@ -48,7 +48,7 @@ func TestConventionalRules(t *testing.T) {
 		"fix: " + strings.Repeat("é", 95): "", "fix: " + strings.Repeat("é", 96): "header-max-length",
 		"fix: a\n\n" + long: "body-max-line-length", "fix: a\n\nhttps://x/" + long: "",
 		"fix: a\nbody": "body-leading-blank?", "fix: a\n\nbody\nRefs: x": "footer-leading-blank?",
-		"Merge branch 'x'": "", "fixup! nope": "", "Revert \"x\"": "", "v1.2.3": "",
+		"Merge branch 'x'": "", "fixup! nope": "", "Revert \"x\"": "", "revert: Undo it": "subject-case", "v1.2.3": "",
 	} {
 		if got := broken(c, msg); got != want {
 			t.Errorf("%.30q breaks %q, want %q", msg, got, want)

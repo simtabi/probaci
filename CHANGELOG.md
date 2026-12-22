@@ -8,6 +8,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **More weakenings are reported.** Skip, focus and lint-disable markers in more spellings (`t.Skipf`,
+  Playwright's `test.describe`, the `.each` forms, a Rust ignore with a reason, comments without a space);
+  every threshold on a line and every one of a name, not the first or last; and an `allow-secret` marker
+  beside a credential in text files, docs and `testdata/`.
+- **`run --staged` and `--committed` take `.local-ci.yml` from the index or the commit** and the guardrails
+  judge that same content. A config edited only on disk used to choose the jobs.
+- **A commit that only deletes files runs the jobs those files belong to** in `pre-commit`.
+- **`--only-failed` runs jobs that were skipped in the last run**, which never passed.
+- **The secret scan reads lock files and files up to 64 MB**, and its log names what it did not read.
+- **The `eval` script runs in a copy of the reviewed files.** Files that other jobs added, installed
+  packages too, are not there. **An eval that used another job's install must install for itself.**
+
 - **Guardrails run on every run**, whether or not the config declares the `guardrails` job. Removing
   the job, or dropping a tier from it, used to turn off every rule. **A project without the job starts
   getting the checks.**
@@ -88,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A process that a job left behind and that keeps printing no longer holds the job past its timeout.
+- Text that built-in checks quote from commits and files is masked in reports, events and logs; a secret
+  split by a colour code and the lines of a private key are masked in logs.
+- `commitlint` says it checked nothing when the configuration turns on no rule it reads, and no longer
+  passes every `revert:` subject. `config show --json` no longer fails on a URL with a password.
+- `remote logs` reads every page of runs and jobs. `run --committed` exports a sparse checkout whole and
+  ignores a `GIT_DIR` set by another repository's hook. `tui` closes when a signal ends the run.
+- `init` lists a workflow secret inside single quotes, which a shell does not fill in.
 - **The end of a job's output is no longer lost on the host runner.** Two seconds after the job's
   process ended, whatever had not been read was dropped, so a long log on a busy machine could miss
   the lines that say what failed. Output is now read for as long as it keeps coming.

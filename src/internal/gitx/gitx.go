@@ -218,9 +218,9 @@ func Changed(dir, base string) ([]string, error) {
 	return files, nil
 }
 
-// Staged lists staged paths (added, copied, modified, renamed), relative to dir.
+// Staged lists staged paths, deleted ones too, relative to dir. A rename is both its paths.
 func Staged(dir string) ([]string, error) {
-	out, err := Run(dir, "diff", "--relative", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+	out, err := Run(dir, "diff", "--relative", "--cached", "--name-only", "--no-renames", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +267,14 @@ func NameStatus(dir, base string) (map[string]string, error) {
 // StagedStatus is NameStatus for what a commit would contain.
 func StagedStatus(dir, base string) (map[string]string, error) {
 	return nameStatus(dir, base, "--cached")
+}
+
+// CommittedStatus is NameStatus for what HEAD holds.
+func CommittedStatus(dir, base string) (map[string]string, error) {
+	if base == "" {
+		return map[string]string{}, nil
+	}
+	return nameStatus(dir, base+"..HEAD")
 }
 
 func nameStatus(dir, base string, opts ...string) (map[string]string, error) {

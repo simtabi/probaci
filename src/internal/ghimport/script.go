@@ -68,9 +68,38 @@ func toRoot(dir string) string {
 	return strings.TrimSuffix(strings.Repeat("../", strings.Count(d, "/")+1), "/")
 }
 
+// quotedSecret reports whether a ${{ secrets.X }} stands between single quotes.
+// GitHub fills it in before the shell runs; a shell variable there stays as text.
+func quotedSecret(script string) bool {
+	var quote byte
+	for i := 0; i < len(script); i++ {
+		c := script[i]
+		switch {
+		case quote == '\'' && c == '$':
+			if at := secretRe.FindStringIndex(script[i:]); at != nil && at[0] == 0 {
+				return true
+			}
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != '\'' && c == '\\':
+			i++
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case quote == 0 && c == '#' && (i == 0 || strings.ContainsRune(" \t\n;", rune(script[i-1]))):
+			for i < len(script) && script[i] != '\n' {
+				i++
+			}
+		}
+	}
+	return false
+}
+
 // stepScript runs one step with its own directory, env and shell, stopping at the
 // first failing command. lost is told about each part that had an expression.
 func stepScript(s step, jobDir string, lost func(what string)) string {
+	if quotedSecret(s.Run) {
+		lost("a secret inside single quotes, where the shell does not fill it in (use double quotes); the command")
+	}
 	run := strings.TrimSpace(secretRe.ReplaceAllString(s.Run, "$${$1}"))
 	if exprRe.MatchString(run) {
 		lost("the command")

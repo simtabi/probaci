@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -110,7 +111,7 @@ func (c *Checkout) git(ctx context.Context, dest string) (string, error) {
 	if _, err := c.runEnv(ctx, []string{"GIT_INDEX_FILE=" + index}, "git", "read-tree", rev); err != nil {
 		return "", err
 	}
-	_, err = c.runEnv(ctx, []string{"GIT_INDEX_FILE=" + index}, "git", "checkout-index", "--all", "--force", "--prefix="+filepath.ToSlash(dest)+"/")
+	_, err = c.runEnv(ctx, []string{"GIT_INDEX_FILE=" + index}, "git", "checkout-index", "--all", "--force", "--ignore-skip-worktree-bits", "--prefix="+filepath.ToSlash(dest)+"/")
 	return rev, err
 }
 
@@ -163,7 +164,12 @@ func (c *Checkout) runEnv(ctx context.Context, env []string, bin string, args ..
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = c.Root
-	cmd.Env = append(append(os.Environ(), "HGPLAIN=1", "GIT_NO_REPLACE_OBJECTS=1"), env...)
+	// In a hook git names its own repository in these, which need not be this one.
+	inherited := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}, name)
+	})
+	cmd.Env = append(append(inherited, "HGPLAIN=1", "GIT_NO_REPLACE_OBJECTS=1"), env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

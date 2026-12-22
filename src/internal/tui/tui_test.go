@@ -157,6 +157,10 @@ func TestLeavingCancelsAndWaits(t *testing.T) {
 			t.Errorf("%s: still open after the run stopped", k)
 		}
 	}
+	// A signal ends the run without a key: nobody is there to press one.
+	if _, cmd := started(t, 80, 20).Update(Result{Code: exitcode.Cancelled}); cmd == nil {
+		t.Error("still open after a signal stopped the run")
+	}
 	done := feed(started(t, 80, 20), Result{Report: &report.AgentReport{}})
 	done.cancel = func() { t.Error("a finished run was cancelled") }
 	if _, cmd := done.Update(key("q")); cmd == nil {

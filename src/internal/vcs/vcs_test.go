@@ -134,3 +134,25 @@ func TestSystemsThatAreOnlyDetected(t *testing.T) {
 		t.Errorf("no checkout: %+v", co)
 	}
 }
+
+func TestAGitExportIsWholeAndOfThisRepository(t *testing.T) {
+	testutil.Isolate(t)
+	other := testutil.Repo(t, map[string]string{"wrong": "1"})
+	dir := testutil.Repo(t, map[string]string{"a/x": "1", "b/y": "1"})
+	testutil.Git(t, dir, "sparse-checkout", "set", "a")
+	// As in a hook of another repository.
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	dest := filepath.Join(t.TempDir(), "out")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vcs.Detect(dir).Export(context.Background(), dest); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]bool{"a/x": true, "b/y": true, "wrong": false} {
+		if _, err := os.Stat(filepath.Join(dest, f)); (err == nil) != want {
+			t.Errorf("%s in the export: %v, want %v", f, err == nil, want)
+		}
+	}
+}

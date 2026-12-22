@@ -148,7 +148,7 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 		err = <-done
 		cancelled = true
 	}
-	out.finish()
+	out.finish(ctx)
 	if cancelled {
 		return -1, ctx.Err()
 	}
@@ -162,6 +162,9 @@ const (
 	// outputLeft is more than a pipe holds. What comes after that much is not the
 	// job's any more.
 	outputLeft = 2 << 20
+	// outputMost is how long the rest may take in all: a process that left the group
+	// and prints now and then would otherwise hold the job for as long as it likes.
+	outputMost = 30 * time.Second
 )
 
 // jobOutput copies a job's output to its log.
@@ -193,9 +196,10 @@ func (o *jobOutput) Write(p []byte) (int, error) {
 	return o.to.Write(p)
 }
 
-// finish waits for the rest of the output, for as long as it keeps coming. Nothing
-// is written after it returns.
-func (o *jobOutput) finish() {
+// finish waits for the rest of the output while it keeps coming, up to outputMost,
+// or outputIdle once ctx is done. Nothing is written after it returns.
+func (o *jobOutput) finish(ctx context.Context) {
+	end := time.Now().Add(outputMost)
 	o.mu.Lock()
 	last := o.n
 	o.limit = o.n + outputLeft
@@ -207,7 +211,7 @@ func (o *jobOutput) finish() {
 		case <-time.After(outputIdle):
 		}
 		o.mu.Lock() // waits for a write that is going on
-		o.shut = o.n == last
+		o.shut = o.n == last || ctx.Err() != nil || time.Now().After(end)
 		last = o.n
 		shut := o.shut
 		o.mu.Unlock()
