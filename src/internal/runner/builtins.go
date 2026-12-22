@@ -85,7 +85,7 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 	_, _ = mw.Write(log.Bytes())
 	_ = flush()
 	if logPath != "" {
-		if err := os.WriteFile(logPath, masked.Bytes(), 0o644); err != nil && r.Status == report.StatusPass && len(r.Failures) == 0 {
+		if err := os.WriteFile(logPath, masked.Bytes(), 0o600); err != nil && r.Status == report.StatusPass && len(r.Failures) == 0 {
 			// A real failure keeps its own status; only a pass that left no log becomes an error.
 			r.Status, r.Reason = report.StatusError, "could not write the job log: "+err.Error()
 		}

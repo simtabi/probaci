@@ -624,7 +624,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
 	}
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return -1, report.Parsed{}, report.StatusError, err.Error()
 	}
@@ -1172,7 +1172,7 @@ func (e *engine) write(agent report.AgentReport) error {
 	}
 	var sb strings.Builder
 	report.Human(&sb, e.rec, func(_, s string) string { return s })
-	if err := os.WriteFile(filepath.Join(e.runDir, "summary.txt"), []byte(sb.String()), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(e.runDir, "summary.txt"), []byte(sb.String()), 0o600); err != nil {
 		return err
 	}
 	if err := e.st.SetLast(e.rec.ID); err != nil {

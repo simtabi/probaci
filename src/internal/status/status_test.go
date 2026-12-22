@@ -77,13 +77,46 @@ func TestPayloadAndSend(t *testing.T) {
 }
 
 func TestRepoParsing(t *testing.T) {
-	for in, want := range map[string]string{"git@github.com:acme/app.git": "acme/app", "https://github.com/acme/app": "acme/app", "https://github.com/acme/app.git": "acme/app"} {
-		if got, err := status.Repo(in); err != nil || got != want {
-			t.Errorf("%s: %s %v", in, got, err)
+	const ghe = "https://git.acme.dev/api/v3"
+	for _, c := range []struct{ remote, api, want string }{
+		{"git@github.com:acme/app.git", "", "acme/app"},
+		{"https://github.com/acme/app", "https://api.github.com", "acme/app"},
+		{"https://github.com/acme/app.git", "", "acme/app"},
+		{"https://user@github.com/acme/app.git/", "", "acme/app"},
+		{"ssh://git@github.com:22/acme/app.git", "", "acme/app"},
+		{"https://gitlab.com/a/b", "", ""},
+		{"https://notgithub.com/a/b", "", ""},
+		{"https://github.com.evil.dev/a/b", "", ""},
+		{"https://git.acme.dev/acme/app.git", "", ""},
+		{"https://git.acme.dev/acme/app.git", ghe, "acme/app"},
+		{"git@git.acme.dev:acme/app.git", ghe, "acme/app"},
+		{"ssh://git@git.acme.dev:2222/acme/app.git", ghe, "acme/app"},
+		{"https://other.dev/acme/app.git", ghe, ""},
+	} {
+		got, err := status.Repo(c.remote, c.api)
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%s with %q: %q %v, want %q", c.remote, c.api, got, err, c.want)
 		}
 	}
-	if _, err := status.Repo("https://gitlab.com/a/b"); err == nil {
-		t.Error("non-GitHub remotes are rejected")
+}
+
+// A github.com token is not handed to another server.
+func TestAnEnterpriseServerGetsItsOwnToken(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no gh
+	public, own := testutil.Hex(t, 8), testutil.Hex(t, 8)
+	t.Setenv("GITHUB_TOKEN", public)
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "")
+	if got, err := status.Token(""); got != public || err != nil {
+		t.Errorf("github.com: %v", err)
+	}
+	if got, err := status.Token("https://git.acme.dev/api/v3"); got != "" || err == nil {
+		t.Error("another server was given the github.com token")
+	}
+	t.Setenv("GH_ENTERPRISE_TOKEN", own)
+	if got, err := status.Token("https://git.acme.dev/api/v3"); got != own || err != nil {
+		t.Errorf("enterprise: %v", err)
 	}
 }
 

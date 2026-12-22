@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,6 +78,7 @@ type InitResult struct {
 	Root     string              `json:"root"`
 	Written  []string            `json:"written"`
 	Skipped  []string            `json:"skipped,omitempty"`
+	Backups  []string            `json:"backups,omitempty"` // copies of what --force replaced
 	Jobs     int                 `json:"jobs"`
 	Unmapped []ghimport.Unmapped `json:"unmapped_workflow_items,omitempty"`
 	Next     []string            `json:"next"`
@@ -92,7 +95,8 @@ func cmdInit(g *globals) *cobra.Command {
   .local-ci/Dockerfile             a digest-pinned toolchain image for this project
   AGENTS.md, CLAUDE.md             a marked local-ci section (content outside it is kept)
   .gitignore                       entries for run artifacts
-Existing files are never overwritten unless --force is given (and .local-ci.yml is
+Existing files are never overwritten unless --force is given, which first copies them
+to .local-ci/backups/ (and .local-ci.yml is
 protected, so a forced rewrite that weakens checks still trips the guardrails).`,
 		Example: `  local-ci init
   local-ci init ../shop --hooks --agent-hooks --remote-workflow --json`,
@@ -121,6 +125,13 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				if _, err := os.Stat(p); err == nil && !force {
 					res.Skipped = append(res.Skipped, rel)
 					return nil
+				}
+				kept, err := backup(root, rel, data)
+				if err != nil {
+					return exitcode.New(exitcode.Environment, "keep a copy of %s: %v", rel, err)
+				}
+				if kept != "" {
+					res.Backups = append(res.Backups, kept)
 				}
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 					return err
@@ -186,6 +197,9 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				for _, f := range res.Written {
 					fmt.Fprintf(w, "  wrote   %s\n", f)
 				}
+				for _, f := range res.Backups {
+					fmt.Fprintf(w, "  backup  %s\n", f)
+				}
 				for _, f := range res.Skipped {
 					fmt.Fprintf(w, "  kept    %s (exists; --force to overwrite)\n", f)
 				}
@@ -213,13 +227,34 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
+// backup copies root/rel to .local-ci/backups/<time>/ before next replaces it, and
+// returns the copy's path from root. A missing or equal file needs no copy.
+func backup(root, rel string, next []byte) (string, error) {
+	old, err := os.ReadFile(filepath.Join(root, rel))
+	if errors.Is(err, os.ErrNotExist) || err == nil && bytes.Equal(old, next) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	to := filepath.Join(store.Dir, "backups", time.Now().UTC().Format("20060102T150405.000000Z"), rel)
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(to)), 0o700); err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(to), os.WriteFile(filepath.Join(root, to), old, 0o600)
+}
+
 func ensureGitignore(root string) (bool, error) {
 	p := filepath.Join(root, ".gitignore")
 	b, _ := os.ReadFile(p)
 	if strings.Contains(string(b), "# local-ci run state") {
-		return false, nil
+		const runs, backups = "/.local-ci/runs/\n", "/.local-ci/backups/\n"
+		if strings.Contains(string(b), backups) || !strings.Contains(string(b), runs) {
+			return false, nil
+		}
+		return true, os.WriteFile(p, []byte(strings.Replace(string(b), runs, runs+backups, 1)), 0o644)
 	}
-	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
+	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/backups/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
 	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
 		block = "\n" + block
 	}
@@ -600,8 +635,15 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root := absPath(pathArg(args))
-			if _, r, err := config.Find(root); err == nil {
+			runtime := "auto"
+			var runtimeNote string
+			if file, r, err := config.Find(root); err == nil {
 				root = r
+				if cfg, err := config.Load(file); err == nil {
+					runtime = cfg.Runner.Runtime
+				} else {
+					runtimeNote = config.FileName + " cannot be read, so its runner.runtime is not used: " + err.Error()
+				}
 			}
 			st := store.New(root)
 			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
@@ -625,7 +667,10 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 				}
 			}
 			if containers {
-				bin, err := runner.DetectRuntime("auto")
+				if runtimeNote != "" {
+					res.Notes = append(res.Notes, runtimeNote)
+				}
+				bin, err := runner.DetectRuntime(runtime)
 				if err != nil {
 					res.Notes = append(res.Notes, err.Error())
 				} else {

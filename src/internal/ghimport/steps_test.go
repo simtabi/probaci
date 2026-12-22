@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
 // importOne imports a workflow with the given steps and runs the resulting script.
@@ -175,4 +177,16 @@ func TestADownloadFromAnotherJobIsReported(t *testing.T) {
 	if err != nil || len(res.Unmapped) != 1 || !strings.Contains(res.Unmapped[0].Reason, "files from another job") {
 		t.Errorf("%v %+v", err, res.Unmapped)
 	}
+}
+
+// importFile imports one whole workflow file.
+func importFile(t *testing.T, text string) *Result {
+	t.Helper()
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": text})
+	res, err := Import(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }

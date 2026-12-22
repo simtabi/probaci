@@ -18,7 +18,7 @@ func TestOnlyThisMachinesSignatureCanBePosted(t *testing.T) {
 	dir := testutil.Repo(t, map[string]string{"a": "1"})
 	testutil.Git(t, dir, "remote", "add", "origin", "https://github.com/acme/app.git")
 	r := passing(testutil.Git(t, dir, "rev-parse", "HEAD"))
-	post := func() error { _, err := status.Prepare(dir, r, "local-ci/pre-push"); return err }
+	post := func() error { _, err := status.Prepare(dir, r, "local-ci/pre-push", ""); return err }
 
 	if err := post(); err == nil || !strings.Contains(err.Error(), "signing key") {
 		t.Errorf("no key on this machine: %v", err)

@@ -4,9 +4,11 @@ package doctor
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,7 +120,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	optional := []struct{ bin, why, fix string }{
 		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
-		{"trivy", "image-scan and Java audit jobs", "brew install trivy"},
+		{"trivy", "image-scan jobs and the audit of Java, Ruby and Yarn 1 projects", "brew install trivy"},
 		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
 		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
 		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
@@ -160,16 +162,28 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				}
 			}
 		}
-		for k, ref := range cfg.Images {
+		pinned := func(name, ref string) {
+			if ref != "" && ref != config.ToolsImage && !strings.Contains(ref, "@sha256:") {
+				add(Check{Name: name, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(cfg.Images)) {
+			ref := cfg.Images[k]
 			if ref != "" && cfg.Image(config.Job{Image: k}) == config.ToolsImage {
 				if ref != config.ToolsImage {
 					add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " was never published; local-ci uses the locally built " + config.ToolsImage, Fix: "set images." + k + ": " + config.ToolsImage + " in .local-ci.yml"})
 				}
 				continue
 			}
-			if ref != "" && !strings.Contains(ref, "@sha256:") {
-				add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
+			pinned("image:"+k, ref)
+		}
+		for _, j := range cfg.Jobs {
+			if ref := cfg.Image(j); ref == j.Image { // not a key of images: or a built-in one
+				pinned("job-image:"+j.Name, ref)
 			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(cfg.Services)) {
+			pinned("service-image:"+k, cfg.Services[k].Image)
 		}
 		if cfg.AI.Mode == "local" && cfg.AI.LocalModel != nil && cfg.AI.LocalModel.Backend == "ollama" {
 			if _, err := LookPath("ollama"); err != nil {

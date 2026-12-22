@@ -5,13 +5,13 @@ Nineteen commands, each with `--help`, examples and `--json`.
 | Command | Does |
 |---|---|
 | `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
-| `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force`, `--no-agent-docs` |
+| `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force` (keeps the old file in `.local-ci/backups/`), `--no-agent-docs` |
 | `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing); with several paths, `--parallel-repos` |
 | `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
 | `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
 | `status [path]` | configuration and last run |
-| `status post [path]` | GitHub commit status for HEAD; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
+| `status post [path]` | GitHub commit status for HEAD, on github.com or, with `--api-url`, on a GitHub Enterprise server; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
 | `verify <record.json>` | check a record's hash and signature, and whether this machine signed it |
 | `vm build <template>` | `packer init` and `packer build` on `vm/packer/<template>`; `--only` |
 | `vm start\|reset\|stop <name>` | lifecycle of a VM declared in the config |

@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed after the second audit of the port
+
+- **A GitHub import lists every key it does not use.** `needs`, `environment`, `permissions`,
+  `concurrency`, `outputs`, options of a service and of `actions/checkout` disappeared without a word.
+  A workflow's own `defaults` are now used.
+- **Yarn 1 projects get commands Yarn 1 has.** They got `--immutable` and `yarn npm audit`. Their
+  lockfile is now audited with trivy, as are Ruby projects without `bundler-audit`; a Ruby or Rust
+  project without a lockfile gets a warning. **Run `local-ci init` in a new folder, or correct these
+  jobs by hand, in a config generated earlier.**
+- **`clean --containers` uses the configured `runner.runtime`.** It always used the first one installed.
+- **`doctor` lists unpinned images of jobs and services**, not only those under `images:`.
+- **`init --force` and `config migrate --force` keep a copy** of each file they replace, in
+  `.local-ci/backups/`.
+- **Run folders and logs can be read by their owner only.** Other users of the machine could read them.
+- **`status post` and `remote logs` work with GitHub Enterprise** when `--api-url` names the server. They
+  read its token from `GH_ENTERPRISE_TOKEN` or `gh`, and no longer send it a github.com token.
+- The web UI's licences page said that everything in it is under the MIT licence.
+
 ### Changed
 
 - **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.

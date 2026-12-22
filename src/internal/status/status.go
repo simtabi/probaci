@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -44,15 +45,32 @@ type Post struct {
 	HTTPStatus  int     `json:"http_status,omitempty"`
 }
 
-var remoteRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$`)
+// remoteRe splits https://user@host:port/owner/repo.git and git@host:owner/repo.git.
+var remoteRe = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?([^:/@]+)(?::\d+/|[:/])([^/]+)/([^/]+?)(?:\.git)?/?$`)
 
-// Repo parses owner/repo from a remote URL.
-func Repo(remote string) (string, error) {
+const publicHost = "github.com"
+
+// webHost is the server that the API at apiURL belongs to: github.com, NAME.ghe.com
+// or the host of a GitHub Enterprise server.
+func webHost(apiURL string) string {
+	u, err := url.Parse(apiURL)
+	if apiURL == "" || err != nil {
+		return publicHost
+	}
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "api.")
+}
+
+// Repo parses owner/repo from a remote URL on github.com or on apiURL's server.
+func Repo(remote, apiURL string) (string, error) {
 	m := remoteRe.FindStringSubmatch(strings.TrimSpace(remote))
 	if m == nil {
-		return "", fmt.Errorf("origin %q is not a GitHub remote", remote)
+		return "", errors.New("origin is not a GitHub remote")
 	}
-	return m[1] + "/" + m[2], nil
+	host := strings.ToLower(m[1])
+	if host != publicHost && host != webHost(apiURL) {
+		return "", fmt.Errorf("origin is on %s, not on %s; for GitHub Enterprise pass --api-url https://%s/api/v3", host, webHost(apiURL), host)
+	}
+	return m[2] + "/" + m[3], nil
 }
 
 // ImagesDigest is one stable hash over every image reference the run used.
@@ -123,9 +141,14 @@ func hash8(h string) string {
 	return h
 }
 
-// Token reads GITHUB_TOKEN / GH_TOKEN, then `gh auth token`.
-func Token() (string, error) {
-	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+// Token reads the token for the server behind apiURL from the environment, under the
+// names gh uses, then from `gh auth token`. A github.com token stays with github.com.
+func Token(apiURL string) (string, error) {
+	host, names := webHost(apiURL), []string{"GITHUB_TOKEN", "GH_TOKEN"}
+	if host != publicHost {
+		names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+	}
+	for _, k := range names {
 		if v := os.Getenv(k); v != "" {
 			return v, nil
 		}
@@ -133,12 +156,12 @@ func Token() (string, error) {
 	if p, err := exec.LookPath("gh"); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, p, "auth", "token").Output()
+		out, err := exec.CommandContext(ctx, p, "auth", "token", "--hostname", host).Output()
 		if err == nil && len(bytes.TrimSpace(out)) > 0 {
 			return string(bytes.TrimSpace(out)), nil
 		}
 	}
-	return "", errors.New("no GitHub token: set GITHUB_TOKEN or sign in with `gh auth login`")
+	return "", fmt.Errorf("no token for %s: set %s or sign in with `gh auth login --hostname %s`", host, names[0], host)
 }
 
 var (
@@ -170,7 +193,7 @@ func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, err
 }
 
 // Prepare checks eligibility and builds the post for the current HEAD.
-func Prepare(root string, r *report.Record, ctxName string) (*Post, error) {
+func Prepare(root string, r *report.Record, ctxName, apiURL string) (*Post, error) {
 	sha := gitx.HEAD(root)
 	if sha == "" {
 		return nil, errors.New("no commit to post a status for")
@@ -185,7 +208,7 @@ func Prepare(root string, r *report.Record, ctxName string) (*Post, error) {
 	if err := Eligible(r, sha, key); err != nil {
 		return nil, err
 	}
-	repo, err := Repo(gitx.RemoteURL(root))
+	repo, err := Repo(gitx.RemoteURL(root), apiURL)
 	if err != nil {
 		return nil, err
 	}

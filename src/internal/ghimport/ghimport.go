@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,9 +43,54 @@ type Result struct {
 }
 
 type workflow struct {
-	Name string               `yaml:"name"`
-	Env  map[string]string    `yaml:"env"`
-	Jobs map[string]yaml.Node `yaml:"jobs"` // decoded one by one: a job that does not fit costs only itself
+	Name     string               `yaml:"name"`
+	Env      map[string]string    `yaml:"env"`
+	Defaults defaults             `yaml:"defaults"`
+	Jobs     map[string]yaml.Node `yaml:"jobs"` // decoded one by one: a job that does not fit costs only itself
+}
+
+type defaults struct {
+	Run struct {
+		WorkingDirectory string `yaml:"working-directory"`
+		Shell            string `yaml:"shell"`
+	} `yaml:"run"`
+}
+
+// Keys that are used, or that change nothing in a local run: a tier replaces the
+// triggers, and every job runs to its end whatever fail-fast says.
+var (
+	workflowKeys = []string{"name", "run-name", "on", "env", "defaults", "jobs"}
+	jobKeys      = []string{"name", "runs-on", "uses", "with", "secrets", "if", "env", "strategy", "services", "container", "steps", "defaults", "timeout-minutes"}
+	strategyKeys = []string{"matrix", "fail-fast"}
+	serviceKeys  = []string{"image", "env"}
+	stepKeys     = []string{"id", "name", "uses", "run", "with", "env", "if", "working-directory", "shell", "continue-on-error", "timeout-minutes"}
+	// The snapshot is a full checkout of what is being tested, without credentials.
+	checkoutKeys = []string{"fetch-depth", "fetch-tags", "persist-credentials", "clean", "show-progress", "set-safe-directory", "token", "ssh-key"}
+)
+
+// otherKeys returns the keys of the mapping n that are not in known, in file order.
+func otherKeys(n *yaml.Node, known []string) []string {
+	var out []string
+	if n != nil && n.Kind == yaml.MappingNode {
+		for i := 0; i < len(n.Content); i += 2 {
+			if k := n.Content[i].Value; !slices.Contains(known, k) {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+// child returns the value of key in the mapping n, or nil.
+func child(n *yaml.Node, key string) *yaml.Node {
+	if n != nil && n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == key {
+				return n.Content[i+1]
+			}
+		}
+	}
+	return nil
 }
 
 type workflowJob struct {
@@ -60,15 +106,10 @@ type workflowJob struct {
 		Image string            `yaml:"image"`
 		Env   map[string]string `yaml:"env"`
 	} `yaml:"services"`
-	Container any    `yaml:"container"`
-	Steps     []step `yaml:"steps"`
-	Defaults  struct {
-		Run struct {
-			WorkingDirectory string `yaml:"working-directory"`
-			Shell            string `yaml:"shell"`
-		} `yaml:"run"`
-	} `yaml:"defaults"`
-	TimeoutMinutes int `yaml:"timeout-minutes"`
+	Container      any      `yaml:"container"`
+	Steps          []step   `yaml:"steps"`
+	Defaults       defaults `yaml:"defaults"`
+	TimeoutMinutes int      `yaml:"timeout-minutes"`
 }
 
 type step struct {
@@ -120,6 +161,32 @@ var asCommand = map[string]string{
 var secretRe = regexp.MustCompile(`\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}`)
 var exprRe = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
 
+const unused = " is not used in a local run"
+
+// ignoredInJob names the keys of a job, its strategy, services and steps that have
+// no effect here.
+func ignoredInJob(job *yaml.Node) []string {
+	out := otherKeys(job, jobKeys)
+	for _, k := range otherKeys(child(job, "strategy"), strategyKeys) {
+		out = append(out, "strategy."+k)
+	}
+	if s := child(job, "services"); s != nil && s.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(s.Content); i += 2 {
+			for _, k := range otherKeys(s.Content[i+1], serviceKeys) {
+				out = append(out, "service "+s.Content[i].Value+": "+k)
+			}
+		}
+	}
+	if s := child(job, "steps"); s != nil {
+		for i, st := range s.Content {
+			for _, k := range otherKeys(st, stepKeys) {
+				out = append(out, fmt.Sprintf("step %d: %s", i+1, k))
+			}
+		}
+	}
+	return out
+}
+
 const replaced = " uses ${{ }} expressions; they were replaced with empty strings"
 
 // condition says whether a step with this if: runs locally, and what to report.
@@ -156,6 +223,12 @@ func Import(root string) (*Result, error) {
 			res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Reason: "unparseable YAML: " + err.Error()})
 			continue
 		}
+		var top yaml.Node
+		if yaml.Unmarshal(raw, &top) == nil && len(top.Content) > 0 {
+			for _, k := range otherKeys(top.Content[0], workflowKeys) {
+				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Reason: k + unused})
+			}
+		}
 		wfName := strings.TrimSuffix(strings.TrimSuffix(base, ".yml"), ".yaml")
 		jobIDs := make([]string, 0, len(wf.Jobs))
 		for id := range wf.Jobs {
@@ -170,6 +243,11 @@ func Import(root string) (*Result, error) {
 			if err := node.Decode(&j); err != nil {
 				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: "cannot be read: " + err.Error()})
 				continue
+			}
+			j.Defaults.Run.WorkingDirectory = cmp.Or(j.Defaults.Run.WorkingDirectory, wf.Defaults.Run.WorkingDirectory)
+			j.Defaults.Run.Shell = cmp.Or(j.Defaults.Run.Shell, wf.Defaults.Run.Shell)
+			for _, k := range ignoredInJob(&node) {
+				res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Job: id, Reason: k + unused})
 			}
 			var axes map[string]any
 			_ = j.Strategy.Matrix.Decode(&axes) // a computed matrix is reported below
@@ -256,6 +334,13 @@ func Import(root string) (*Result, error) {
 							job.Image = img
 						}
 						continue
+					}
+					if action == "actions/checkout" {
+						for _, k := range slices.Sorted(maps.Keys(s.With)) {
+							if !slices.Contains(checkoutKeys, k) {
+								lost(label, "checkout "+k+" is not used: the job gets the project as it is here")
+							}
+						}
 					}
 					if action == "actions/download-artifact" {
 						lost(label, "files from another job are not there: each job works in its own copy of the project; build them again in this job, or set runner.workspace: shared")
