@@ -4,7 +4,7 @@ What local-ci cannot do yet, and what it would take.
 
 | Limitation | What it would take |
 |---|---|
-| Container mode was not exercised against a real daemon in the build environment (the sandbox forbids the runtime socket); it is covered by argv and status tests with a fake CLI | running `make container-check` on a machine with Docker or Podman, and in CI |
+| Container mode is checked by hand, with `make container-check`, last passed on 2026-12-22 with Docker under OrbStack on arm64: user, capabilities, read-only root, network, registry access, paid calls and separate folders. Services, installs, replayed AI calls and Podman were not part of it | running the check in CI, and adding those cases |
 | VM runners and Packer templates were not run against Parallels, VMware or Vagrant; the Windows `autounattend.xml` has a placeholder password and the macOS `parallels-ipsw` fields are unvalidated | a Mac with Parallels Pro and a Linux/Windows host with Workstation Pro to build each template once, render the Windows password with `templatefile()`, and record working snapshots |
 | Tests that need a local server (egress proxy, AI replay/record/caps, LLM fixture run, status and remote logs) skip where binding a local port is forbidden, as in the build sandbox | run them where local binding is allowed (`sandbox.network.allowLocalBinding: true`, or CI) |
 | The egress proxy is advisory for programs that ignore `HTTP(S)_PROXY` on a bridged container network; only `network: none` and the sandbox's internal network are hard boundaries | a per-run internal network with the proxy as the only gateway for `network: registry` jobs, as the sandbox launcher already does |
