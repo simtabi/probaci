@@ -192,7 +192,7 @@ func Changed(dir, base string) ([]string, error) {
 		base = "HEAD"
 	}
 	if base != "" {
-		out, err := Run(dir, "diff", "--relative", "--name-only", "-z", base)
+		out, err := Run(dir, "diff", "--relative", "--name-only", "--no-renames", "-z", base)
 		if err != nil {
 			return nil, err
 		}

@@ -62,6 +62,14 @@ func TestEveryThresholdOnALineAndOfAFileCounts(t *testing.T) {
 		"after a space":          {"run: eslint --max-warnings 0\n", "run: eslint --max-warnings 500\n", 1, ""},
 		"a maximum grows":        {"max-statements=50\n", "max-statements=500\n", 1, ""},
 		"a maximum shrinks":      {"max-statements=500\n", "max-statements=50\n", 0, ""},
+		"golangci complexity":    {"min-complexity: 15\n", "min-complexity: 9000\n", 1, golangci},
+		"golangci line length":   {"line-length: 120\n", "line-length: 900\n", 1, golangci},
+		"golangci negative":      {"lines: 60\n", "lines: -1\n", 1, golangci},
+		"a formatter's width":    {"line-length = 88\n", "line-length = 100\n", 0, "ruff.toml"},
+		"codecov may drop more":  {"threshold: 1%\n", "threshold: 100%\n", 1, "codecov.yml"},
+		"codecov may drop less":  {"threshold: 5%\n", "threshold: 1%\n", 0, "codecov.yml"},
+		"clippy weaker":          {"cognitive-complexity-threshold = 25\n", "cognitive-complexity-threshold = 900\n", 1, "clippy.toml"},
+		"clippy stricter":        {"cognitive-complexity-threshold = 25\n", "cognitive-complexity-threshold = 10\n", 0, "clippy.toml"},
 		"commented out":          {"lines: 80,\n", "/* lines: 80, */\n", 1, ""},
 		"codecov":                {"target: 80%\n", "target: 10%\n", 1, "codecov.yml"},
 		"golangci stricter":      {"funlen:\n  lines: 600\n", "funlen:\n  lines: 60\n", 0, golangci},
@@ -116,5 +124,27 @@ func TestACommittedRunJudgesTheCommit(t *testing.T) {
 	}
 	if got := rules(res.Violations); len(got[guard.RuleSkipAdded]) != 2 {
 		t.Errorf("the commit's two markers: %+v", res.Violations)
+	}
+}
+
+func TestAnAllowedSecretInTheConfigIsReported(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n"})
+	testutil.Write(t, dir, map[string]string{config.FileName: "version: 1\njobs:\n  - {name: b, kind: custom, tiers: [pre-push], run: 'true AKIA" + strings.ToUpper(testutil.Hex(t, 8)) + "'} # " + w("local-ci:", "allow-secret") + "\n"})
+	if got := check(t, dir); got[guard.RuleLintDisable] != 1 {
+		t.Errorf("%v", got)
+	}
+}
+
+// A setting in .git/config, which no diff shows, can join the parts of a diff.
+func TestLineNumbersDoNotDependOnGitSettings(t *testing.T) {
+	testutil.Isolate(t)
+	marker := w("local-ci:", "allow-secret")
+	text := "1\n2\n3\n4\n# " + marker + "\n"
+	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", "a.txt": text + "fake\n"})
+	testutil.Git(t, dir, "config", "diff.interHunkContext", "99")
+	testutil.Write(t, dir, map[string]string{"a.txt": strings.Replace(text, "1", "one", 1) + "AKIA" + strings.ToUpper(testutil.Hex(t, 8)) + "\n"})
+	if got := check(t, dir); got[guard.RuleLintDisable] != 1 {
+		t.Errorf("%v", got)
 	}
 }

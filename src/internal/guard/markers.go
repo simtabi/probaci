@@ -63,5 +63,9 @@ var thresholdKeys = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(target)\s*["']?\s*:\s*["']?([0-9]+(?:\.[0-9]+)?)%`), // codecov
 }
 
+// golangciKeys are limits only in golangci-lint's configuration. Elsewhere a line
+// length is a formatter's setting.
+var golangciKeys = regexp.MustCompile(`(?i)(min-complexity|line-length)\s*["']?\s*[:=]\s*["']?(-?[0-9]+)`)
+
 // ignoreWords mark a widened exclusion inside a lint or coverage config.
 var ignoreWords = regexp.MustCompile(`(?i)\b(ignore|ignores|ignorePatterns|ignoreErrors|exclude|excludes|exclusions|omit|skip|skip-dirs|skip-files|disable|disabled|allowlist|baseline|per-file-ignores|extend-ignore)\b`)

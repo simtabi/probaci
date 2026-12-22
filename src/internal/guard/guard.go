@@ -215,15 +215,24 @@ func Check(in Input) (*Result, error) {
 			}
 			continue
 		}
-		if f == config.FileName {
-			v = append(v, configWeakening(in, base, f)...)
+		if f == config.FileName || f == rules.ApprovalsFile {
+			// An approvals file is judged by ApplyApprovals; its entries name paths and
+			// are not exclusions.
+			if f == config.FileName {
+				v = append(v, configWeakening(in, base, f)...)
+			}
+			added, _, err := diffLines(in, base, f, st)
+			if err != nil {
+				return nil, err
+			}
+			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
 		}
 		if strings.HasPrefix(f, ".local-ci/recordings/") && st == "M" {
 			v = append(v, report.Violation{Rule: RuleRecordingEdited, File: f, Message: "a recorded API response was edited; recordings are evidence and must be re-recorded, not changed"})
 			continue
 		}
-		if fixture := strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/"); skipScan(f) || fixture && f != rules.ApprovalsFile {
+		if fixture := strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/"); skipScan(f) || fixture {
 			// Not code, or fixtures that no test runner runs. The secret scan reads
 			// them all the same, and takes a marker there as permission.
 			added, _, err := diffLines(in, base, f, st)
@@ -232,9 +241,6 @@ func Check(in Input) (*Result, error) {
 			}
 			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
-		}
-		if f == rules.ApprovalsFile {
-			continue // judged by ApplyApprovals; its entries name paths and are not exclusions
 		}
 		added, removed, err := diffLines(in, base, f, st)
 		if err != nil {
@@ -352,7 +358,8 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 	}
 	// --text and --no-textconv: attributes, some of them outside the repository, can
 	// otherwise make git print "Binary files differ" for a test file.
-	args := []string{"diff", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
+	// Settings can join parts of the diff with unchanged lines between them.
+	args := []string{"diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
 	if in.Staged {
 		args = append(args, "--cached")
 	}
@@ -479,25 +486,32 @@ func (t threshold) weakerThan(o threshold) bool {
 }
 
 func readThresholds(f string, l []line) []threshold {
-	golangci := strings.HasPrefix(path.Base(f), ".golangci.")
+	name := strings.TrimPrefix(path.Base(f), ".")
+	golangci := strings.HasPrefix(name, "golangci.")
+	// Here a threshold is the most that is let through, not the least that is asked.
+	most := name == "clippy.toml" || name == "codecov.yml" || name == "codecov.yaml"
+	keys := thresholdKeys
+	if golangci {
+		keys = append(slices.Clone(keys), golangciKeys)
+	}
 	var out []threshold
 	for _, a := range l {
 		t := strings.TrimSpace(a.text)
 		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, ";") || strings.HasPrefix(t, "/*") {
 			continue // commented out is not set
 		}
-		for _, re := range thresholdKeys {
+		for _, re := range keys {
 			for _, m := range re.FindAllStringSubmatch(a.text, -1) {
 				e := threshold{key: strings.ToLower(m[1]), name: m[1], raw: m[2], n: a.n, hunk: a.hunk}
 				// golangci-lint's own limits, funlen's lines and the like, are all maxima.
-				e.max = golangci || strings.HasPrefix(e.key, "max")
+				e.max = golangci || strings.HasPrefix(e.key, "max") || most && e.key == "threshold"
 				if strings.EqualFold(e.raw, "max") {
 					e.val = math.Inf(1) // phpstan's strictest level
 				} else {
 					e.val, _ = strconv.ParseFloat(e.raw, 64)
 				}
-				if golangci && e.val == 0 && strings.HasPrefix(e.key, "max") {
-					e.val = math.Inf(1) // 0 is no limit
+				if golangci && (e.val < 0 || e.val == 0 && strings.HasPrefix(e.key, "max")) {
+					e.val = math.Inf(1) // no limit
 				}
 				out = append(out, e)
 			}

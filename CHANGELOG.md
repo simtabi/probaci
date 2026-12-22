@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beside a credential in text files, docs and `testdata/`.
 - **`run --staged` and `--committed` take `.local-ci.yml` from git's index or commit**, and the guardrails
   and the list of changed files come from there too. Other version-control systems still use the file on disk. A config edited only on disk used to choose the jobs.
+- **A file moved to another package affects the one it left** in `--changed-only` and `pre-commit`.
 - **A commit that only deletes files runs the jobs those files belong to** in `pre-commit`.
 - **`--only-failed` runs jobs that were skipped in the last run**, which never passed.
 - **The secret scan reads lock files and files up to 64 MB**, and its log names what it did not read.

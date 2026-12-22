@@ -22,6 +22,7 @@ What local-ci cannot do yet, and what it would take.
 | The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
 | Guardrails, hooks, `--staged`, `--changed-only` and commit statuses need git. In a checkout of another system the tier runs, with a warning that nothing checked for weakened checks | reading each system's history |
 | `run --committed` refuses Perforce and CVS checkouts, which it only recognises | exporting from their servers; Sapling is covered by a stand-in program, not a real checkout |
+| Limits written as a list (ESLint's `max-lines: [error, 300]`) or under RuboCop's `Max:` are not compared | reading each tool's own format |
 | `remote logs` masks the values of `env` and `dotenv` secrets; it names the others, which are masked only when they look like a credential | asking the password manager for them |
 | A job can overwrite a script that a later job of the same run executes: jobs share one copy of the project | a check of the tracked files before each job |
 | `status post`, `remote logs` and the remote workflow are GitHub-only | GitLab commit statuses and Bitbucket build statuses behind the same interface |

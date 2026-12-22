@@ -154,7 +154,7 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
 	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`),
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`),
 }
 
 // keptAround are shapes where only the middle is secret.
@@ -249,23 +249,28 @@ var (
 	keyBegin = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
 	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
 	keyRun   = regexp.MustCompile(`[A-Za-z0-9+/=]{40,}`)
-	keyLast  = regexp.MustCompile(`^[A-Za-z0-9+/=]+\W?$`)
+	keyLast  = regexp.MustCompile(`^[A-Za-z0-9+/=]+\W*$`)
+	keyWord  = regexp.MustCompile(`[A-Za-z0-9+/=]{16,}`)
 	keyField = regexp.MustCompile(`\b(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): `)
 )
 
 // keyState follows a private key that is printed line by line, with or without
-// something before each line: a line number, a time, the name of a file.
+// something before each line (a line number, a time, the name of a file) and with or
+// without other lines between.
 type keyState struct {
 	open   bool
-	before int // lines since the first
+	others int // lines without a part of the key since the last one with
 	at     int // where the key's text starts in a line; -1 until there was one
 }
 
-// hides reports whether a line, without colours, is part of a private key.
+// maxOthers is how many of those end the search for the rest of the key.
+const maxOthers = 8
+
+// hides reports whether a line, without colours, holds part of a private key.
 func (k *keyState) hides(text string) bool {
-	if keyBegin.MatchString(text) {
+	if begin := keyBegin.FindStringIndex(text); begin != nil {
 		*k = keyState{open: !keyEnd.MatchString(text), at: -1}
-		return false // it says that there is a key, and holds none of it
+		return k.open && looksEncoded(text[begin[1]:])
 	}
 	if !k.open {
 		return false
@@ -274,17 +279,29 @@ func (k *keyState) hides(text string) bool {
 		k.open = false
 		return true
 	}
-	if run := keyRun.FindStringIndex(text); run != nil {
-		k.at = run[0]
+	after := k.at >= 0 && k.others == 0 // the last line of a key is shorter
+	switch run := keyRun.FindStringIndex(text); {
+	case run != nil:
+		k.at, k.others = run[0], 0
 		return true
+	case looksEncoded(text) || keyField.MatchString(text):
+		k.others = 0
+		return true
+	case after && len(text) > k.at && keyLast.MatchString(text[k.at:]):
+		k.others++
+		return true
+	case strings.TrimSpace(text) != "":
+		k.others++
+		k.open = k.others < maxOthers
 	}
-	if k.at < 0 { // a few headers and an empty line can come before the key's text
-		k.before++
-		k.open = k.before < 8
-		return keyField.MatchString(text)
-	}
-	k.open = false // the last line of the text is shorter
-	return len(text) > k.at && keyLast.MatchString(text[k.at:])
+	return false
+}
+
+// looksEncoded reports whether s holds base64. A long name has no digit or no capital.
+func looksEncoded(s string) bool {
+	return slices.ContainsFunc(keyWord.FindAllString(s, -1), func(w string) bool {
+		return len(w) >= 40 || strings.ContainsAny(w, "0123456789") && strings.ToLower(w) != w && strings.ToUpper(w) != w
+	})
 }
 
 // line masks one line. A terminal escape inside a secret hides it from String, and

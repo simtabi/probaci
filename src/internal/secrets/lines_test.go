@@ -113,3 +113,40 @@ func TestTextThatNamesAKeyHidesNothing(t *testing.T) {
 		t.Errorf("the reason of the failure is gone: %q", got)
 	}
 }
+
+func TestAPrivateKeyIsMaskedHoweverItIsBroken(t *testing.T) {
+	raw := make([]byte, 144)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	b := base64.StdEncoding.EncodeToString(raw)
+	begin, end := "-----BEGIN "+"PRIVATE KEY-----", "-----END "+"PRIVATE KEY-----"
+	wrap := func(n int, sep string) string {
+		var parts []string
+		for i := 0; i < len(b); i += n {
+			parts = append(parts, b[i:min(i+n, len(b))])
+		}
+		return strings.Join(parts, sep)
+	}
+	for name, text := range map[string]string{
+		"empty lines between":     begin + "\n" + wrap(64, "\n\n") + "\n" + end,
+		"narrow":                  begin + "\n" + wrap(32, "\n") + "\n" + end,
+		"other output between":    begin + "\n" + wrap(64, "\nserver: ready\n") + "\n" + end,
+		"a list of strings":       "\"" + begin + "\",\n\"" + wrap(64, "\",\n\"") + "\",\n\"" + end + "\"",
+		"one line, cut":           "got " + begin + b,
+		"escaped, cut":            `{"key": "` + begin + `\n` + wrap(64, `\n`),
+		"one line, a PGP block":   strings.Replace(begin, "KEY", "KEY BLOCK", 1) + " " + wrap(64, " ") + " " + strings.Replace(end, "KEY", "KEY BLOCK", 1),
+		"begin and the first one": begin + " " + wrap(64, "\n") + "\n" + end,
+	} {
+		got := written(t, &secrets.Masker{}, text+"\nafter\n")
+		for i := 0; i+20 <= len(b); i++ {
+			if strings.Contains(got, b[i:i+20]) {
+				t.Errorf("%s: part of the key shows: %s", name, got)
+				break
+			}
+		}
+		if !strings.HasSuffix(got, "\nafter\n") {
+			t.Errorf("%s: the line after it is gone: %s", name, got)
+		}
+	}
+}

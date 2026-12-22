@@ -121,3 +121,28 @@ func TestACommittedPreCommitRunLooksAtWhatWasCommitted(t *testing.T) {
 		t.Errorf("without a base every job runs: exit %d %s", code, out)
 	}
 }
+
+func TestAMovedFileAffectsThePackageItLeft(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{
+		".local-ci.yml": jobsHead + "  - {name: a, dir: a, kind: custom, tiers: [pre-commit], run: test -e need.txt}\n  - {name: b, dir: b, kind: custom, tiers: [pre-commit], run: 'true'}\n",
+		"a/need.txt":    strings.Repeat("some text\n", 20), "a/x": "1", "b/x": "1",
+	})
+	testutil.Git(t, dir, "switch", "-qc", "work")
+	testutil.Git(t, dir, "mv", "a/need.txt", "b/need.txt")
+	for _, flags := range [][]string{nil, {"--staged"}} {
+		if out, code := lci(t, dir, append([]string{"run", "--tier", "pre-commit", "--json"}, flags...)...); code != 1 {
+			t.Errorf("%v: job a lost a file: exit %d %s", flags, code, out)
+		}
+	}
+}
+
+func TestACommittedPreCommitRunOnTheBaseBranchRunsEverything(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("test -e needed"), "needed": "1"})
+	testutil.Git(t, dir, "rm", "-q", "needed")
+	testutil.Git(t, dir, "commit", "-qm", "break it")
+	if out, code := lci(t, dir, "run", "--committed", "--tier", "pre-commit", "--json"); code != 1 {
+		t.Errorf("exit %d %s", code, out)
+	}
+}
