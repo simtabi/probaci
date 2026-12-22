@@ -18,6 +18,8 @@ func Run(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	// git replace can stand another commit in for a base commit and so hide a diff.
+	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -227,17 +229,18 @@ func NameStatus(dir, base string) (map[string]string, error) {
 	return res, nil
 }
 
-// LastCommitAuthor returns "name <email>" of the last commit touching path.
-func LastCommitAuthor(dir, path string) (author string, sha string) {
-	out, err := Run(dir, "log", "-1", "--format=%H%x00%an <%ae>", "--", path)
-	if err != nil || out == "" {
-		return "", ""
+// LastCommit describes the last commit touching path: who wrote it and who made
+// the commit, each as "name <email>". git lets a committer name any author.
+func LastCommit(dir, path string) (sha, author, committer string) {
+	out, err := Run(dir, "log", "-1", "--format=%H%x00%an <%ae>%x00%cn <%ce>", "--", path)
+	if err != nil {
+		return "", "", ""
 	}
-	f := strings.SplitN(out, "\x00", 2)
-	if len(f) != 2 {
-		return "", ""
+	f := strings.Split(out, "\x00")
+	if len(f) != 3 {
+		return "", "", ""
 	}
-	return f[1], f[0]
+	return f[0], f[1], f[2]
 }
 
 // VerifyCommit reports whether sha carries a valid signature.

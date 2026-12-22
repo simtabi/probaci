@@ -21,7 +21,7 @@
         "dir": {"type": "string", "description": "Package directory relative to the project root."},
         "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $LOCAL_CI_OUT."},
         "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval"]},
-        "install": {"type": "string", "description": "Dependency install run first in the same fresh container."},
+        "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
         "parser": {"enum": ["generic", "go-test", "junit", "sarif", "eslint-unix", "none"]},
         "junit": {"type": "string"},
@@ -93,8 +93,8 @@
         "base_branch": {"type": "string"},
         "max_test_drop": {"type": "integer", "minimum": 0},
         "require_signed_approvals": {"type": "boolean"},
-        "extra_skip_markers": {"$ref": "#/$defs/stringList"},
-        "extra_lint_disables": {"$ref": "#/$defs/stringList"}
+        "extra_skip_markers": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
+        "extra_lint_disables": {"type": "array", "items": {"type": "string", "pattern": "\\S"}}
       }
     },
     "coverage": {

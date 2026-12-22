@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -241,22 +242,27 @@ func Parse(raw []byte, name string) (*Config, error) {
 	return &c, nil
 }
 
-var compiled *jsonschema.Schema
+// DefaultApprovalsFile is where people record approvals unless the config says otherwise.
+const DefaultApprovalsFile = ".local-ci/approvals.yml"
+
+// compiledSchema is built once: the MCP server loads configs in parallel.
+var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	s, err := jsonschema.UnmarshalJSON(bytes.NewReader(SchemaJSON))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource("local-ci.schema.json", s); err != nil {
+		return nil, err
+	}
+	return c.Compile("local-ci.schema.json")
+})
 
 // ValidateDoc validates a decoded document against the embedded schema.
 func ValidateDoc(doc any) error {
-	if compiled == nil {
-		s, err := jsonschema.UnmarshalJSON(bytes.NewReader(SchemaJSON))
-		if err != nil {
-			return err
-		}
-		c := jsonschema.NewCompiler()
-		if err := c.AddResource("local-ci.schema.json", s); err != nil {
-			return err
-		}
-		if compiled, err = c.Compile("local-ci.schema.json"); err != nil {
-			return err
-		}
+	compiled, err := compiledSchema()
+	if err != nil {
+		return err
 	}
 	if err := compiled.Validate(doc); err != nil {
 		var ve *jsonschema.ValidationError
@@ -427,7 +433,7 @@ func (c *Config) applyDefaults() {
 	}
 	g := &c.Guardrails
 	if g.ApprovalsFile == "" {
-		g.ApprovalsFile = ".local-ci/approvals.yml"
+		g.ApprovalsFile = DefaultApprovalsFile
 	}
 	if g.BaseBranch == "" {
 		g.BaseBranch = "main"

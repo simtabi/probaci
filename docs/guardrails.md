@@ -49,7 +49,7 @@ approvals:
     by: Dana Reviewer
 ```
 
-An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, its last commit's author is not in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. Agents cannot write a valid approval; the agent docs tell them not to try.
+An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, or the current commit on the base branch itself. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
 
 ## The evidence
 

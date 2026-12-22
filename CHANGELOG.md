@@ -23,6 +23,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The eval spend cap stops an eval whose cost it cannot read.** A successful paid answer with no
   token usage, or a call the client cancelled, used to count as free. For an OpenAI chat stream, send
   `stream_options.include_usage`. With `max_usd` set, paid calls now go one at a time.
+- **An approval committed by an agent identity no longer counts, even when it names a person as the
+  author.** The committer is checked as well as the author.
+- **A blank `install`, `extra_skip_markers` or `extra_lint_disables` value is a config error** (exit 3).
+  Each used to crash the run.
 - **`run --changed-only` exits 4 when git cannot list the changed files**, for example outside a git
   repository. It used to skip every job and could pass.
 - The Go toolchain is 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
@@ -49,6 +53,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   escaped forms. They used to reach the record and the reports.
 - **Eval caps hold** for streamed and compressed answers, for Gemini's usage format, and for parallel
   requests: 20 at once used to pass a cap of 2. Compressed answers are also recorded as text.
+- **Approvals are read from the commit, not from disk**, so an edit hidden from git cannot forge one.
+- **An approval on a branch works.** The documented entry, which names a path, was itself reported as
+  `ignore-widened`, and approvals for `test-count-dropped` and `tests-not-executed` never applied.
+- **The diff rules see what git can be told to hide:** files with a `-diff` or `textconv` attribute,
+  lines starting with `++` or `--`, new text files over 2 MiB, and commits swapped with `git replace`.
+- Several MCP runs at once no longer race on shared caches.
 - A record no longer says clean when the tree changed while it was being copied, or when `git status`
   failed.
 - `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy

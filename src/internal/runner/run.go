@@ -242,7 +242,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	// Test-count regression against the last passing run of this tier.
 	if !e.rec.Selection.Partial {
 		if prev := e.lastPassing(); prev != nil {
-			e.rec.Guardrails = append(e.rec.Guardrails, guard.CompareTests(prev, e.rec, cfg.Guardrails.MaxTestDrop)...)
+			dropped := guard.CompareTests(prev, e.rec, cfg.Guardrails.MaxTestDrop)
+			// These come after the diff rules, so a person's approvals are applied again.
+			// On the base branch there is no fork point; the commit itself stands in.
+			// An unusable approvals file is reported by the guardrails job.
+			_, _ = guard.ApplyApprovals(opt.Root, cfg, firstNonEmpty(e.rec.BaseCommit, e.rec.Commit), dropped)
+			e.rec.Guardrails = append(e.rec.Guardrails, dropped...)
 		}
 	}
 	code := e.exitCode(rctx, ctx)

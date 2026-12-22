@@ -6,6 +6,7 @@
 package guard
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -101,6 +103,15 @@ func Check(in Input) (*Result, error) {
 	protected := in.Config.Guardrails.Protected
 	extraSkip := compile(in.Config.Guardrails.ExtraSkipMarkers)
 	extraLint := compile(in.Config.Guardrails.ExtraLintDisables)
+	// A change cannot name some other protected file as its approvals file to get
+	// it past the rules, so a name other than the default must be in the base too.
+	approvals := in.Config.Guardrails.ApprovalsFile
+	if approvals != config.DefaultApprovalsFile {
+		old, _ := gitx.Show(in.Root, base, config.FileName)
+		if c := lenient(old); c == nil || c.Guardrails.ApprovalsFile != approvals {
+			approvals = config.DefaultApprovalsFile
+		}
+	}
 	files := make([]string, 0, len(status))
 	for f := range status {
 		files = append(files, f)
@@ -144,10 +155,16 @@ func Check(in Input) (*Result, error) {
 		if skipScan(f) {
 			continue
 		}
+		if f == approvals {
+			continue // judged by ApplyApprovals; its entries name paths and are not exclusions
+		}
 		if strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/") {
 			continue // fixtures, not test code; Go never runs them as tests
 		}
-		added, removed := diffLines(in.Root, base, f, st)
+		added, removed, err := diffLines(in.Root, base, f, st)
+		if err != nil {
+			return nil, err
+		}
 		for _, a := range added {
 			if m := find(a.text, skipM, extraSkip); m != "" && (isTest || looksLikeTest(a.text)) {
 				v = append(v, report.Violation{Rule: RuleSkipAdded, File: f, Line: a.n, Message: "added " + m + " (a skipped test still counts as passing)"})
@@ -220,31 +237,41 @@ type line struct {
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 // diffLines returns added and removed lines for one file versus base.
-func diffLines(root, base, file, status string) (added, removed []line) {
+func diffLines(root, base, file, status string) (added, removed []line, err error) {
 	if status == "A" {
 		if _, tracked := gitx.Show(root, base, file); !tracked {
 			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-			if err != nil || len(b) > 2<<20 {
-				return nil, nil
+			if err != nil {
+				if fi, serr := os.Stat(filepath.Join(root, filepath.FromSlash(file))); os.IsNotExist(serr) || (serr == nil && fi.IsDir()) {
+					return nil, nil, nil // gone since it was listed, a dangling link, or a nested repository
+				}
+				return nil, nil, err
+			}
+			if len(b) > 2<<20 && bytes.IndexByte(b[:8000], 0) >= 0 {
+				return nil, nil, nil // a large binary has no lines to judge
 			}
 			for i, l := range strings.Split(string(b), "\n") {
 				added = append(added, line{i + 1, l})
 			}
-			return added, nil
+			return added, nil, nil
 		}
 	}
-	out, err := gitx.Run(root, "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", file)
+	// --text and --no-textconv: attributes, some of them outside the repository, can
+	// otherwise make git print "Binary files differ" for a test file.
+	out, err := gitx.Run(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", base, "--", file)
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
+	inHunk := false
 	n := 0
 	for _, l := range strings.Split(out, "\n") {
 		if m := hunkRe.FindStringSubmatch(l); m != nil {
 			n, _ = strconv.Atoi(m[1])
+			inHunk = true
 			continue
 		}
 		switch {
-		case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+		case !inHunk: // the file header
 		case strings.HasPrefix(l, "+"):
 			added = append(added, line{n, l[1:]})
 			n++
@@ -252,7 +279,7 @@ func diffLines(root, base, file, status string) (added, removed []line) {
 			removed = append(removed, line{0, l[1:]})
 		}
 	}
-	return added, removed
+	return added, removed, nil
 }
 
 func find(s string, lists ...[]matcher) string {
@@ -388,11 +415,11 @@ func globMatch(pattern, name string) bool {
 	return re.MatchString(name)
 }
 
-var globCache = map[string]*regexp.Regexp{}
+var globCache sync.Map // glob -> *regexp.Regexp; the MCP server runs checks in parallel
 
 func globToRegexp(g string) *regexp.Regexp {
-	if re, ok := globCache[g]; ok {
-		return re
+	if re, ok := globCache.Load(g); ok {
+		return re.(*regexp.Regexp)
 	}
 	var b strings.Builder
 	b.WriteString("^")
@@ -420,7 +447,7 @@ func globToRegexp(g string) *regexp.Regexp {
 	}
 	b.WriteString("$")
 	re := regexp.MustCompile(b.String())
-	globCache[g] = re
+	globCache.Store(g, re)
 	return re
 }
 
@@ -582,32 +609,35 @@ func FileHash(root, f string) string {
 }
 
 // ApplyApprovals marks approved violations. The approvals file counts only when
-// it is committed unchanged, its last commit is by a non-agent identity, and (if
-// required) that commit is signed.
+// it is committed unchanged, its last commit was neither written nor made by an
+// agent identity, and (if required) that commit is signed.
 func ApplyApprovals(root string, cfg *config.Config, base string, vs []report.Violation) (int, error) {
 	af := cfg.Guardrails.ApprovalsFile
 	abs := filepath.Join(root, filepath.FromSlash(af))
-	raw, err := os.ReadFile(abs)
-	if err != nil {
+	if _, err := os.Stat(abs); err != nil {
 		return 0, nil
 	}
 	if out, _ := gitx.Run(root, "status", "--porcelain", "--", af); out != "" {
 		return 0, fmt.Errorf("%s has uncommitted changes; approvals count only once a person commits them", af)
 	}
-	author, sha := gitx.LastCommitAuthor(root, af)
-	if sha == "" {
+	sha, author, committer := gitx.LastCommit(root, af)
+	// The content comes from the commit whose author is judged, not from disk.
+	raw, committed := gitx.Show(root, "HEAD", af)
+	if sha == "" || !committed {
 		return 0, fmt.Errorf("%s is not committed", af)
 	}
 	for _, id := range cfg.Guardrails.AgentIdentities {
-		if id != "" && strings.Contains(strings.ToLower(author), strings.ToLower(id)) {
-			return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, author)
+		for _, who := range []string{author, committer} {
+			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
+				return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, who)
+			}
 		}
 	}
 	if cfg.Guardrails.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
 		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
 	}
 	var a Approvals
-	if err := yaml.Unmarshal(raw, &a); err != nil {
+	if err := yaml.Unmarshal([]byte(raw), &a); err != nil {
 		return 0, fmt.Errorf("%s: %w", af, err)
 	}
 	n := 0
