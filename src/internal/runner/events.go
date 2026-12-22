@@ -33,7 +33,8 @@ type Event struct {
 	Total  int       `json:"total,omitempty"`  // plan, finish
 }
 
-// emitter hands events to one receiver, one at a time.
+// emitter hands events to one receiver, one at a time. A nil emitter, or one with
+// no receiver, drops them.
 type emitter struct {
 	mu    sync.Mutex
 	to    func(Event)
@@ -43,7 +44,7 @@ type emitter struct {
 }
 
 func (m *emitter) send(ev Event) {
-	if m.to == nil {
+	if m == nil || m.to == nil {
 		return
 	}
 	m.mu.Lock()
@@ -57,7 +58,7 @@ func (m *emitter) sendLocked(ev Event) {
 }
 
 func (m *emitter) finish(r *report.JobResult, mask func(string) string) {
-	if m.to == nil {
+	if m == nil || m.to == nil {
 		return
 	}
 	m.mu.Lock()
@@ -82,7 +83,7 @@ type lineWriter struct {
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
-	if w.to.to == nil {
+	if w.to == nil || w.to.to == nil {
 		return len(p), nil
 	}
 	w.buf += string(p)

@@ -200,7 +200,11 @@ func Changed(dir, base string) ([]string, error) {
 			set[f] = true
 		}
 	}
-	out, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
+	if base == "" { // no commit yet: what is staged is new too
+		args = append(args, "--cached")
+	}
+	out, err := Run(dir, args...)
 	if err != nil {
 		return nil, err
 	}
