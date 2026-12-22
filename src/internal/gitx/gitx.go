@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -57,23 +58,78 @@ func Branch(dir string) string {
 }
 
 // Dirty reports uncommitted changes (tracked or untracked), ignoring local-ci's
-// own run state, which is not part of the project.
+// own run state, which is not part of the project. Edits hidden from git status
+// count, and so does a git status that fails: only a proven clean tree is clean.
 func Dirty(dir string) bool {
-	out, err := Run(dir, "status", "--porcelain", "--untracked-files=all")
+	out, err := Run(dir, "status", "--porcelain", "--untracked-files=all", "-z")
 	if err != nil {
-		return false
+		return true
 	}
-	for _, l := range strings.Split(out, "\n") {
+	// status prints paths from the top of the repository, whatever dir is.
+	prefix, err := Run(dir, "rev-parse", "--show-prefix")
+	if err != nil {
+		return true
+	}
+	entries := nulList(out)
+	for i := 0; i < len(entries); i++ {
+		l := entries[i]
 		if len(l) < 4 {
 			continue
 		}
-		p := strings.Trim(l[3:], "\"")
-		if p == ".local-ci/" || strings.HasPrefix(p, ".local-ci/runs/") || strings.HasPrefix(p, ".local-ci/passing/") || strings.HasPrefix(p, ".local-ci/locks/") || p == ".local-ci/last" || p == ".local-ci/hook-state" {
+		if l[0] == 'R' || l[0] == 'C' {
+			i++ // the next entry is the name it came from
+		}
+		p := strings.TrimPrefix(l[3:], prefix)
+		if strings.HasPrefix(p, ".local-ci/runs/") || strings.HasPrefix(p, ".local-ci/passing/") || strings.HasPrefix(p, ".local-ci/locks/") || p == ".local-ci/last" || p == ".local-ci/hook-state" {
 			continue
 		}
 		return true
 	}
-	return false
+	hidden, err := Hidden(dir)
+	return err != nil || len(hidden) > 0
+}
+
+// Hidden lists tracked files whose edits git status and git diff do not report,
+// because the index marks them assume-unchanged or skip-worktree. A run copies
+// what is on disk, so such an edit would be tested without being in any commit.
+// A sparse checkout sets skip-worktree on the files it leaves out; those are absent
+// by design and not listed.
+func Hidden(dir string) ([]string, error) {
+	out, err := Run(dir, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	sparse, _ := Run(dir, "config", "--bool", "core.sparseCheckout")
+	var hidden []string
+	for _, l := range nulList(out) {
+		if len(l) < 3 {
+			continue
+		}
+		tag, f := l[0], l[2:]
+		assumed := tag >= 'a' && tag <= 'z'
+		if !assumed && tag != 'S' {
+			continue
+		}
+		if (tag == 'S' || tag == 's') && sparse == "true" {
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f))); os.IsNotExist(err) {
+				continue
+			}
+		}
+		hidden = append(hidden, f)
+	}
+	return hidden, nil
+}
+
+// nulList splits the output of a git command run with -z. Without -z git quotes
+// names outside ASCII, and a quoted name matches no file.
+func nulList(out string) []string {
+	var l []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			l = append(l, f)
+		}
+	}
+	return l
 }
 
 // MergeBase finds the fork point with base, trying origin/<base> then <base>.
@@ -87,28 +143,29 @@ func MergeBase(dir, base string) string {
 }
 
 // Changed lists files changed relative to base (committed, staged, unstaged and
-// untracked). With base == "" it lists working-tree changes against HEAD.
+// untracked). With base == "" it lists working-tree changes against HEAD. Paths
+// are relative to dir, and changes outside dir are left out.
 func Changed(dir, base string) ([]string, error) {
 	set := map[string]bool{}
-	add := func(out string) {
-		for _, l := range strings.Split(out, "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				set[l] = true
-			}
-		}
+	if base == "" && HEAD(dir) != "" {
+		base = "HEAD"
 	}
 	if base != "" {
-		out, err := Run(dir, "diff", "--name-only", base)
+		out, err := Run(dir, "diff", "--relative", "--name-only", "-z", base)
 		if err != nil {
 			return nil, err
 		}
-		add(out)
-	} else if HEAD(dir) != "" {
-		out, _ := Run(dir, "diff", "--name-only", "HEAD")
-		add(out)
+		for _, f := range nulList(out) {
+			set[f] = true
+		}
 	}
-	out, _ := Run(dir, "ls-files", "--others", "--exclude-standard")
-	add(out)
+	out, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range nulList(out) {
+		set[f] = true
+	}
 	files := make([]string, 0, len(set))
 	for f := range set {
 		files = append(files, f)
@@ -116,16 +173,13 @@ func Changed(dir, base string) ([]string, error) {
 	return files, nil
 }
 
-// Staged lists staged paths (added, copied, modified, renamed).
+// Staged lists staged paths (added, copied, modified, renamed), relative to dir.
 func Staged(dir string) ([]string, error) {
-	out, err := Run(dir, "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+	out, err := Run(dir, "diff", "--relative", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
 	if err != nil {
 		return nil, err
 	}
-	if out == "" {
-		return nil, nil
-	}
-	return strings.Split(out, "\n"), nil
+	return nulList(out), nil
 }
 
 // Files lists the files a run snapshot should contain: tracked plus untracked
@@ -135,44 +189,40 @@ func Files(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []string
-	for _, f := range strings.Split(out, "\x00") {
-		if f != "" {
-			files = append(files, f)
-		}
-	}
-	return files, nil
+	return nulList(out), nil
 }
 
-// Show returns a file's content at rev, or "" if it did not exist there.
+// Show returns the content at rev of a file named relative to dir, or "" if it did
+// not exist there.
 func Show(dir, rev, path string) (string, bool) {
-	out, err := Run(dir, "show", rev+":"+path)
+	out, err := Run(dir, "show", rev+":./"+path)
 	if err != nil {
 		return "", false
 	}
 	return out, true
 }
 
-// DiffNumstatStatus returns "status\tpath" lines for changes relative to base,
-// including working-tree edits.
+// NameStatus maps each path changed relative to base, including working-tree
+// edits, to its status letter. Paths are relative to dir.
 func NameStatus(dir, base string) (map[string]string, error) {
 	res := map[string]string{}
 	if base != "" {
-		out, err := Run(dir, "diff", "--name-status", "--no-renames", base)
+		out, err := Run(dir, "diff", "--relative", "--name-status", "--no-renames", "-z", base)
 		if err != nil {
 			return nil, err
 		}
-		for _, l := range strings.Split(out, "\n") {
-			if f := strings.SplitN(l, "\t", 2); len(f) == 2 {
-				res[f[1]] = f[0][:1]
-			}
+		// With -z the letter and the path are separate entries.
+		f := nulList(out)
+		for i := 0; i+1 < len(f); i += 2 {
+			res[f[i+1]] = f[i][:1]
 		}
 	}
-	out, _ := Run(dir, "ls-files", "--others", "--exclude-standard")
-	for _, l := range strings.Split(out, "\n") {
-		if l != "" {
-			res[l] = "A"
-		}
+	out, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range nulList(out) {
+		res[f] = "A"
 	}
 	return res, nil
 }

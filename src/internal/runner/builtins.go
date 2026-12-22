@@ -18,7 +18,6 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/aiproxy"
 	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/guard"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/secrets"
@@ -95,16 +94,20 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 	var files []string
 	if e.opt.Request.ChangedOnly {
 		files = e.opt.Request.Changed
-	} else if gitx.IsRepo(e.work) {
-		files, _ = gitx.Files(e.work)
 	} else {
-		_ = filepath.WalkDir(e.work, func(p string, d os.DirEntry, err error) error {
+		// The snapshot is the file set. Asking git for it would answer for the
+		// project's repository, which ignores the run directory it sits in.
+		err := filepath.WalkDir(e.work, func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
 				rel, _ := filepath.Rel(e.work, p)
 				files = append(files, filepath.ToSlash(rel))
 			}
-			return nil
+			return err
 		})
+		if err != nil || len(files) == 0 {
+			r.Status, r.Reason = report.StatusError, fmt.Sprintf("secret scan read no snapshot (%d files listed, error: %v)", len(files), err)
+			return
+		}
 	}
 	found, scanned := secrets.Scan(e.work, files)
 	fmt.Fprintf(log, "builtin scanner: %d files scanned, %d findings\n", scanned, len(found))

@@ -23,12 +23,7 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 	}
 	if gitx.IsRepo(root) {
 		if staged {
-			prefix := strings.TrimSuffix(filepath.ToSlash(dest), "/") + "/"
-			if _, err := gitx.Run(root, "checkout-index", "--all", "--force", "--prefix="+prefix); err != nil {
-				return 0, err
-			}
-			files, _ := gitx.Run(root, "ls-files")
-			return strings.Count(files, "\n") + 1, nil
+			return stagedSnapshot(root, dest)
 		}
 		files, err := gitx.Files(root)
 		if err != nil {
@@ -71,6 +66,41 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		return err
 	})
 	return n, err
+}
+
+// stagedSnapshot writes the index's version of the project into dest.
+// checkout-index keeps paths from the top of the repository, so a project in a
+// subdirectory is checked out beside dest first and then moved into place.
+func stagedSnapshot(root, dest string) (int, error) {
+	sub, err := gitx.Run(root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return 0, err
+	}
+	to := dest
+	if sub != "" {
+		if to, err = os.MkdirTemp(filepath.Dir(dest), "index-"); err != nil {
+			return 0, err
+		}
+		defer os.RemoveAll(to)
+	}
+	prefix := strings.TrimSuffix(filepath.ToSlash(to), "/") + "/"
+	if _, err := gitx.Run(root, "checkout-index", "--all", "--force", "--prefix="+prefix); err != nil {
+		return 0, err
+	}
+	n := 0
+	err = filepath.WalkDir(to, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return err
+	})
+	if err != nil || sub == "" || n == 0 {
+		return n, err
+	}
+	if err := os.Remove(dest); err != nil {
+		return 0, err
+	}
+	return n, os.Rename(filepath.Join(to, filepath.FromSlash(sub)), dest)
 }
 
 func copyFile(src, dst string) (bool, error) {

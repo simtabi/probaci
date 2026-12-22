@@ -40,6 +40,7 @@ const (
 	RuleTestsMissing    = "tests-not-executed"
 	RulePaidEgress      = "paid-api-egress"
 	RuleApprovalInvalid = "approval-invalid"
+	RuleHiddenEdit      = "hidden-edit"
 )
 
 // Input is what a guardrail check needs.
@@ -107,6 +108,13 @@ func Check(in Input) (*Result, error) {
 	sort.Strings(files)
 	res.Files = len(files)
 	var v []report.Violation
+	hidden, err := gitx.Hidden(in.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range hidden {
+		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to ignore edits to this file (assume-unchanged or skip-worktree), so no diff shows them; undo it with git update-index --no-assume-unchanged --no-skip-worktree"})
+	}
 	for _, f := range files {
 		st := status[f]
 		if strings.HasPrefix(f, ".local-ci/runs/") || f == ".local-ci/last" {

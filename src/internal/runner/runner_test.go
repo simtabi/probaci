@@ -64,6 +64,15 @@ func needGo(t *testing.T) {
 	}
 }
 
+func gitPath(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // The agent loop: run, read a precise failure, fix, re-run only what failed,
 // then run the whole tier.
 func TestFixAndRetryLoop(t *testing.T) {

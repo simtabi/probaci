@@ -115,10 +115,14 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	req := opt.Request
 	if req.ChangedOnly && req.Changed == nil {
+		// Without the list every job would be skipped as "not affected".
 		if opt.Staged {
-			req.Changed, _ = gitx.Staged(opt.Root)
+			req.Changed, err = gitx.Staged(opt.Root)
 		} else {
-			req.Changed, _ = gitx.Changed(opt.Root, e.rec.BaseCommit)
+			req.Changed, err = gitx.Changed(opt.Root, e.rec.BaseCommit)
+		}
+		if err != nil {
+			return nil, exitcode.New(exitcode.Environment, "list changed files: %v", err)
 		}
 	}
 	e.opt.Request = req
@@ -134,6 +138,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 
 	if _, err := Snapshot(opt.Root, e.work, opt.Staged); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "snapshot: %v", err)
+	}
+	// The tree may have changed since it was read above. Clean must hold on both
+	// sides of the copy, or the record would vouch for content in no commit.
+	if e.rec.Commit != "" && (gitx.HEAD(opt.Root) != e.rec.Commit || gitx.Dirty(opt.Root)) {
+		e.rec.Dirty = true
 	}
 	e.pickExecutor(items)
 	if err := e.startServers(items); err != nil {

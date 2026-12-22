@@ -22,6 +22,7 @@ The working tree against the merge base of `guardrails.base_branch` (on the base
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
+| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, which hides edits to it. Files a sparse checkout leaves out do not count |
 | `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
 
 Files under `testdata/` are fixtures and are not scanned for markers. Markdown and other prose files are not scanned.

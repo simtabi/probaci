@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A tracked file marked `assume-unchanged` or `skip-worktree` is now a `hidden-edit` violation**
+  (exit 5) and makes the run dirty. Git hides edits to such a file, so a run could pass on content
+  that was in no commit. If you use either flag on purpose, clear it with
+  `git update-index --no-assume-unchanged --no-skip-worktree <file>`, or have a person approve it.
+  Files that a sparse checkout leaves out do not count.
+- **`run --changed-only` exits 4 when git cannot list the changed files**, for example outside a git
+  repository. It used to skip every job and could pass.
+- The Go toolchain is 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
 - **A job's `dir` must stay inside the project, and no image may start with `-`.** `dir` went into
   `filepath.Join(snapshot, dir)` unchecked, so `dir: ../other` or `dir: /etc` ran the job outside
   the snapshot, and an `image:` (job, `images:` or `services:`) starting with `-` reached docker as
@@ -19,6 +27,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The builtin secret scan read no files in a full run** once `.local-ci/runs/` was in `.gitignore`,
+  which `init` adds. It now reads the snapshot. **A project without gitleaks may see findings for the
+  first time.**
+- **A project in a subdirectory of its repository** is now checked properly: guardrails compared paths
+  from the repository's top with paths from the project, so config changes and added skip markers
+  passed; `--staged` ran jobs in the wrong layout; its own run state made every run dirty.
+- **File names outside ASCII** no longer escape the guardrails, `--changed-only` and the secret scan.
+- A record no longer says clean when the tree changed while it was being copied, or when `git status`
+  failed.
 - `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy
   race fixed in #5 passed every plain run. The `test` job in `.local-ci.yml` runs under `-race`
   too, so `local-ci run` and CI catch the same races; that edit carries a person's approval in
