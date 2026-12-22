@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/plan"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/local-ci/src/internal/secrets"
 	"github.com/simtabi/local-ci/src/internal/store"
 )
 
@@ -98,6 +100,34 @@ func Load(path string) (*config.Config, string, error) {
 	}
 	cfg, err := config.Load(cfgPath)
 	return cfg, root, err
+}
+
+// ShownConfig is the configuration a run uses, defaults included.
+type ShownConfig struct {
+	Path   string
+	Hash   string
+	Config *config.Config
+	JSON   string // masked
+	YAML   string // masked
+}
+
+// ShowConfig loads the config for path. A literal credential in the file must not
+// reach a terminal, a page or a log, so the texts are masked.
+func ShowConfig(path string) (*ShownConfig, error) {
+	cfg, root, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	j, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Internal, "%v", err)
+	}
+	y, err := config.Marshal(cfg)
+	if err != nil {
+		return nil, exitcode.New(exitcode.Internal, "%v", err)
+	}
+	var mask secrets.Masker
+	return &ShownConfig{Path: filepath.Join(root, config.FileName), Hash: cfg.Hash(), Config: cfg, JSON: mask.String(string(j)), YAML: mask.String(string(y))}, nil
 }
 
 // Run executes a tier and returns the compact report and exit code.

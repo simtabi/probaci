@@ -88,6 +88,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The first commit of a repository is checked.** `pre-commit` and `--changed-only` did not count staged
+  files as changed before there was a commit, so every job was skipped and the run passed.
 - **An imported GitHub workflow does what the workflow does.** Each step gets its own shell, `env`,
   `working-directory` and `continue-on-error`; `GITHUB_ENV`, `GITHUB_PATH` and `GITHUB_OUTPUT` work; the
   first matrix value is filled in; and one job that cannot be read no longer drops the whole file.
@@ -217,6 +219,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`serve`, a web UI in the binary.** Start a run, watch it, and read earlier runs, the configuration and
+  the environment checks, for one project or several. It listens on this machine only, signs in one browser
+  with a link that works once, and never takes a command or a path from the browser. `--read-only` only
+  shows. Built with Tabler 1.8.5, embedded, so it needs nothing from the network. See `docs/tools/web-ui.md`.
 - **`run --committed`** tests the last commit instead of the files on disk, in git, Mercurial, Subversion,
   Fossil, Bazaar and Sapling checkouts. The record says which revision. `detect --json` names the system under `vcs`.
 - **`run` takes several projects.** Each keeps its own config and record; the exit code is the most serious one and

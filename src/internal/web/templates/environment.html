@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+{{template "header" "Environment"}}
+<div class="page-body"><div class="container-xl">
+{{template "projects" .}}
+<section class="card" aria-label="Checks">
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Details</th><th scope="col">Fix</th></tr></thead>
+    <tbody>{{range .Checks}}<tr><td>{{plain .Name}}</td><td>{{template "status" .Status}}</td><td class="text-break">{{plain .Detail}}</td><td class="text-break">{{plain .Fix}}</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+</div></div>
+{{end}}{{end}}

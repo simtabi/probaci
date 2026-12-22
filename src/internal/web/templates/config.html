@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+{{template "header" "Configuration"}}
+<div class="page-body"><div class="container-xl">
+{{template "projects" .}}
+{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">The configuration cannot be used</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+{{with .Shown}}
+<section class="card mb-3" aria-labelledby="jobs">
+  <div class="card-header"><h2 class="card-title" id="jobs">Jobs</h2></div>
+  <div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th scope="col">Job</th><th scope="col">Kind</th><th scope="col">Tiers</th><th scope="col">Network</th></tr></thead>
+    <tbody>{{range .Config.Jobs}}<tr><td class="text-break">{{plain .Name}}</td><td>{{plain .Kind}}</td><td>{{range $i, $t := .Tiers}}{{if $i}}, {{end}}{{$t}}{{end}}</td><td>{{if .Builtin}}built in{{else if .Network}}{{.Network}}{{else}}none{{end}}</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+<section class="card" aria-labelledby="file">
+  <div class="card-header"><div><h2 class="card-title" id="file">What a run uses</h2><p class="card-subtitle text-break">{{.Path}} with the defaults filled in, {{short .Hash}}</p></div></div>
+  <pre class="log log-full mb-0" tabindex="0" aria-label="Configuration">{{plain .YAML}}</pre>
+</section>
+{{end}}
+</div></div>
+{{end}}{{end}}

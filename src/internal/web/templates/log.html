@@ -1,0 +1,7 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="page-pretitle"><a href="/runs/{{.RunID}}">Run {{.RunID}}</a></div><h1 class="page-title">{{plain .Job}}</h1></div></div>
+<div class="page-body"><div class="container-xl"><div class="card">
+  {{if .Cut}}<p class="text-secondary small px-3 pt-2 mb-0">Only the end of this log is shown. The whole file is in the run's folder.</p>{{end}}
+  <pre class="log log-full mb-0" tabindex="0" aria-label="Log of {{plain .Job}}">{{.Text}}</pre>
+</div></div></div>
+{{end}}{{end}}

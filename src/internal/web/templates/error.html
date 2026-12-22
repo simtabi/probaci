@@ -1,0 +1,8 @@
+{{define "content"}}{{with .Data}}
+<div class="page-body"><div class="container-xl"><div class="empty">
+  {{if ne .Status 200}}<div class="empty-header">{{.Status}}</div>{{end}}
+  <h1 class="empty-title">{{.Heading}}</h1>
+  <p class="empty-subtitle text-secondary">{{.Text}}</p>
+  {{if and .Link $.CSRF}}<div class="empty-action"><a href="{{.Link}}" class="btn btn-primary">{{.LinkText}}</a></div>{{end}}
+</div></div></div>
+{{end}}{{end}}

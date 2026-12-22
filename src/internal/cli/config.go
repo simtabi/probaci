@@ -15,7 +15,6 @@ import (
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/migrate"
 	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
 )
 
 func cmdConfig(g *globals) *cobra.Command {
@@ -37,22 +36,12 @@ func cmdConfig(g *globals) *cobra.Command {
 		Example: "  local-ci config show --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			cfg, _, err := app.Load(pathArg(args))
+			shown, err := app.ShowConfig(pathArg(args))
 			if err != nil {
 				return err
 			}
-			// A literal credential in the file must not reach a terminal or a log.
-			var mask secrets.Masker
-			b, err := json.Marshal(cfg)
-			if err != nil {
-				return exitcode.New(exitcode.Internal, "%v", err)
-			}
-			doc := map[string]any{"config_hash": cfg.Hash(), "config": json.RawMessage(mask.String(string(b)))}
-			y, err := config.Marshal(cfg)
-			if err != nil {
-				return exitcode.New(exitcode.Internal, "%v", err)
-			}
-			return printer(g).Emit(doc, func(w io.Writer) { fmt.Fprintf(w, "# %s\n%s", cfg.Hash(), mask.String(string(y))) })
+			doc := map[string]any{"config_hash": shown.Hash, "config": json.RawMessage(shown.JSON)}
+			return printer(g).Emit(doc, func(w io.Writer) { fmt.Fprintf(w, "# %s\n%s", shown.Hash, shown.YAML) })
 		},
 	}
 	validate := &cobra.Command{

@@ -1,0 +1,53 @@
+{{define "content"}}{{with .Data}}
+{{template "header" "Overview"}}
+<div class="page-body"><div class="container-xl">
+{{template "projects" .}}
+{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">The configuration cannot be used</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+<div class="row row-deck row-cards">
+  {{with .Last}}
+  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Last run</div><div class="h1 mb-1">{{template "status" .Status}}</div><div class="text-secondary"><a href="/runs/{{.ID}}">{{stamp .Started}}</a></div></div></div></div>
+  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Tier</div><div class="h1 mb-1">{{plain .Tier}}</div><div class="text-secondary">{{if .Selection.Partial}}part of the tier{{else}}the whole tier{{end}}</div></div></div></div>
+  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Tests</div><div class="h1 mb-1">{{.TestCount}}</div><div class="text-secondary">in {{len .Jobs}} jobs</div></div></div></div>
+  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Time</div><div class="h1 mb-1">{{dur .DurationMS}}</div><div class="text-secondary">on {{plain .Host.OS}}/{{plain .Host.Arch}}</div></div></div></div>
+  {{end}}
+  <div class="col-lg-8">
+    <section class="card" aria-labelledby="recent">
+      <div class="card-header"><h2 class="card-title" id="recent">Recent runs</h2><div class="card-actions"><a href="/runs" class="btn btn-sm">All runs</a></div></div>
+      {{if .Recent}}{{template "runlist" .Recent}}{{else}}
+      <div class="empty"><div class="empty-icon">{{icon "history"}}</div><p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Start one here, or run <code>local-ci run</code> in the project.</p></div>{{end}}
+    </section>
+  </div>
+  <div class="col-lg-4">
+    <section class="card" aria-labelledby="start">
+      <div class="card-header"><h2 class="card-title" id="start">Start a run</h2></div>
+      <div class="card-body">
+        {{if $.ReadOnly}}<p class="text-secondary mb-0">This server is read-only. Run <code>local-ci run</code> in the project instead.</p>
+        {{else if not .Jobs}}<p class="text-secondary mb-0">Nothing can run until the configuration is right. <code>local-ci init</code> writes one where there is none.</p>
+        {{else}}
+        <form method="post" action="/runs">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="project" value="{{.Index}}">
+          <p class="text-secondary small">This runs the commands in <code class="text-break">{{.Config}}</code> on this machine.</p>
+          <fieldset class="mb-3">
+            <legend class="form-label">Tier</legend>
+            <div class="form-selectgroup">
+              {{range .Tiers}}<label class="form-selectgroup-item"><input type="radio" name="tier" value="{{.}}" class="form-selectgroup-input"{{if eq . "pre-push"}} checked{{end}}><span class="form-selectgroup-label">{{.}}</span></label>{{end}}
+            </div>
+          </fieldset>
+          <label class="form-check"><input class="form-check-input" type="checkbox" name="only_failed" value="1"{{if not .Last}} disabled{{end}}><span class="form-check-label">Only what failed last time</span></label>
+          <label class="form-check"><input class="form-check-input" type="checkbox" name="committed" value="1"><span class="form-check-label">The last commit, not the files on disk</span></label>
+          <details class="mb-3">
+            <summary>Only some jobs</summary>
+            <fieldset class="mt-2"><legend class="visually-hidden">Jobs</legend>
+            {{range .Jobs}}<label class="form-check mb-1"><input class="form-check-input" type="checkbox" name="job" value="{{.Name}}"><span class="form-check-label">{{plain .Name}}</span></label>{{end}}
+            </fieldset>
+            <p class="form-hint">With none ticked the whole tier runs. A partial run never counts as passing the tier.</p>
+          </details>
+          <button type="submit" class="btn btn-primary w-100"{{if $.Running}} disabled{{end}}>{{icon "player-play"}}Start</button>
+          {{if $.Running}}<p class="form-hint mt-2 mb-0"><a href="/runs/current">A run is in progress.</a></p>{{end}}
+        </form>{{end}}
+      </div>
+    </section>
+  </div>
+</div>
+</div></div>
+{{end}}{{end}}

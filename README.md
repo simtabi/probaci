@@ -72,6 +72,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 ### Reference
 
 - [Commands and exit codes](docs/tools/commands.md) — every command, flag and exit code
+- [Web UI](docs/tools/web-ui.md) — start runs in a browser, watch them, read earlier ones
 - [JSON and MCP schemas](docs/tools/schemas.md) — the published schemas in `docs/schema/`
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch

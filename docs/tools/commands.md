@@ -1,6 +1,6 @@
 # Commands and exit codes
 
-Sixteen commands, each with `--help`, examples and `--json`.
+Seventeen commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|
@@ -18,6 +18,7 @@ Sixteen commands, each with `--help`, examples and `--json`.
 | `vm list` | VMs known to installed providers and declared in the config |
 | `vm incus find` | rank VMPal's Linux VMs as an Incus and Docker engine; `--vm`, `--user`, `--start` ([Incus engine VMs](incus.md)) |
 | `vm incus setup` | install and turn on what the chosen VM lacks, then check SSH, the Docker context and both engines; `--alias`, `--key`, `--dry-run` |
+| `serve [path...]` | the [web UI](web-ui.md) on 127.0.0.1; `--port`, `--addr`, `--no-open`, `--read-only` |
 | `mcp` | the MCP server on stdio |
 | `agent-docs [path]` | the marked section in AGENTS.md and CLAUDE.md |
 | `doctor [path]` | environment checks with fixes |

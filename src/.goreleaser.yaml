@@ -51,6 +51,10 @@ archives:
       - LICENSE
       - README.md
       - CHANGELOG.md
+      # What the web UI embeds: Tabler, Bootstrap, Popper and Tabler Icons.
+      - src: src/internal/web/assets/vendor/LICENSES/*
+        dst: LICENSES
+        strip_parent: true
       - src: vm/packer/**/*
         dst: share/local-ci/packer
 

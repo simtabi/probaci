@@ -1,0 +1,22 @@
+/* Only what Tabler does not have. */
+.skip-link:focus { position: absolute; z-index: 1080; top: .5rem; left: .5rem; padding: .5rem 1rem; background: var(--tblr-bg-surface); }
+main:focus { outline: none; }
+.log { font-family: var(--tblr-font-monospace); font-size: .8125rem; max-height: 32rem; overflow: auto; padding: .75rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; background: transparent; color: inherit; }
+.log-full { max-height: none; }
+.log time { color: var(--tblr-secondary); }
+.log:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
+.failure { margin-top: .5rem; padding-left: .75rem; border-left: 2px solid var(--tblr-red); }
+.page-body p a, .alert a { text-decoration: underline; }
+
+/* Tabler's light badges put a colour on a tint of itself, which is hard to read at
+   this size. These have a contrast of at least 5.7 to 1 in both themes. */
+.badge-ok    { color: #1a6b2b; background: #e3f3e6; }
+.badge-warn  { color: #6e4700; background: #fbefd5; }
+.badge-bad   { color: #a3191b; background: #fbe4e4; }
+.badge-info  { color: #0a4d92; background: #e2edf9; }
+.badge-muted { color: #474747; background: #ececec; }
+[data-bs-theme=dark] .badge-ok    { color: #8fd8a0; background: #1d3324; }
+[data-bs-theme=dark] .badge-warn  { color: #f2c46e; background: #3a2f16; }
+[data-bs-theme=dark] .badge-bad   { color: #ffa3a3; background: #3d2020; }
+[data-bs-theme=dark] .badge-info  { color: #a6cbf6; background: #1c2a3b; }
+[data-bs-theme=dark] .badge-muted { color: #d0d0d0; background: #2e2e2e; }

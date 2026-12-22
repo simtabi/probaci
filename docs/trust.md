@@ -43,6 +43,19 @@ gh api -X POST repos/{owner}/{repo}/rulesets --input ruleset.json
 
 The ruleset requires a pull request with one approval (zero for a solo maintainer), resolved conversations, the `local-ci/pre-push` status and the `verify` job, and blocks force-pushes and deletion. Rulesets need a public repository or a paid plan for private ones. Make `.local-ci.yml`, `.local-ci/**` and test directories CODEOWNERS-owned by a person.
 
+## <a name="web-ui"></a>The web UI
+
+`local-ci serve` starts runs, and **a run executes the commands in the project's `.local-ci.yml` as you**, exactly as `local-ci run` does. Read that file before you run a project you do not know. The start form names it.
+
+- It listens on this machine only. There is no option to open it to a network.
+- The printed address signs in one browser, once. The session ends after 12 hours or with the server.
+- A page elsewhere cannot use it: requests need this server's own host name, a same-site cookie, this server's origin and a token from the page.
+- The browser sends a project number, a tier, job names that are in the config and two switches. It cannot send a command, a path or a setting.
+- Records and logs are shown masked, as plain text. A log is opened only inside its own run's folder, because a repository could ship a forged record.
+- `--read-only` leaves out the routes that start or stop anything.
+
+Other programs running as you can read the address from the terminal or the process, as they can read your files.
+
 ## Cost
 
 `local-ci remote cost` models a private web project: 20 pull requests per developer per month, 4 pushes each; a full hosted pipeline of 12 Linux, 6 macOS and 6 Windows minutes per push, against the 2-minute Linux verify job. Prices checked 2026-11-04 (Linux $0.006, Windows $0.010, macOS $0.062 per minute; each account or organisation gets one monthly allowance, Free $12, Team $18):
