@@ -549,7 +549,9 @@ func TestsExecuted(jobs []JobResult) []string {
 	return out
 }
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+// ansi matches a terminal's control sequences: colours and cursor moves, titles
+// and links (ended by BEL or ESC \), and the short ones of one or two characters.
+var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]PX^_][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]`)
 
 // StripANSI removes terminal escapes from tool output before parsing.
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }

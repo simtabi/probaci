@@ -73,6 +73,9 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 			r.Status, r.Reason = report.StatusError, "could not write the job log: "+err.Error()
 		}
 	}
+	lw := e.events.lines(j.Name, e.masker)
+	_, _ = io.WriteString(lw, log.String())
+	lw.flush()
 	if len(r.Failures) > 0 && r.Status == report.StatusPass {
 		r.Status = report.StatusFail
 	}

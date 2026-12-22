@@ -101,7 +101,7 @@ func Load(path string) (*config.Config, string, error) {
 }
 
 // Run executes a tier and returns the compact report and exit code.
-func Run(ctx context.Context, in RunInput, progress func(runner.Progress)) (*report.AgentReport, exitcode.Code, error) {
+func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.AgentReport, exitcode.Code, error) {
 	if in.Staged && in.Committed {
 		return nil, exitcode.Usage, exitcode.New(exitcode.Usage, "staged and committed name two different snapshots; choose one")
 	}
@@ -123,7 +123,7 @@ func Run(ctx context.Context, in RunInput, progress func(runner.Progress)) (*rep
 		}
 		req.Last = last
 	}
-	res, err := runner.Run(ctx, runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes, Progress: progress})
+	res, err := runner.Run(ctx, runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes, Events: events})
 	if err != nil {
 		return nil, exitcode.Of(err), err
 	}
@@ -150,7 +150,7 @@ type MultiReport struct {
 
 // RunMany runs the same request in each path, parallel at a time. Every project
 // keeps its own config and record; the exit code is the most serious of all.
-func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, progress func(path string) func(runner.Progress)) (*MultiReport, exitcode.Code) {
+func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, events func(path string) func(runner.Event)) (*MultiReport, exitcode.Code) {
 	out := &MultiReport{Projects: make([]ProjectRun, len(paths))}
 	codes := make([]exitcode.Code, len(paths))
 	var g sync.WaitGroup
@@ -173,7 +173,7 @@ func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, pro
 			defer func() { <-slots }()
 			mine := in
 			mine.Path = p
-			rep, code, err := Run(ctx, mine, progress(p))
+			rep, code, err := Run(ctx, mine, events(p))
 			codes[i], one.Report = code, rep
 			if err != nil {
 				one.Error = err.Error()

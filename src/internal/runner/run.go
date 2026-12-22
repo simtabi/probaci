@@ -32,15 +32,6 @@ import (
 	"github.com/simtabi/local-ci/src/internal/version"
 )
 
-// Progress is reported after every job.
-type Progress struct {
-	Done    int    `json:"done"`
-	Total   int    `json:"total"`
-	Job     string `json:"job"`
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
-}
-
 // Options configure one run.
 type Options struct {
 	Root           string
@@ -49,9 +40,9 @@ type Options struct {
 	Staged         bool // pre-commit: run against the git index only
 	Committed      bool // run against the last commit only
 	MaxReportBytes int
-	Progress       func(Progress)
-	Executor       Executor // overrides isolation (tests)
-	SigningDir     string   // where the ed25519 key lives; "" = user config dir
+	Events         func(Event) // called for one event at a time
+	Executor       Executor    // overrides isolation (tests)
+	SigningDir     string      // where the ed25519 key lives; "" = user config dir
 	NoSign         bool
 	CacheDir       string // shared dependency caches; "" = user cache dir
 }
@@ -88,6 +79,7 @@ type engine struct {
 	results  map[string]*report.JobResult
 	installs map[string]*installResult
 	instMu   sync.Mutex
+	events   *emitter
 }
 
 type installResult struct {
@@ -108,7 +100,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}}
+	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, events: &emitter{to: opt.Events, runID: id}}
 	recorded := false
 	defer func() {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
@@ -208,20 +200,22 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	sort.SliceStable(post, func(i, j int) bool { return postRank(post[i].Builtin) < postRank(post[j].Builtin) })
 	total := len(pre) + len(cmds) + len(post)
-	done := 0
-	report1 := func(r *report.JobResult) {
-		e.mu.Lock()
-		done++
-		d := done
-		e.mu.Unlock()
-		if opt.Progress != nil {
-			opt.Progress(Progress{Done: d, Total: total, Job: r.Name, Status: r.Status, Message: r.Reason})
+	e.events.total = total
+	names := []string{}
+	for _, it := range items {
+		if !it.Skip {
+			names = append(names, it.Job.Name)
 		}
 	}
-	for _, j := range pre {
-		r := e.builtin(rctx, j)
+	e.events.send(Event{Type: EventPlan, Jobs: names, Total: total})
+	run := func(j config.Job, do func(context.Context, config.Job) *report.JobResult) {
+		e.events.send(Event{Type: EventStart, Job: j.Name})
+		r := do(rctx, j)
 		e.store(r)
-		report1(r)
+		e.events.finish(r, e.masker.String)
+	}
+	for _, j := range pre {
+		run(j, e.builtin)
 	}
 	if len(cmds) > 0 {
 		e.startServices(rctx, cmds)
@@ -237,18 +231,14 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 			go func(j config.Job) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				r := e.job(rctx, j)
-				e.store(r)
-				report1(r)
+				run(j, e.job)
 			}(j)
 		}
 		wg.Wait()
 		e.stopServices()
 	}
 	for _, j := range post {
-		r := e.builtin(rctx, j)
-		e.store(r)
-		report1(r)
+		run(j, e.builtin)
 	}
 
 	// Assemble the record in config order.
@@ -589,7 +579,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if n > 1 {
 		fmt.Fprintf(f, "\n----- local-ci: retry (attempt %d) -----\n", n)
 	}
-	mw := e.masker.NewWriter(f)
+	mw, flush := e.output(f, j.Name)
 	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 	defer cancel()
 	script := j.Run
@@ -629,7 +619,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		spec.Replay = net.JoinHostPort("127.0.0.1", e.ai.Port())
 	}
 	code, err := ex.Exec(jctx, spec)
-	_ = mw.Flush()
+	_ = flush()
 	f.Close()
 	logBytes := readTail(logPath, maxLog)
 	logText := report.StripANSI(string(logBytes))
@@ -867,7 +857,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			ir.msg, ir.env = err.Error(), true
 			return
 		}
-		mw := e.masker.NewWriter(f)
+		mw, flush := e.output(f, j.Name)
 		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
 		if e.inContainer() {
 			spec.Caches = cache
@@ -887,7 +877,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 		defer cancel()
 		code, err := e.exec.Exec(ictx, spec)
-		_ = mw.Flush()
+		_ = flush()
 		f.Close()
 		switch {
 		case err != nil:

@@ -39,8 +39,8 @@ func New() *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "run", Description: "Run a tier (pre-commit, pre-push, full) in clean containers or VMs and return a compact failure report. Reports progress per job; cancelling the request stops the run."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in app.RunInput) (*mcp.CallToolResult, RunOutput, error) {
 			tok := req.Params.GetProgressToken()
-			progress := func(p runner.Progress) {
-				if tok == nil || req.Session == nil {
+			progress := func(p runner.Event) {
+				if p.Type != runner.EventFinish || tok == nil || req.Session == nil {
 					return
 				}
 				_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: tok, Progress: float64(p.Done), Total: float64(p.Total), Message: fmt.Sprintf("%s: %s", p.Job, p.Status)})

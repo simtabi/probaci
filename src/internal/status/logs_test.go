@@ -57,7 +57,7 @@ func TestFailedLogsAreMaskedCleanedAndShort(t *testing.T) {
 	api := githubWith(t, strings.Join(lines, "\n")+"\n")
 	var mask secrets.Masker
 	mask.Add(secret)
-	runs, err := status.Client{BaseURL: api.URL, Token: "t"}.FailedLogs(context.Background(), "acme/app", "abc123", 0, 50, mask.String)
+	runs, err := status.Client{BaseURL: api.URL, Token: randomHex(t)}.FailedLogs(context.Background(), "acme/app", "abc123", 0, 50, mask.String)
 	if err != nil {
 		t.Fatal(err)
 	}

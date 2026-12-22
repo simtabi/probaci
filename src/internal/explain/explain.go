@@ -41,7 +41,7 @@ var catalogue = map[string]Entry{
 	"license": {What: "Requires a LICENSE file and flags strong-copyleft dependency licences (AGPL, SSPL, BUSL) found in the SBOM.", Why: "Licence obligations travel with the dependency.",
 		Fix: []string{"add a LICENSE file", "replace the dependency, or ask a human to approve it"}},
 	"sast": {What: "Static security analysis with Semgrep, using the project's own rules.", Why: "Some bugs are patterns a rule can name before anyone exploits them.",
-		Fix: []string{"change the code the rule points at", "local-ci ships no rules; write yours in .semgrep.yml"}, Never: []string{"add a nosemgrep comment or remove the rule"}},
+		Fix: []string{"change the code the rule points at", "local-ci ships no rules; write yours in .semgrep.yml"}, Never: []string{"tell Semgrep to ignore the line, or remove the rule"}},
 	"versions": {What: "Compares the language versions CI workflows set up with the project's own version files. It warns and never fails.", Why: "Tests that run on another version than the one shipped prove less than they seem to.",
 		Fix: []string{"use go-version-file, node-version-file or the like in the workflow, or bring the two in line"}},
 	"commitlint": {What: "Checks the messages of the commits since the base branch against the project's commitlint configuration.", Why: "Release tooling reads those messages.",

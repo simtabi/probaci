@@ -249,15 +249,18 @@ with a report per project.`,
   local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
 			p := printer(g)
-			progress := func(path string) func(runner.Progress) {
+			progress := func(path string) func(runner.Event) {
 				if g.json || quiet {
 					return nil
 				}
 				if path != "" {
 					path += " "
 				}
-				return func(pr runner.Progress) {
-					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, pr.Done, pr.Total, pr.Status, pr.Job)
+				return func(ev runner.Event) {
+					if ev.Type != runner.EventFinish {
+						return
+					}
+					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 				}
 			}
 			human := func(w io.Writer, rep *report.AgentReport) {

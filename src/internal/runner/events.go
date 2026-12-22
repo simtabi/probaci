@@ -1,0 +1,124 @@
+package runner
+
+import (
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
+)
+
+// Event types. A run sends one plan, then for each job a start, its output line by
+// line, and a finish.
+const (
+	EventPlan   = "plan"
+	EventStart  = "start"
+	EventLine   = "line"
+	EventFinish = "finish"
+)
+
+// Event is something that happened in a run. The JSON form is one line.
+type Event struct {
+	Type   string    `json:"event"`
+	Time   time.Time `json:"time"`
+	RunID  string    `json:"run_id"`
+	Jobs   []string  `json:"jobs,omitempty"` // plan: the jobs that will run, in config order
+	Job    string    `json:"job,omitempty"`
+	Text   string    `json:"text,omitempty"`   // line: masked, without control characters
+	Status string    `json:"status,omitempty"` // finish
+	Reason string    `json:"reason,omitempty"` // finish
+	Done   int       `json:"done,omitempty"`   // finish: how many jobs have finished
+	Total  int       `json:"total,omitempty"`  // plan, finish
+}
+
+// emitter hands events to one receiver, one at a time.
+type emitter struct {
+	mu    sync.Mutex
+	to    func(Event)
+	runID string
+	total int
+	done  int
+}
+
+func (m *emitter) send(ev Event) {
+	if m.to == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendLocked(ev)
+}
+
+func (m *emitter) sendLocked(ev Event) {
+	ev.Time, ev.RunID = time.Now().UTC(), m.runID
+	m.to(ev)
+}
+
+func (m *emitter) finish(r *report.JobResult, mask func(string) string) {
+	if m.to == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.done++
+	m.sendLocked(Event{Type: EventFinish, Job: r.Name, Status: r.Status, Reason: mask(report.Plain(r.Reason)), Done: m.done, Total: m.total})
+}
+
+// lines sends every complete line written to it as an event of job.
+func (m *emitter) lines(job string, masker *secrets.Masker) *lineWriter {
+	return &lineWriter{to: m, job: job, mask: masker}
+}
+
+// maxLine is where output without a line break is cut, as in the log.
+const maxLine = 64 << 10
+
+type lineWriter struct {
+	to   *emitter
+	job  string
+	mask *secrets.Masker
+	buf  string
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	if w.to.to == nil {
+		return len(p), nil
+	}
+	w.buf += string(p)
+	for {
+		line, rest, ok := strings.Cut(w.buf, "\n")
+		if !ok {
+			if len(w.buf) > maxLine {
+				w.flush()
+			}
+			return len(p), nil
+		}
+		w.buf = rest
+		w.line(line)
+	}
+}
+
+func (w *lineWriter) flush() {
+	if w.buf != "" {
+		w.line(w.buf)
+		w.buf = ""
+	}
+}
+
+// line masks again after removing escapes: one in the middle of a secret hides
+// it from the first pass and is gone in what a person reads.
+func (w *lineWriter) line(s string) {
+	w.to.send(Event{Type: EventLine, Job: w.job, Text: w.mask.String(report.Plain(s))})
+}
+
+// output is where a job's text goes: its log, and the receiver of events.
+func (e *engine) output(log io.Writer, job string) (*secrets.Writer, func() error) {
+	lw := e.events.lines(job, e.masker)
+	mw := e.masker.NewWriter(io.MultiWriter(log, lw))
+	return mw, func() error {
+		err := mw.Flush()
+		lw.flush()
+		return err
+	}
+}
