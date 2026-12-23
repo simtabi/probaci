@@ -32,6 +32,8 @@
     "flaky": {"type": "array", "items": {"type": "string"}},
     "warnings": {"type": "array", "items": {"type": "string"}, "description": "worth reading; a warning never fails the run"},
     "omitted_failures": {"type": "integer", "minimum": 0},
+    "omitted_guardrails": {"type": "integer", "minimum": 0},
+    "omitted_flaky": {"type": "integer", "minimum": 0},
     "omitted_warnings": {"type": "integer", "minimum": 0},
     "truncated": {"type": "boolean"},
     "record": {"type": "string", "description": "absolute path of record.json"},
