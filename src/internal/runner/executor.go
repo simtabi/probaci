@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,6 +43,7 @@ type Spec struct {
 	Proxy    string            // proxy URL for registry mode, as seen from inside
 	CPUs     string
 	Memory   string
+	PIDs     int    // 0 is 1024
 	Caches   string // host cache root
 	// ServiceNet is a network with the job's services on it, for a registry job.
 	ServiceNet string
@@ -321,7 +323,7 @@ func (c Container) Args(s Spec) []string {
 	name := ContainerName(s.RunID, s.Job)
 	args := append([]string{"run", "--rm", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
 	args = append(args,
-		"--init", "--pids-limit", "1024",
+		"--init", "--pids-limit", strconv.Itoa(cmp.Or(s.PIDs, 1024)),
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "ALL",
 		"--cpus", s.CPUs, "--memory", s.Memory,
@@ -371,7 +373,11 @@ func (c Container) Args(s Spec) []string {
 		// Built on this machine only; a pull would go looking for a registry.
 		args = append(args, "--pull", "never")
 	}
-	return append(args, s.Image, "sh", "-c", "mkdir -p \"$HOME\" && "+s.Script)
+	start := "mkdir -p \"$HOME\" && "
+	if s.Caches != "" {
+		start = "export PATH=\"$PATH:" + cacheEnv["GOPATH"] + "/bin\" && " + start // where go install puts a program
+	}
+	return append(args, s.Image, "sh", "-c", start+s.Script)
 }
 
 // bind mounts a host folder. -v splits at colons, so a path with one takes the
@@ -404,11 +410,12 @@ func userArgs(bin, uid string) []string {
 	return []string{"--user", uid}
 }
 
-// cacheEnv points every ecosystem's cache at the shared /cache mount.
+// cacheEnv points every ecosystem's cache at the shared /cache mount. Go also keeps the
+// checksum database there, in GOPATH, which the image has on its read-only root.
 var cacheEnv = map[string]string{
 	"npm_config_cache": "/cache/npm", "YARN_CACHE_FOLDER": "/cache/yarn", "PNPM_STORE_DIR": "/cache/pnpm", "BUN_INSTALL_CACHE_DIR": "/cache/bun",
 	"COMPOSER_CACHE_DIR": "/cache/composer", "PIP_CACHE_DIR": "/cache/pip", "UV_CACHE_DIR": "/cache/uv", "POETRY_CACHE_DIR": "/cache/poetry",
-	"GOMODCACHE": "/cache/gomod", "GOCACHE": "/cache/gobuild", "CARGO_HOME": "/cache/cargo", "GRADLE_USER_HOME": "/cache/gradle",
+	"GOPATH": "/cache/go", "GOMODCACHE": "/cache/gomod", "GOCACHE": "/cache/gobuild", "CARGO_HOME": "/cache/cargo", "GRADLE_USER_HOME": "/cache/gradle",
 	"MAVEN_OPTS": "-Dmaven.repo.local=/cache/m2", "NUGET_PACKAGES": "/cache/nuget", "BUNDLE_PATH": "/cache/bundle", "PUB_CACHE": "/cache/pub",
 	"MIX_HOME": "/cache/mix", "HEX_HOME": "/cache/hex", "TF_PLUGIN_CACHE_DIR": "/cache/terraform",
 }

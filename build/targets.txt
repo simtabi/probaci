@@ -1,7 +1,11 @@
-# GOOS GOARCH - the release matrix; src/.goreleaser.yaml builds the same set
+# GOOS GOARCH [GOARM] - the release matrix; src/.goreleaser.yaml builds the same set
 darwin arm64
 darwin amd64
 linux arm64
 linux amd64
+linux 386
+linux arm 7
+linux arm 6
 windows arm64
 windows amd64
+windows 386

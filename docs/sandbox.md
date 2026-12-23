@@ -41,7 +41,7 @@ Container jobs and the launcher against two published lists: the CIS Docker Benc
 | Images pinned by digest | the defaults; `doctor` lists the others | built on this machine | | 4.1.5 |
 | Images scanned, secrets kept out of them | `image-scan` where there is a Dockerfile; `secret-scan` | | 4.4, 4.10 | 4.1.1, 4.1.4 |
 
-Not covered: service containers, which start with their image's own user and none of these limits, on a network without a way out unless a `registry` job uses them; the user of a job on a Windows host, which is the one its image names; the host and its Docker daemon, whose settings are yours; who signed an image; and programs in a `network: registry` or `open` job that ignore the proxy variables ([limitations](limitations.md)). On the host runner (`isolation: host`) none of this applies.
+Not covered: service containers, which start with their image's own user and none of these limits, on a network without a way out unless a `registry` job uses them; the user of a job on a Windows host, which is the one its image names; the host and its Docker daemon, whose settings are yours; who signed an image, unless `runner.image_signer` is set; and programs in a `network: registry` or `open` job that ignore the proxy variables ([limitations](limitations.md)). On the host runner (`isolation: host`) none of this applies.
 
 ## Devcontainer
 

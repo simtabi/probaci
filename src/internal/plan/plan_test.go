@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/simtabi/local-ci/src/internal/config"
@@ -100,6 +101,44 @@ func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
 	for _, it := range items {
 		if it.Job.Name == "mine" && it.Skip {
 			t.Errorf("a check declared for another tier is skipped: %s", it.Reason)
+		}
+	}
+}
+
+func TestANamedJobRunsWhateverItsTier(t *testing.T) {
+	for _, name := range []string{"e2e", "e*e"} {
+		s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", AnyTier: true, Jobs: []string{name}}))
+		if s["e2e"] || !s["api:test"] || s["guardrails"] {
+			t.Errorf("%s: %v", name, s)
+		}
+		if _, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{name}}); err == nil || !strings.Contains(err.Error(), "in tier pre-push") {
+			t.Errorf("%s is not in the tier asked for, so nothing would run: %v", name, err)
+		}
+	}
+}
+
+// Leaving one of several out in silence would look as if it had passed.
+func TestEveryNamedJobMustBeInTheTierAskedFor(t *testing.T) {
+	_, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{"api:test", "e2e"}})
+	if err == nil || !strings.Contains(err.Error(), "--job e2e is in tier pre-push") {
+		t.Error(err)
+	}
+	if s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"*e*"}})); s["api:test"] || !s["e2e"] {
+		t.Errorf("a pattern means those of the tier: %v", s)
+	}
+}
+
+func TestAStarInJobStandsForAnyText(t *testing.T) {
+	s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"web:*"}}))
+	if s["web:test"] || !s["api:test"] || s["guardrails"] {
+		t.Errorf("web:*: %v", s)
+	}
+	if s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"*:test"}})); s["web:test"] || s["api:test"] {
+		t.Errorf("*:test: %v", s)
+	}
+	for _, none := range []string{"mobile:*", "web.test", "web"} {
+		if _, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{none}}); err == nil {
+			t.Errorf("%s names no job and must be an error", none)
 		}
 	}
 }

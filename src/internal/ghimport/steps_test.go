@@ -4,9 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
@@ -51,6 +53,11 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"a later step reads GITHUB_ENV", "      - run: echo \"V=a b\" >> \"$GITHUB_ENV\"\n      - run: echo \"[$V]\"\n", "[a b]", ""},
 		{"GITHUB_ENV with several lines", "      - run: printf 'V<<END\\none=1\\ntwo\\nEND\\nW=3\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$V][$W]\"\n", "[one=1\ntwo][3]", ""},
 		{"the names GitHub gives the run", "      - run: echo \"$GITHUB_ACTIONS $GITHUB_JOB $GITHUB_WORKFLOW\"\n", "true t .github/workflows/ci.yml", ""},
+		{"a script reads the names too", "      - run: printf 'echo \"[$%s_ACTIONS][$%s_TEMP]\" >&2; echo x=1 >> \"$%s_OUTPUT\"' GITHUB RUNNER GITHUB > t.sh\n      - run: sh ./t.sh\n", "[true][/", ""},
+		{"a script writes GITHUB_ENV and GITHUB_PATH", "      - run: printf 'echo V=set >> \"$%s_ENV\"; echo /added >> \"$%s_PATH\"' GITHUB GITHUB > t.sh\n      - run: sh ./t.sh\n      - run: echo \"[$V][${PATH%%:*}]\"\n", "[set][/added]", ""},
+		{"no newline at the end", "      - run: printf Z=1 >> \"$GITHUB_ENV\"; printf /added >> \"$GITHUB_PATH\"\n      - run: echo \"[$Z][${PATH%%:*}]\"\n", "[1][/added]", ""},
+		{"a name no variable can have", "      - run: printf 'a-b=1\\nW=2\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$W]\"\n", "[2]", ""},
+		{"names the script could use itself", "      - run: for n in line name end value step limit; do echo \"$n=mine\"; done >> \"$GITHUB_ENV\"\n      - run: echo A=1 >> \"$GITHUB_ENV\"\n        timeout-minutes: 1\n      - run: echo \"[$line$name$end$value$step$limit$A]\"\n", "[minemineminemineminemine1]", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
@@ -65,6 +72,55 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 				t.Errorf("%v\n%s", err, out)
 			}
 		})
+	}
+}
+
+func TestAChangedWorkflowIsNoticed(t *testing.T) {
+	const one = "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}]\n"
+	had := importFile(t, one).Jobs
+	had[0].Run = "export MINE=1\n" + had[0].Run
+	had = append(had, config.Job{Name: "lint", Run: "true"})
+	for name, c := range map[string]struct{ text, want string }{
+		"the same":      {one, ""},
+		"other steps":   {strings.ReplaceAll(one, "echo a", "echo b"), "gha:ci:a (other steps)"},
+		"new job":       {one + "  b:\n    steps: [{run: 'false'}]\n", "gha:ci:b (new)"},
+		"other env":     {strings.ReplaceAll(one, "steps:", "env: {V: b}\n    steps:"), "gha:ci:a (other settings)"},
+		"other limit":   {strings.ReplaceAll(one, "steps:", "timeout-minutes: 7\n    steps:"), "gha:ci:a (other settings)"},
+		"one step more": {strings.ReplaceAll(one, "'echo a'}", "'echo a'}, {run: 'echo b'}"), "gha:ci:a (other steps)"},
+		"renamed":       {strings.ReplaceAll(one, "  a:", "  c:"), "gha:ci:a (gone), gha:ci:c (new)"},
+	} {
+		now := importFile(t, c.text)
+		if got := strings.Join(now.Changed(had), ", "); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if got := now.Changed(had[1:]); len(got) != 0 {
+			t.Errorf("%s: a configuration that left the workflow out: %q", name, got)
+		}
+	}
+}
+
+// What config migrate and the advice of init change is not a change of the workflow.
+func TestAShorterTimeoutAndAnImageSetByHandAreNoChange(t *testing.T) {
+	now := importFile(t, "on: push\njobs:\n  a:\n    timeout-minutes: 30\n    container: {image: 'x:1', options: --cpus 1}\n    steps: [{run: 'echo a'}]\n")
+	mine := slices.Clone(now.Jobs)
+	mine[0].Timeout, mine[0].Image = "60s", "mine"
+	if got := now.Changed(mine); len(got) != 0 {
+		t.Error(got)
+	}
+	if got := importFile(t, "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}]\n").Changed(mine); len(got) != 0 {
+		t.Errorf("a limit where the workflow has none: %q", got)
+	}
+	mine[0].Timeout = "31m"
+	if got := now.Changed(mine); len(got) != 1 {
+		t.Errorf("a workflow that allows less now: %q", got)
+	}
+}
+
+func TestAStepTakenOutOfAWorkflowIsNoticed(t *testing.T) {
+	const three = "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}, {run: 'echo b'}, {run: 'echo c'}]\n"
+	now := importFile(t, strings.ReplaceAll(three, ", {run: 'echo c'}", ""))
+	if got := strings.Join(now.Changed(importFile(t, three).Jobs), ", "); got != "gha:ci:a (other steps)" {
+		t.Error(got)
 	}
 }
 

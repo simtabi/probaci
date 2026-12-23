@@ -57,7 +57,15 @@
         "registry_allowlist": {"$ref": "#/$defs/stringList"},
         "parallel": {"type": "integer", "minimum": 1, "maximum": 64},
         "platform": {"type": "string"},
-        "workspace": {"enum": ["isolated", "shared"]}
+        "workspace": {"enum": ["isolated", "shared"]},
+        "pids": {"type": "integer", "minimum": 16, "maximum": 65536},
+        "registry_mirror": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*$"},
+        "unpinned_images": {"enum": ["warn", "refuse"]},
+        "allow_unpinned": {"$ref": "#/$defs/stringList"},
+        "image_signer": {
+          "type": "object", "additionalProperties": false, "required": ["identity", "issuer"],
+          "properties": {"identity": {"type": "string", "minLength": 1}, "issuer": {"type": "string", "minLength": 1}}
+        }
       }
     },
     "tiers": {

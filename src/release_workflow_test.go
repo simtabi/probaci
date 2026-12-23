@@ -2,6 +2,7 @@ package src_test
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -113,6 +114,32 @@ func TestGoReleaserPublishesNowhereElse(t *testing.T) {
 	for _, k := range otherChannels {
 		if _, ok := cfg[k]; ok {
 			t.Errorf("src/.goreleaser.yaml publishes through %q; binaries go to the GitHub release only", k)
+		}
+	}
+}
+
+// The binary comes from the GitHub release or from a build of a checkout.
+func TestNoPageOffersGoInstall(t *testing.T) {
+	pages, err := filepath.Glob("../docs/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	more, _ := filepath.Glob("../docs/*/*.md")
+	pages = append(append(pages, more...), "../README.md")
+	if len(pages) < 15 {
+		t.Fatalf("%d pages, so the search is broken", len(pages))
+	}
+	offer := regexp.MustCompile(`go (install|get) [^|` + "`" + `\n]*simtabi/local-ci`)
+	if !offer.MatchString("go install github.com/simtabi/local-ci/src/cmd/local-ci@latest") {
+		t.Fatal("the pattern misses the command it is for")
+	}
+	for _, p := range pages {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := offer.Find(raw); at != nil {
+			t.Errorf("%s offers %q", p, at)
 		}
 	}
 }

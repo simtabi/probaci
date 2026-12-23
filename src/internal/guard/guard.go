@@ -821,8 +821,17 @@ func diffRunner(add addFunc, o, n *config.Config) {
 	if o.Runner.Workspace != "shared" && n.Runner.Workspace == "shared" {
 		add("jobs share one copy of the project again (runner workspace changed to shared)")
 	}
+	if o.Runner.Unpinned == "refuse" && n.Runner.Unpinned != "refuse" {
+		add("images without a digest are allowed again")
+	}
+	for _, i := range missing(n.Runner.AllowUnpinned, o.Runner.AllowUnpinned) {
+		add("image %s may be used without a digest", i)
+	}
+	if o.Runner.Signer != nil && !reflect.DeepEqual(o.Runner.Signer, n.Runner.Signer) {
+		add("runner image_signer changed")
+	}
 	// The timeout counts through the jobs that use it; the rest is only speed.
-	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace") {
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace", "PIDs", "Unpinned", "AllowUnpinned", "Signer") {
 		add("runner %s changed", f)
 	}
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
+	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/store"
@@ -187,6 +188,13 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				pinned("job-image:"+j.Name, ref)
 			}
 		}
+		if cfg.Runner.Signer != nil {
+			if _, err := LookPath("cosign"); err != nil {
+				add(Check{Name: "cosign", Status: "fail", Detail: "runner.image_signer needs cosign, which is not installed", Fix: "brew install cosign"})
+			} else {
+				add(Check{Name: "cosign", Status: "ok", Detail: "images must be signed by " + cfg.Runner.Signer.Identity})
+			}
+		}
 		if len(cfg.Matrix) > 0 {
 			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
 		}
@@ -248,6 +256,11 @@ func project(root string, cfg *config.Config, add func(Check)) {
 	}
 	if det.VCS != nil {
 		add(Check{Name: "version-control", Status: "ok", Detail: det.VCS.System})
+	}
+	if now, err := ghimport.Import(root); err == nil && cfg != nil {
+		if changed := now.Changed(cfg.Jobs); len(changed) > 0 {
+			add(Check{Name: "workflows", Status: "warn", Detail: "the workflows are not what " + config.FileName + " was made from: " + strings.Join(changed, ", "), Fix: "copy those jobs from `local-ci detect --json`, or run `local-ci init --force`, which keeps a copy of the file"})
+		}
 	}
 	for _, p := range det.Packages {
 		if tool := p.MissingLinter(); tool != "" && !lints(cfg, p.Dir, tool) {

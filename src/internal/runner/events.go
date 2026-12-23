@@ -29,10 +29,27 @@ type Event struct {
 	Text   string    `json:"text,omitempty"`   // line: masked, without control characters
 	Status string    `json:"status,omitempty"` // finish
 	Reason string    `json:"reason,omitempty"` // finish
-	Done   int       `json:"done,omitempty"`   // finish: how many jobs have finished
-	Total  int       `json:"total,omitempty"`  // plan, finish
+	// finish: what the job's command exited with, left out when 0, and how long it took.
+	ExitCode   int   `json:"exit_code,omitempty"`
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	Done       int   `json:"done,omitempty"`  // finish: how many jobs have finished
+	Total      int   `json:"total,omitempty"` // plan, finish
 	// plan: the files on disk are tested, and they are in no commit.
 	Uncommitted bool `json:"uncommitted,omitempty"`
+}
+
+// In returns the event with the project's name before each job's, for a view that
+// follows several projects at once.
+func (ev Event) In(project string) Event {
+	if ev.Job != "" {
+		ev.Job = project + " · " + ev.Job
+	}
+	jobs := make([]string, len(ev.Jobs))
+	for i, j := range ev.Jobs {
+		jobs[i] = project + " · " + j
+	}
+	ev.Jobs = jobs
+	return ev
 }
 
 // emitter hands events to one receiver, one at a time. A nil emitter, or one with
@@ -66,7 +83,7 @@ func (m *emitter) finish(r *report.JobResult, mask func(string) string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.done++
-	m.sendLocked(Event{Type: EventFinish, Job: r.Name, Status: r.Status, Reason: mask(report.Plain(r.Reason)), Done: m.done, Total: m.total})
+	m.sendLocked(Event{Type: EventFinish, Job: r.Name, Status: r.Status, Reason: mask(report.Plain(r.Reason)), ExitCode: r.ExitCode, DurationMS: r.DurationMS, Done: m.done, Total: m.total})
 }
 
 // lines sends every complete line written to it as an event of job.

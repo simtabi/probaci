@@ -107,6 +107,35 @@ func TestSeveralProjectsGiveOneAnswer(t *testing.T) {
 	}
 }
 
+// The two ways to ask for one GitHub workflow: by its jobs, which works without a
+// tier, and by its file, which is not a project.
+func TestOneWorkflowIsRunByTheNameOfItsJobs(t *testing.T) {
+	testutil.Isolate(t)
+	const steps = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps: [{run: 'exit 3'}]\n"
+	dir := testutil.Repo(t, map[string]string{".github/workflows/ci.yml": steps, "a": "1"})
+	if out, code := lci(t, dir, "init"); code != 0 {
+		t.Fatalf("init: exit %d %s", code, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".local-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Write(t, dir, map[string]string{".local-ci.yml": strings.Replace(string(raw), "isolation: container", "isolation: host", 1)})
+	if out, code := lci(t, dir, "run", "--job", "gha:ci:*"); code != 1 || !strings.Contains(out, "FAIL gha:ci:t") {
+		t.Errorf("exit %d %s", code, out)
+	}
+	if out, code := lci(t, dir, "run", "--tier", "pre-push", "--job", "gha:ci:*", "--json"); code != 2 || !strings.Contains(out, "leave the tier out") {
+		t.Errorf("in another tier: exit %d %s", code, out)
+	}
+	if out, code := lci(t, dir, "run", ".github/workflows/ci.yml", "--json"); code != 2 || !strings.Contains(out, "takes project folders") {
+		t.Errorf("a file: exit %d %s", code, out)
+	}
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": strings.Replace(steps, "exit 3", "exit 4", 1)})
+	if out, _ := lci(t, dir, "doctor"); !strings.Contains(out, "gha:ci:t (other steps)") {
+		t.Errorf("doctor does not see that the workflow changed: %s", out)
+	}
+}
+
 func TestDryRunListsTheJobsAndRunsNothing(t *testing.T) {
 	testutil.Isolate(t)
 	marker := filepath.Join(t.TempDir(), "ran")

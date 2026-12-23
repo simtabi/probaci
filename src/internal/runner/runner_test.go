@@ -334,7 +334,7 @@ func TestLLMAppRunsOfflineFromRecordings(t *testing.T) {
 func TestContainerArgsAreTheSandbox(t *testing.T) {
 	c := runner.Container{Bin: "docker"}
 	args := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "go:test", Image: "golang@sha256:abc", Work: "/w", Out: "/o", Script: "go test", Network: "none", CPUs: "2", Memory: "4g"}), " ")
-	for _, want := range []string{"run --rm", "--name lci-r1-go-test", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 1024", "--cpus 2", "--memory 4g", "-v /w:/work", "-v /o:/out", "--label local-ci.run=R1"} {
+	for _, want := range []string{"run --rm", "--name lci-r1-go-test", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 1024", "--cpus 2", "--memory 4g", "-v /w:/work", "-v /o:/out", "--label local-ci.run=R1", "--label local-ci.owner=" + runner.Owner(), "--init ", "--read-only "} {
 		if !strings.Contains(args, want) {
 			t.Errorf("missing %q in %s", want, args)
 		}
@@ -345,6 +345,9 @@ func TestContainerArgsAreTheSandbox(t *testing.T) {
 	reg := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "i", Image: "x", Work: "/w", Out: "/o", Script: "npm ci", Network: "registry", Proxy: "http://tok@host.docker.internal:1"}), " ")
 	if !strings.Contains(reg, "HTTPS_PROXY=http://tok@host.docker.internal:1") || strings.Contains(reg, "--network none") {
 		t.Fatalf("registry mode must route through the proxy: %s", reg)
+	}
+	if cached := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "i", Image: "x", Work: "/w", Out: "/o", Caches: "/c", Network: "none"}), " "); !strings.Contains(cached, "GOPATH=/cache/go ") {
+		t.Errorf("go run needs to write to GOPATH, and the image's own is read-only: %s", cached)
 	}
 	emu := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "i", Image: "x", Work: "/w", Out: "/o", Network: "none", Platform: "linux/amd64"}), " ")
 	if !strings.Contains(emu, "--platform linux/amd64") {

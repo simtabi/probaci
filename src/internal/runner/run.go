@@ -81,6 +81,9 @@ type engine struct {
 	workMu   sync.RWMutex // held for writing while an install changes work
 	instMu   sync.Mutex
 	events   *emitter
+
+	signMu      sync.Mutex
+	signChecked map[string]string // image to what is wrong with its signature
 }
 
 type installResult struct {
@@ -101,7 +104,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, events: &emitter{to: opt.Events, runID: id}}
+	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, signChecked: map[string]string{}, events: &emitter{to: opt.Events, runID: id}}
 	recorded := false
 	defer func() {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
@@ -133,6 +136,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
+	if req.AnyTier {
+		budget = cfg.TierBudget("full") // a job of a slower tier may be among them
+	}
 	rctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
@@ -366,7 +372,12 @@ func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request,
 	if err != nil {
 		return req, nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
-	if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
+	inTier := func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }
+	failed := func(it plan.Item) bool {
+		return !it.Skip && it.Job.Builtin != "guardrails" && it.Job.Builtin != "egress"
+	}
+	some := slices.ContainsFunc(cfg.Jobs, inTier) || req.AnyTier && (len(req.Jobs) > 0 || slices.ContainsFunc(items, failed))
+	if !some {
 		return req, nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
 	}
 	return req, items, nil
@@ -551,7 +562,7 @@ func (e *engine) jobDirs(name string) (log, out string, err error) {
 
 // job runs one command job with at most one retry.
 func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
-	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.cfg.Image(j), Platform: j.Platform}
+	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.image(j), Platform: j.Platform}
 	if j.Platform != "" && !strings.HasSuffix(j.Platform, "/"+runtime.GOARCH) {
 		r.Emulated = true
 	}
@@ -574,6 +585,11 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		e.mu.Lock()
 		e.rec.Images[j.Name] = r.Image
 		e.mu.Unlock()
+		if why := e.unsigned(ctx, e.cfg.Image(j)); why != "" {
+			r.Status, r.Reason = report.StatusError, why
+			r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
+			return r
+		}
 	}
 	logPath, out, err := e.jobDirs(j.Name)
 	if err != nil {
@@ -672,9 +688,12 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
+	if e.inContainer() && vmCfg == nil {
+		script = fetchNodeTools(e.work, j) + script
+	}
 	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
-	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.cfg.Image(j), Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
+	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	if e.inContainer() && vmCfg == nil {
 		spec.Caches = e.cacheDir()
@@ -946,9 +965,10 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			return
 		}
 		mw, flush := e.output(f, j.Name)
-		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.cfg.Image(j), Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
 		if e.inContainer() {
 			spec.Caches = cache
+			spec.Script = fetchNodeTools(e.work, j) + j.Install
 		}
 		proxy, perr := e.installProxy()
 		if perr != nil && e.inContainer() {
@@ -1080,9 +1100,11 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		}
 	}
 	for s := range need {
-		svc, ok := e.cfg.Services[s]
-		if !ok {
-			svc = config.ServiceImages[s]
+		svc := e.cfg.Service(s)
+		image := e.cfg.Mirrored(svc.Image)
+		if why := e.unsigned(ctx, svc.Image); why != "" {
+			e.svcErr[s] = why
+			continue
 		}
 		args := append([]string{"run", "-d", "--rm", "--name", net + "-svc-" + s}, Labels(e.rec.ID)...)
 		args = append(args, "--network", net, "--network-alias", s)
@@ -1092,7 +1114,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		for _, kv := range sortedEnv(svc.Env) {
 			args = append(args, "-e", strings.ReplaceAll(kv, "$"+servicePasswordVar, pass))
 		}
-		args = append(args, svc.Image)
+		args = append(args, image)
 		if why := try(args...); why != "" {
 			e.svcErr[s] = why
 			continue

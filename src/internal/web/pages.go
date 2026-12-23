@@ -25,6 +25,7 @@ import (
 
 const (
 	maxListed = 100
+	maxAtOnce = 16      // projects of one run
 	maxShown  = 1 << 20 // the end of a log a page shows
 	keepAlive = 15 * time.Second
 )
@@ -104,6 +105,10 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "No such tier", "Choose pre-commit, pre-push or full.")
 		return
 	}
+	if r.PostFormValue("every") != "" {
+		s.startEvery(w, r, in)
+		return
+	}
 	for _, name := range r.PostForm["job"] {
 		if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return j.Name == name }) {
 			// Leaving it out could turn a partial run into a whole one.
@@ -113,10 +118,34 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		in.Jobs = append(in.Jobs, name)
 	}
 	if err := s.live.start(s.ctx, p.Root, in); errors.Is(err, errBusy) {
-		s.failLink(w, r, http.StatusConflict, "A run is in progress", "One run goes at a time. Wait for it, or cancel it.", "/runs/current", "Open the run")
+		s.busy(w, r)
 		return
 	}
 	http.Redirect(w, r, "/runs/current", http.StatusSeeOther)
+}
+
+// startEvery begins a run of all the projects. Jobs are one project's, so choosing
+// some of them does not go with it.
+func (s *Server) startEvery(w http.ResponseWriter, r *http.Request, in app.RunInput) {
+	n, err := strconv.Atoi(cmp.Or(r.PostFormValue("parallel"), "1"))
+	if err != nil || n < 1 || n > maxAtOnce {
+		s.fail(w, r, http.StatusBadRequest, "No such number", fmt.Sprintf("From 1 to %d projects can run at once.", maxAtOnce))
+		return
+	}
+	if len(r.PostForm["job"]) > 0 {
+		s.fail(w, r, http.StatusBadRequest, "Choose jobs or every project", "The jobs are those of one project. Untick them, or run that project alone.")
+		return
+	}
+	in.Path = ""
+	if err := s.live.startAll(s.ctx, s.opts.Projects, in, n); errors.Is(err, errBusy) {
+		s.busy(w, r)
+		return
+	}
+	http.Redirect(w, r, "/runs/current", http.StatusSeeOther)
+}
+
+func (s *Server) busy(w http.ResponseWriter, r *http.Request) {
+	s.failLink(w, r, http.StatusConflict, "A run is in progress", "One run goes at a time. Wait for it, or cancel it.", "/runs/current", "Open the run")
 }
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +167,11 @@ func (s *Server) current(w http.ResponseWriter, r *http.Request) {
 	case !run.Running() && run.RunID != "":
 		http.Redirect(w, r, "/runs/"+run.RunID, http.StatusSeeOther)
 	default:
-		s.page(w, r, http.StatusOK, "current", "runs", "Run in progress", run)
+		title := "Run in progress"
+		if !run.Running() {
+			title = "Run over"
+		}
+		s.page(w, r, http.StatusOK, "current", "runs", title, run)
 	}
 }
 
@@ -245,7 +278,7 @@ func (s *Server) goingOn(root, id string) listed {
 		one.Record.Started = at.Format(time.RFC3339)
 		one.Record.DurationMS = time.Since(at).Milliseconds()
 	}
-	if run, _, ok := s.live.get(0); ok && run.Running() && run.RunID == id {
+	if run, _, ok := s.live.get(0); ok && run.Running() && (run.RunID == id || slices.ContainsFunc(run.Each, func(p liveProject) bool { return p.RunID == id })) {
 		one.Link, one.Record.Tier = "/runs/current", run.Input.Tier
 	}
 	return one

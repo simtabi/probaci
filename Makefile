@@ -95,7 +95,7 @@ snapshot:
 	@command -v goreleaser >/dev/null || { echo "goreleaser v2 is required: https://goreleaser.com/install/"; exit 2; }
 	$(GORELEASER_SNAPSHOT)
 	go -C $(MODULE) run ./internal/tools/flatdist -root .. -archives
-	@$(CHECK_BUILD) -min 20
+	@$(CHECK_BUILD) -min 40
 
 check-build:
 	@$(CHECK_BUILD)

@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -55,6 +56,56 @@ var folders = []struct{ path, prefix string }{
 // Imported reports whether a job has the name of one that Import made.
 func Imported(name string) bool {
 	return slices.ContainsFunc(folders, func(f struct{ path, prefix string }) bool { return strings.HasPrefix(name, f.prefix) })
+}
+
+// Changed names what differs between the imported jobs of a configuration and what an
+// import makes of the workflows now: jobs that are new, gone, or have other steps or
+// settings. A configuration without imported jobs left them out on purpose, so it gets
+// nothing. Lines before the steps are a person's own.
+func (r *Result) Changed(jobs []config.Job) []string {
+	now, had := map[string]config.Job{}, map[string]bool{}
+	for _, j := range r.Jobs {
+		now[j.Name] = j
+	}
+	var out []string
+	for _, j := range jobs {
+		if !Imported(j.Name) {
+			continue
+		}
+		had[j.Name] = true
+		if to, ok := now[j.Name]; !ok {
+			out = append(out, j.Name+" (gone)")
+		} else if !strings.HasSuffix(strings.TrimSpace(j.Run), strings.TrimSpace(to.Run)) {
+			out = append(out, j.Name+" (other steps)")
+		} else if !sameSettings(j, to) {
+			out = append(out, j.Name+" (other settings)")
+		}
+	}
+	for _, j := range r.Jobs {
+		if len(had) > 0 && !had[j.Name] {
+			out = append(out, j.Name+" (new)")
+		}
+	}
+	return out
+}
+
+// sameSettings compares what a workflow decides besides the steps. The tiers, the
+// network and the retries are local-ci's own. So may a shorter timeout be, which config
+// migrate sets, and an image where the workflow names none that an import can use.
+func sameSettings(a, b config.Job) bool {
+	return a.Dir == b.Dir && (a.Image == b.Image || b.Image == "base") && a.Platform == b.Platform && !longer(a.Timeout, b.Timeout) && maps.Equal(a.Env, b.Env) &&
+		slices.Equal(a.Needs, b.Needs) && slices.Equal(a.Services, b.Services) && slices.Equal(a.Secrets, b.Secrets)
+}
+
+// longer reports whether a job may take longer than the workflow lets it. Without a
+// timeout there it lets a job take as long as it likes.
+func longer(job, workflow string) bool {
+	most, err := time.ParseDuration(workflow)
+	if err != nil {
+		return false
+	}
+	d, err := time.ParseDuration(job)
+	return err != nil || d > most
 }
 
 type workflow struct {
@@ -743,12 +794,7 @@ func (j *jobImport) finish() bool {
 	}
 	job.Run = jobScript(j.exports, j.cmds, job.Dir, cmp.Or(j.os(), "Linux"))
 	for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": j.id, "GITHUB_WORKFLOW": cmp.Or(j.workflowImport.from.Name, j.path)} {
-		if strings.Contains(job.Run, name) {
-			job.Env[name] = v
-		}
-	}
-	if len(job.Env) == 0 {
-		job.Env = nil
+		job.Env[name] = v
 	}
 	for _, m := range secretRe.FindAllStringSubmatch(strings.Join(j.used, "\n"), -1) {
 		if m[1] != "GITHUB_TOKEN" {

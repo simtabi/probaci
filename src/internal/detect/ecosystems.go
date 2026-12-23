@@ -360,7 +360,6 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p := &Package{Languages: []string{"python"}, VersionFiles: map[string]string{}, Image: "python"}
 	p.Name = tomlString(pyproject, "name")
 	runner := ""
-	audit := "pip-audit"
 	// The program each job starts, or "" when it is in the project's virtualenv.
 	tool := func(name string) string { return firstWord(runner + name) }
 	switch {
@@ -375,7 +374,6 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.PackageManagers, p.Lockfiles, runner = []string{"pipenv"}, []string{"Pipfile.lock"}, "pipenv run "
 		// A container's HOME is gone after the install, so the virtualenv goes in the project.
 		p.Install = "PIPENV_VENV_IN_PROJECT=1 pipenv sync --dev"
-		audit = venvAudit
 	default:
 		p.PackageManagers = []string{"pip"}
 		// Jobs run in new containers that share only the project directory, so the
@@ -383,7 +381,6 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		// list usable from the image or the host.
 		runner = `PATH="$PWD/.venv/bin:$PATH" `
 		tool = func(string) string { return "" }
-		audit = venvAudit
 		p.Install = "python3 -m venv .venv && .venv/bin/pip install"
 		if reqs != "" {
 			for _, f := range []string{"requirements.txt", "requirements-dev.txt"} {
@@ -412,6 +409,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if has(text, "flake8") {
 		p.Linters = append(p.Linters, "flake8")
+		p.Checks = append(p.Checks, Check{Name: "flake8", Kind: KindLint, Run: runner + "flake8 --extend-exclude=.venv .", Tiers: pc, Tool: tool("flake8"), Paths: paths})
 	}
 	if has(text, "mypy") {
 		p.Linters = append(p.Linters, "mypy")
@@ -428,7 +426,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 			p.Frameworks = append(p.Frameworks, fw)
 		}
 	}
-	p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: audit, Tiers: pp, Tool: "pip-audit", Network: "registry", Paths: paths})
+	p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: venvAudit, Tiers: pp, Network: "registry", Paths: paths})
 	p.AIProviders = aiProviders(text)
 	p.Services = servicesIn(t, dir, text)
 	return p, true
@@ -436,7 +434,29 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 
 // venvAudit checks the packages installed in the project's virtualenv; pip-audit
 // alone checks the ones it is itself installed with.
-const venvAudit = "pip-audit --path .venv/lib/python*/site-packages"
+const venvAudit = `if ! command -v pip-audit >/dev/null 2>&1; then
+  tools=$(mktemp -d "${TMPDIR:-/tmp}/local-ci.XXXXXX")
+  trap 'rm -rf "$tools"' EXIT
+  python3 -m venv "$tools" && "$tools/bin/pip" install -q pip-audit==2.10.1
+  PATH="$tools/bin:$PATH"
+fi
+pip-audit --path .venv/lib/python*/site-packages`
+
+// goRun runs a Go program from PATH, or builds the version given when the image or
+// the machine does not have it. The build is kept in Go's own cache.
+func goRun(program, module, args string) string {
+	return "if command -v " + program + " >/dev/null 2>&1; then " + program + " " + args + "; else go run " + module + " " + args + "; fi"
+}
+
+// The newest releases on 2026-12-23. A configuration written for golangci-lint 1 is
+// not read by 2, and has no version line.
+const (
+	govulncheck   = "golang.org/x/vuln/cmd/govulncheck@v1.11.0"
+	golangciLint  = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0"
+	golangciLint1 = "github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8"
+)
+
+var golangciV2 = regexp.MustCompile(`(?m)^version:\s*["']?2`)
 
 // ---------- Go ----------
 
@@ -471,13 +491,17 @@ func (goDetector) Detect(t Tree, dir string) (*Package, bool) {
 		Check{Name: "gofmt", Kind: KindFormat, Run: `out=$(gofmt -l .); if [ -n "$out" ]; then echo "$out" | sed 's/$/:1: file is not gofmt-formatted/'; exit 1; fi`, Tiers: pc, Paths: paths},
 		Check{Name: "vet", Kind: KindLint, Run: "go vet ./...", Tiers: pc, Paths: paths})
 	if t.Exists(join(dir, ".golangci.yml")) || t.Exists(join(dir, ".golangci.yaml")) {
+		module := golangciLint1
+		if golangciV2.MatchString(t.Read(join(dir, ".golangci.yml")) + t.Read(join(dir, ".golangci.yaml"))) {
+			module = golangciLint
+		}
 		p.Linters = append(p.Linters, "golangci-lint")
-		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: "golangci-lint run", Tiers: pc, Tool: "golangci-lint", Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: goRun("golangci-lint", module, "run"), Tiers: pc, Network: "registry", Paths: paths})
 	}
 	p.Checks = append(p.Checks,
 		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$LOCAL_CI_OUT/coverage.out\" ./...", Parser: "go-test", Tiers: pp, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "go build ./...", Tiers: pp, Paths: paths},
-		Check{Name: "vulncheck", Kind: KindAudit, Run: "govulncheck ./...", Tool: "govulncheck", Tiers: pp, Network: "registry", Paths: paths})
+		Check{Name: "vulncheck", Kind: KindAudit, Run: goRun("govulncheck", govulncheck, "./..."), Tiers: pp, Network: "registry", Paths: paths})
 	p.BuildCommands = []string{"go build ./..."}
 	for _, line := range strings.Split(mod, "\n") {
 		if f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "replace ")); len(f) >= 3 && f[len(f)-2] == "=>" && strings.HasPrefix(f[len(f)-1], ".") {
@@ -514,6 +538,13 @@ func (goDetector) DetectWorkspace(t Tree, dir string) []Workspace {
 
 // ---------- Rust ----------
 
+// cargoAudit builds cargo-audit once, in cargo's own folder, where nothing has it.
+// A container's /tmp is too small for the build.
+const cargoAudit = `if ! cargo audit --version >/dev/null 2>&1; then
+  CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/local-ci-build" cargo install --quiet --locked cargo-audit@0.23.0
+fi
+cargo audit`
+
 type rustDetector struct{}
 
 func (rustDetector) Name() string { return "rust" }
@@ -545,7 +576,7 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 		Check{Name: "test", Kind: KindTest, Run: "cargo test --workspace", Tiers: pp, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "cargo build --workspace --release", Tiers: pp, Paths: paths})
 	if len(p.Lockfiles) > 0 {
-		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "cargo audit", Tool: "cargo-audit", Tiers: pp, Network: "registry", Paths: []string{"Cargo.lock"}})
+		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: cargoAudit, Tiers: pp, Network: "registry", Paths: []string{"Cargo.lock"}})
 	} else {
 		p.Warnings = append(p.Warnings, "no Cargo.lock: the dependency audit has nothing to read; commit the lockfile")
 	}

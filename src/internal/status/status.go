@@ -1,6 +1,6 @@
 // Package status posts a GitHub commit status for a passing local run, generates
-// the trimmed remote workflow, and estimates hosted-CI cost. It is the only part
-// of local-ci that depends on GitHub.
+// the trimmed remote workflow, estimates hosted-CI cost, and reads the logs of failed
+// GitHub and GitLab jobs. It is the only part of local-ci that depends on either.
 package status
 
 import (
@@ -68,7 +68,7 @@ func Repo(remote, apiURL string) (string, error) {
 	}
 	host := strings.ToLower(m[1])
 	if host != publicHost && host != webHost(apiURL) {
-		return "", fmt.Errorf("origin is on %s, not on %s; for GitHub Enterprise pass --api-url https://%s/api/v3", host, webHost(apiURL), host)
+		return "", fmt.Errorf("origin is on %s, not on %s; for GitHub Enterprise pass --api-url https://%s/api/v3, and for GitLab (remote logs) https://%s/api/v4", host, webHost(apiURL), host, host)
 	}
 	return m[2] + "/" + m[3], nil
 }

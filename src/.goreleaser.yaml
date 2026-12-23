@@ -28,7 +28,12 @@ builds:
     ldflags:
       - -s -w -X github.com/simtabi/local-ci/src/internal/version.Version={{ .Version }}
     goos: [darwin, linux, windows]
-    goarch: [amd64, arm64]
+    goarch: [amd64, arm64, "386", arm]
+    goarm: ["6", "7"]
+    ignore:
+      - {goos: darwin, goarch: "386"}
+      - {goos: darwin, goarch: arm}
+      - {goos: windows, goarch: arm}
 
 universal_binaries:
   - id: local-ci-macos
@@ -39,14 +44,14 @@ archives:
   - id: bare
     ids: [local-ci, local-ci-macos]  # the universal binary is its own id
     formats: [binary]
-    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}'
+    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else if eq .Arch "arm" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}'
   - id: archive
     ids: [local-ci, local-ci-macos]  # the universal binary is its own id
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
-    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else }}{{ .Arch }}{{ end }}'
+    name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else if eq .Arch "arm" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}'
     files:
       - LICENSE
       - README.md
@@ -60,6 +65,26 @@ archives:
         strip_parent: true
       - src: vm/packer/**/*
         dst: share/local-ci/packer
+
+# Linux packages, which are files of the release like the others: no apt, dnf or apk
+# repository serves them.
+nfpms:
+  - id: packages
+    ids: [local-ci]
+    package_name: local-ci
+    formats: [deb, rpm, apk]
+    vendor: Simtabi LLC
+    maintainer: Simtabi LLC <opensource@simtabi.com>
+    homepage: https://opensource.simtabi.com/products/simtabi/local-ci
+    description: Runs a project's CI checks on this machine before anything is pushed.
+    license: MIT
+    bindir: /usr/bin
+    file_name_template: '{{ .ProjectName }}_{{ .Os }}_{{ if eq .Arch "arm" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}'
+    contents:
+      - {src: LICENSE, dst: /usr/share/doc/local-ci/LICENSE}
+      - {src: src/internal/notices/THIRD_PARTY_NOTICES.txt, dst: /usr/share/doc/local-ci/THIRD_PARTY_NOTICES.txt}
+      - {src: src/internal/web/assets/vendor/LICENSES/, dst: /usr/share/doc/local-ci/LICENSES/, type: tree}
+      - {src: vm/packer/, dst: /usr/share/local-ci/packer/, type: tree}
 
 # The source as it was at the tag. GitHub's own archives of a tag are made on request,
 # and their checksums are not promised to stay the same.

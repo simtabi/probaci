@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added to finish the port of probaci and FlowForge
+
+- `docs/migration-parity.md` lists every feature of both tools and where it is now.
+- `runner.unpinned_images: refuse` stops a run whose jobs or services use an image without a digest;
+  `runner.allow_unpinned` names exceptions. `runner.image_signer` asks for a cosign signature by one
+  identity on every image. `runner.registry_mirror` pulls Docker Hub's images from a mirror, and
+  `runner.pids` sets the process limit, 1024 until now. `config migrate` carries these over from
+  `probaci.json` and `flowforge.toml`, and guardrails report a change that loosens them.
+- `remote logs` reads GitLab too, on gitlab.com or a server of your own.
+- The web UI can run every project at once, and `tui` takes several paths.
+- `run --events` writes each event of a run as a line of JSON to stderr.
+- `run --job` takes `*`, so `--job 'gha:ci:*'` runs one workflow. **A named job runs whatever its tier**
+  unless `--tier` is given. It was skipped, and the run passed, when it was not in tier pre-push; a run
+  that leaves a named job out is now a usage error, as is a file where a project belongs.
+- **`doctor` says when a workflow has changed since its jobs were imported**, and which jobs are new, gone
+  or different in their steps or settings. Jobs imported by an earlier version differ too: import them again.
+- An imported job always has GitHub's variables, so a script it starts can read them.
+- **govulncheck, golangci-lint, pip-audit and cargo-audit are fetched when neither the image nor the
+  machine has them.** Their jobs ended in an environment error in the default images. pip-audit now checks
+  the project's virtualenv under uv and Poetry too, not its own. A project that uses flake8 gets a job.
+- pnpm and yarn are fetched when the container image lacks them, as the default Node image does.
+- `run --only-failed` also runs what failed in the last run when it is in another tier. It was left out, and
+  the run could pass.
+- `doctor --strict` exits 4 on a warning.
+- A release has `.deb`, `.rpm` and `.apk` files, and binaries for Linux on 386, armv6 and armv7 and for
+  Windows on 386.
+
 ### Fixed after the second audit of the port
 
 - **A GitHub import lists every key it does not use.** `needs`, `environment`, `permissions`,

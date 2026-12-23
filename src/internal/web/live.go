@@ -53,6 +53,14 @@ type liveRun struct {
 	Lines    []liveLine
 	Dropped  int
 	Err      string
+	Each     []liveProject // of a run over every project; Project and RunID are then empty
+}
+
+// liveProject is one project's part of a run over all of them.
+type liveProject struct {
+	Root, Name, RunID string
+	Status            string // running, or how it ended
+	Err               string
 }
 
 func (r liveRun) Running() bool { return r.Finished.IsZero() }
@@ -67,16 +75,7 @@ type live struct {
 
 // start begins a run, unless one is going on.
 func (l *live) start(ctx context.Context, project string, in app.RunInput) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.run != nil && l.run.Running() {
-		return errBusy
-	}
-	ctx, l.cancel = context.WithCancel(ctx)
-	run := &liveRun{Project: project, Input: in, Started: time.Now()}
-	l.run = run
-	l.notify()
-	l.wg.Go(func() {
+	return l.begin(ctx, &liveRun{Project: project, Input: in, Started: time.Now()}, func(ctx context.Context, run *liveRun) {
 		rep, _, err := app.Run(ctx, in, func(ev runner.Event) { l.observe(run, ev) })
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -90,6 +89,56 @@ func (l *live) start(ctx context.Context, project string, in app.RunInput) error
 		l.cancel()
 		l.notify()
 	})
+}
+
+// startAll begins a run of every project, parallel at a time. Each keeps its own
+// config and record.
+func (l *live) startAll(ctx context.Context, roots []string, in app.RunInput, parallel int) error {
+	names := app.Labels(roots)
+	run := &liveRun{Input: in, Started: time.Now()}
+	for _, root := range roots {
+		run.Each = append(run.Each, liveProject{Root: root, Name: names[root], Status: "pending"})
+	}
+	return l.begin(ctx, run, func(ctx context.Context, run *liveRun) {
+		rep, _ := app.RunMany(ctx, roots, in, parallel, func(root string) func(runner.Event) {
+			return func(ev runner.Event) {
+				if ev.Type == runner.EventPlan {
+					l.mu.Lock()
+					i := slices.IndexFunc(run.Each, func(p liveProject) bool { return p.Root == root })
+					run.Each[i].RunID, run.Each[i].Status = ev.RunID, "running"
+					l.mu.Unlock()
+					ev.RunID = ""
+				}
+				l.observe(run, ev.In(names[root]))
+			}
+		})
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		run.Finished = time.Now()
+		for i, one := range rep.Projects {
+			run.Each[i].Status, run.Each[i].Err = "error", report.Plain(one.Error)
+			if one.Report != nil {
+				run.Each[i].Status, run.Each[i].RunID = one.Report.Status, one.Report.RunID
+			} else {
+				run.Each[i].RunID = "" // there is no record to open
+			}
+		}
+		l.cancel()
+		l.notify()
+	})
+}
+
+// begin makes run the current one and does its work, unless one is going on.
+func (l *live) begin(ctx context.Context, run *liveRun, work func(context.Context, *liveRun)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.run != nil && l.run.Running() {
+		return errBusy
+	}
+	ctx, l.cancel = context.WithCancel(ctx)
+	l.run = run
+	l.notify()
+	l.wg.Go(func() { work(ctx, run) })
 	return nil
 }
 
@@ -141,7 +190,7 @@ func (l *live) get(after int) (liveRun, <-chan struct{}, bool) {
 		return liveRun{}, nil, false
 	}
 	c := *l.run
-	c.Jobs = slices.Clone(c.Jobs)
+	c.Jobs, c.Each = slices.Clone(c.Jobs), slices.Clone(c.Each)
 	skip := min(max(after-c.Dropped, 0), len(c.Lines))
 	c.Lines = slices.Clone(c.Lines[skip:])
 	return c, l.changed, true

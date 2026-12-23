@@ -4,7 +4,7 @@ local-ci is one static Go binary with no runtime dependency.
 
 ## Download
 
-Each release on [GitHub](https://github.com/simtabi/local-ci/releases) carries `local-ci_<os>_<arch>` (`.exe` on Windows) and a `.tar.gz` (`.zip` on Windows) per platform, `local-ci_macos_universal` for Apple Silicon and Intel, and `checksums.txt`. None has been published yet. Check a download before running it:
+Each release on [GitHub](https://github.com/simtabi/local-ci/releases) carries `local-ci_<os>_<arch>` (`.exe` on Windows) and a `.tar.gz` (`.zip` on Windows) per platform, `local-ci_macos_universal` for Apple Silicon and Intel, `.deb`, `.rpm` and `.apk` packages for Linux, and `checksums.txt`. None has been published yet. Check a download before running it:
 
 ```sh
 cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
