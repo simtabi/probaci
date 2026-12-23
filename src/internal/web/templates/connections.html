@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><h1 class="page-title">Connections</h1></div>{{if .Rows}}<div class="col-auto"><a class="btn" href="/runners/connections?ask=1">Ask GitHub now</a></div>{{end}}</div></div></div>
+<div class="page-body"><div class="container-xl">
+{{template "runnertabs" "connections"}}
+{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">Your connections cannot be read</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+<section class="card" aria-label="Connections">
+  {{if .Rows}}<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th scope="col">Connection</th><th scope="col">Serves</th><th scope="col">Token from</th><th scope="col">Pools</th><th scope="col">Works</th></tr></thead>
+    <tbody>{{range .Rows}}<tr><td>{{.Name}}</td><td class="text-nowrap">{{.Place}}</td><td class="text-nowrap"><code>{{.Token}}</code></td><td>{{.Pools}}</td><td>{{if .Problem}}<span class="badge badge-bad">no</span><div class="text-secondary small text-break mt-1">{{.Problem}}</div>{{else if .Asked}}<span class="badge badge-ok">yes</span>{{else}}<span class="text-secondary">not asked</span>{{end}}</td></tr>{{end}}</tbody>
+  </table></div>
+  {{else if not .Err}}<div class="empty"><div class="empty-icon">{{icon "server"}}</div><p class="empty-title">No connection yet</p><p class="empty-subtitle text-secondary">A connection is a private repository, or an organisation, whose jobs may run here.</p></div>{{end}}
+  <div class="card-footer text-secondary">Connections are added and removed in a terminal, where you say where the token is. The token itself is never kept or shown: <code class="text-break">probaci runners connect github OWNER/NAME</code></div>
+</section>
+</div></div>
+{{end}}{{end}}

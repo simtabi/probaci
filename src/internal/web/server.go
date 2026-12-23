@@ -3,7 +3,9 @@
 // and writes the same records as `probaci run`.
 //
 // A browser can choose a project, a tier and jobs from the project's config. It
-// cannot send a command, a path or a setting.
+// cannot send a command, a path or a setting. With ManageRunners it can also pause
+// and resume a pool of runners, change its size within the limit set in the
+// terminal, and describe a new pool of containers.
 package web
 
 import (
@@ -19,7 +21,9 @@ import (
 type Options struct {
 	Projects []string // project roots, each with its own .probaci.yml
 	ReadOnly bool     // show runs, but start and stop nothing
-	Hosts    []string // more names it is reached by, as a proxy's
+	// ManageRunners lets the browser change the pools of this person's own runners.
+	ManageRunners bool
+	Hosts         []string // more names it is reached by, as a proxy's
 }
 
 // Server is the web UI on one listener.
@@ -85,6 +89,19 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /config", s.config)
 	mux.HandleFunc("GET /environment", s.environment)
 	mux.HandleFunc("GET /licenses", s.licenses)
+	mux.HandleFunc("GET /runners", s.runners)
+	mux.HandleFunc("GET /runners/events", s.runnersChanged)
+	mux.HandleFunc("GET /runners/connections", s.connections)
+	mux.HandleFunc("GET /runners/check", s.workflowCheck)
+	mux.HandleFunc("GET /runners/pools/{name}", s.pool)
+	mux.HandleFunc("GET /runners/{name}", s.oneRunner)
+	if s.manages() {
+		mux.HandleFunc("GET /runners/new-pool", s.newPool)
+		mux.HandleFunc("POST /runners/new-pool", s.addPool)
+		mux.HandleFunc("POST /runners/pools/{name}/pause", s.pausePool)
+		mux.HandleFunc("POST /runners/pools/{name}/resume", s.resumePool)
+		mux.HandleFunc("POST /runners/pools/{name}/scale", s.scalePool)
+	}
 	if !s.opts.ReadOnly {
 		// A read-only server does not have these routes, so no mistake in a check can open them.
 		mux.HandleFunc("POST /runs", s.start)

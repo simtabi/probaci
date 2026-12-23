@@ -1,5 +1,6 @@
 // The pages' own script. Every page works without it, apart from live updates.
-// Text is only ever set with textContent, never as HTML.
+// Text is only ever set with textContent. The runners' pages take over one region of
+// the same page as this server drew it anew, where every value is escaped.
 (function () {
   "use strict";
 
@@ -30,6 +31,33 @@
     u.searchParams.set("theme", a.getAttribute("href").slice(7));
     a.href = u.pathname + u.search;
   });
+
+  var region = document.getElementById("runners");
+  var changes = region && region.getAttribute("data-events");
+  if (changes && window.EventSource) {
+    var pending = 0;
+    var redraw = function () {
+      window.clearTimeout(pending);
+      // Not under someone's cursor, and not behind an open question.
+      if (region.contains(document.activeElement) || dialog.classList.contains("show")) {
+        pending = window.setTimeout(redraw, 2000);
+        return;
+      }
+      window.fetch(window.location.href, { credentials: "same-origin" }).then(function (r) {
+        if (!r.ok) { throw new Error(r.status); }
+        return r.text();
+      }).then(function (text) {
+        var fresh = new DOMParser().parseFromString(text, "text/html").getElementById("runners");
+        if (!fresh) { return; }
+        fresh = document.adoptNode(fresh);
+        var said = document.getElementById("runners-said");
+        if (said.textContent !== fresh.getAttribute("data-summary")) { said.textContent = fresh.getAttribute("data-summary"); }
+        region.replaceWith(fresh);
+        region = fresh;
+      }).catch(function () { /* the next change tries again */ });
+    };
+    new EventSource(changes).addEventListener("changed", redraw);
+  }
 
   var log = document.getElementById("log");
   var follow = document.getElementById("follow");

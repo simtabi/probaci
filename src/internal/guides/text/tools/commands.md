@@ -40,6 +40,9 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
 | `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--image`, `--i-understand`, `--dry-run` |
 | `runners up` | start runners when jobs wait, until Ctrl-C; `--pool`, `--once` |
+| `runners status`, `runners doctor` | whether `up` is running and what it last saw; what is missing or broken, and how to fix it |
+| `runners pause <pool>`, `runners resume <pool>` | take no new jobs, and take them again |
+| `runners scale <pool>` | `--min` and `--max` runners; `--max` is also the limit of the web pages |
 | `runners events`, `runners logs <runner>` | what `up` did (`--last`), and what a runner printed |
 | `runners clean` | remove what a killed `up` left; `--dry-run` |
 | `runners list [connection]` | every runner registered there, probaci's and others |

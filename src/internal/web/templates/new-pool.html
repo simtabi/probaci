@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="page-pretitle"><a href="/runners">Runners</a></div><h1 class="page-title">New pool</h1></div></div>
+<div class="page-body"><div class="container-xl">
+{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">The pool was not added</h2><div class="alert-description text-break">{{.Err}}</div></div></div>{{end}}
+{{if not .Connections}}<section class="card" aria-label="New pool"><div class="empty"><p class="empty-title">No connection yet</p><p class="empty-subtitle text-secondary">Add one in a terminal first: <code>probaci runners connect github OWNER/NAME</code></p></div></section>
+{{else}}<form class="card" method="post" action="/runners/new-pool">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="card-body"><div class="row g-3">
+    <div class="col-md-6"><label class="form-label" for="name">Name</label><input class="form-control" id="name" name="name" value="{{.Form.name}}" required maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" aria-describedby="name-hint"><p class="form-hint" id="name-hint">Small letters, digits and dashes.</p></div>
+    <div class="col-md-6"><label class="form-label" for="on">Serves</label><select class="form-select" id="on" name="on">{{range .Connections}}<option value="{{.Name}}"{{if eq .Name $.Data.Form.on}} selected{{end}}>{{.Place}}</option>{{end}}</select></div>
+    <div class="col-12"><label class="form-label" for="labels">Labels</label><input class="form-control" id="labels" name="labels" value="{{.Form.labels}}" autocomplete="off" aria-describedby="labels-hint"><p class="form-hint" id="labels-hint">What a job asks for in <code>runs-on</code>, separated by commas. <code>self-hosted</code> is always one.</p></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="min">Least runners</label><input class="form-control" type="number" id="min" name="min" min="0" value="{{.Form.min}}" required inputmode="numeric"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="max">Most runners</label><input class="form-control" type="number" id="max" name="max" min="1" value="{{.Form.max}}" required inputmode="numeric"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="cpus">Processors each</label><input class="form-control" type="number" id="cpus" name="cpus" min="1" value="{{.Form.cpus}}" required inputmode="numeric"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="memory">Memory each, GB</label><input class="form-control" type="number" id="memory" name="memory" min="1" value="{{.Form.memory}}" required inputmode="numeric"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="minutes">Longest job, minutes</label><input class="form-control" type="number" id="minutes" name="minutes" min="1" value="{{.Form.minutes}}" required inputmode="numeric"></div>
+  </div></div>
+  <div class="card-footer d-flex align-items-center"><span class="text-secondary me-3">Each job gets a new container, with your network but none of your files.</span><button type="submit" class="btn btn-primary ms-auto text-nowrap">Add pool</button></div>
+</form>{{end}}
+</div></div>
+{{end}}{{end}}

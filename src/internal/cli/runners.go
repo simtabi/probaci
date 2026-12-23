@@ -23,7 +23,7 @@ computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersUp(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
 	return c
 }
 
@@ -252,7 +252,11 @@ func runnersPools(g *globals) *cobra.Command {
 				}
 				columns(w, func(w io.Writer) {
 					for _, p := range pools {
-						fmt.Fprintf(w, "%s\t%s\t%s\t%d to %d\t%d cpus, %s, %s\t%s\n", p.Name, p.On, p.Backend, p.Min, p.Max, p.CPUs, p.Memory, p.Timeout, strings.Join(p.Labels, ","))
+						state := "on"
+						if p.Paused {
+							state = "paused"
+						}
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d to %d\t%d cpus, %s, %s\t%s\n", p.Name, p.On, p.Backend, state, p.Min, p.Max, p.CPUs, p.Memory, p.Timeout, strings.Join(p.Labels, ","))
 					}
 				})
 			})

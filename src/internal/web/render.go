@@ -113,6 +113,31 @@ func funcs(assets map[string]asset) template.FuncMap {
 			return s[:min(len(s), 12)]
 		},
 		"badge": badge,
+		"dict": func(k1 string, v1 any, k2 string, v2 any) map[string]any { // for a template that needs two values
+			return map[string]any{k1: v1, k2: v2}
+		},
+		"stage": func(s string) string { // of a runner
+			switch s {
+			case "busy", "starting":
+				return "badge-info"
+			case "idle":
+				return "badge-ok"
+			case "unknown":
+				return "badge-warn"
+			}
+			return "badge-muted"
+		},
+		"happened": func(kind string) string {
+			switch kind {
+			case "problem":
+				return "badge-bad"
+			case "started":
+				return "badge-info"
+			case "ended":
+				return "badge-ok"
+			}
+			return "badge-muted"
+		},
 	}
 }
 
@@ -138,12 +163,13 @@ type view struct {
 	CSRF     string // "" for a browser that is not signed in
 	Version  string
 	ReadOnly bool
+	Manage   bool // the pools of runners can be changed
 	Running  bool
 	Data     any
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, status int, name, nav, title string, data any) {
-	v := view{Title: title, Nav: nav, CSRF: csrfOf(r), Version: version.Version, ReadOnly: s.opts.ReadOnly, Data: data}
+	v := view{Title: title, Nav: nav, CSRF: csrfOf(r), Version: version.Version, ReadOnly: s.opts.ReadOnly, Manage: s.manages(), Data: data}
 	if v.CSRF != "" {
 		run, _, ok := s.live.get(0)
 		v.Running = ok && run.Running()

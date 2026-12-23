@@ -548,3 +548,110 @@ func TestAJobThatArrivesAtTheLastMomentIsNotCutOff(t *testing.T) {
 		t.Errorf("stopped a runner that had just been given a job: %v", alive)
 	}
 }
+
+func TestAPausedPoolFinishesItsJobAndTakesNoOther(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 2")
+	s := w.opened()
+	w.step(s, false)
+	w.runner().Status, w.runner().Busy = "online", true
+	w.waiting = [][]string{{"linux"}}
+	pause := func(on bool) {
+		w.ok(Update(context.Background(), func(s *Setup) error { return s.Pause("fast", on) }))
+	}
+	pause(true)
+	if w.step(s, false); len(w.containers()) != 1 {
+		t.Fatalf("a job was stopped, or another taken: %v", w.containers())
+	}
+	w.runner().Busy = false
+	w.step(s, false) // stops it
+	if w.step(s, false); len(w.containers()) != 0 || len(w.runners) != 0 {
+		t.Error("an idle runner of a paused pool stays")
+	}
+	pause(false)
+	if w.step(s, false); len(w.containers()) != 1 {
+		t.Error("nothing is started after resume")
+	}
+	pause(true)
+	one := w.supervisor()
+	one.Once = true
+	if err := one.Up(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Errorf("--once with a paused pool: %v", err)
+	}
+}
+
+func TestWhatTheSupervisorSawCanBeRead(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 2")
+	if st, err := Last(); err != nil || st.Running() {
+		t.Fatalf("before the first start: %+v %v", st, err)
+	}
+	w.waiting = [][]string{{"linux"}}
+	s := w.supervisor()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Up(ctx, func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) })
+	}()
+	see := func(what string, ok func(Status) bool) Status {
+		t.Helper()
+		var st Status
+		for range 1500 {
+			st, _ = Last()
+			if ok(st) {
+				return st
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s was not written down: %+v", what, st)
+		return st
+	}
+	st := see("the runner", func(st Status) bool { return len(st.Runners) == 1 })
+	if !st.Running() || st.Runners[0].Pool != "fast" || st.Runners[0].Stage != "starting" || st.Waiting["fast"] != 1 || !IsRunner(st.Runners[0].Name) {
+		t.Errorf("%+v", st)
+	}
+	if st.Quiet(w.now.Add(time.Minute)) || !st.Quiet(w.now.Add(time.Hour)) {
+		t.Error("a supervisor that does not look any more is not noticed, or one that does is")
+	}
+	w.mu.Lock()
+	w.runner().Status, w.runner().Busy = "online", true
+	w.mu.Unlock()
+	// A change of the pools is seen long before the next look is due.
+	w.ok(Update(context.Background(), func(s *Setup) error { return s.Pause("fast", true) }))
+	see("busy", func(st Status) bool { return len(st.Runners) == 1 && st.Runners[0].Stage == "busy" })
+	stop()
+	see("draining", func(st Status) bool { return st.Draining && len(st.Runners) == 1 })
+	w.mu.Lock()
+	w.runner().Busy = false
+	w.mu.Unlock()
+	w.ok(<-done)
+	if st, _ := Last(); st.Running() || !st.Ended || len(st.Runners) != 0 {
+		t.Errorf("after the end: %+v", st)
+	}
+}
+
+func TestWhyAPoolFailsIsWrittenDownAndForgotten(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.opened()
+	s.seen = &Status{PID: os.Getpid()}
+	w.ok(os.WriteFile(filepath.Join(w.dir, "refuse"), nil, 0o600))
+	w.step(s, false)
+	if st, _ := Last(); !strings.Contains(st.Problems["fast"], "no space left") {
+		t.Errorf("%+v", st)
+	}
+	w.ok(os.Remove(filepath.Join(w.dir, "refuse")))
+	w.now = w.now.Add(time.Hour)
+	w.step(s, false)
+	if st, _ := Last(); len(st.Problems) != 0 {
+		t.Errorf("the failure stays after it worked: %+v", st)
+	}
+	w.down = true
+	w.step(s, false)
+	if st, _ := Last(); st.Unread["widgets"] == "" || st.Problems["fast"] != "" {
+		t.Errorf("%+v", st)
+	}
+	w.down = false
+	w.step(s, false)
+	if st, _ := Last(); len(st.Unread) != 0 {
+		t.Errorf("%+v", st)
+	}
+}

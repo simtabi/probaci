@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,5 +91,72 @@ func TestRunnersUpWithoutAPool(t *testing.T) {
 	}
 	if out, code = pbc(t, dir, "runners", "clean", "--dry-run", "--json"); code != 0 || oneJSON(t, out)["left"] != 0.0 {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+func TestPoolsArePausedAndResizedFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: fast, on: widgets, backend: container, labels: [self-hosted], min: 0, max: 1, limit: 2, cpus: 1, memory: 2g, timeout: 30m}\n"})
+	pool := func(args ...string) map[string]any {
+		t.Helper()
+		out, code := pbc(t, dir, append([]string{"runners"}, append(args, "--json")...)...)
+		if code != 0 {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+		return oneJSON(t, out)["pool"].(map[string]any)
+	}
+	if pool("pause", "fast")["paused"] != true || pool("resume", "fast")["paused"] != false {
+		t.Error("not paused, or not resumed")
+	}
+	if p := pool("scale", "fast", "--min", "1"); p["min"] != 1.0 || p["max"] != 1.0 || p["limit"] != 2.0 {
+		t.Errorf("--min alone changed more: %v", p)
+	}
+	if p := pool("scale", "fast", "--max", "2"); p["min"] != 1.0 || p["max"] != 2.0 || p["limit"] != nil {
+		t.Errorf("%v", p)
+	}
+	for _, args := range [][]string{{"scale", "fast"}, {"scale", "fast", "--max", "0"}, {"scale", "other", "--max", "1"}, {"pause", "other"}} {
+		if out, code := pbc(t, dir, append([]string{"runners"}, args...)...); code != 2 {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if out, code := pbc(t, dir, "runners", "status", "--json"); code != 0 || oneJSON(t, out)["running"] != false {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
+func TestRunnersDoctorNamesEveryFault(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{"bin/docker": "#!/bin/sh\necho no daemon here\nexit 1\n", "bin/docker.bat": "@echo no daemon here\r\n@exit /b 1\r\n"})
+	if err := os.Chmod(filepath.Join(dir, "bin", "docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	secret := testutil.Hex(t, 20)
+	t.Setenv("PBC_TEST_RUNNERS", secret)
+	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, api: 'https://127.0.0.1:1/api/v3', token: 'env:PBC_TEST_RUNNERS'}\npools:\n" +
+		"  - {name: fast, on: widgets, backend: container, labels: [self-hosted], min: 0, max: 1, cpus: 1, memory: 2g, timeout: 30m, paused: true}\n" +
+		"  - {name: big, on: widgets, backend: vm, labels: [self-hosted], min: 0, max: 1, cpus: 1, memory: 2g, timeout: 30m}\n"})
+	out, code := pbc(t, dir, "runners", "doctor", "--json")
+	got := map[string]string{}
+	for _, c := range oneJSON(t, out)["checks"].([]any) {
+		c := c.(map[string]any)
+		got[c["name"].(string)] = c["status"].(string)
+		if c["fix"] == nil {
+			t.Errorf("%v has no fix", c)
+		}
+	}
+	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "fail", "supervisor": "warn"}
+	if code != 4 || !maps.Equal(got, want) || strings.Contains(out, secret) || !strings.Contains(out, "no daemon here") {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
+func TestManagingRunnersNeedsAPrivateServer(t *testing.T) {
+	for _, with := range []string{"--read-only", "--allow-remote"} {
+		if out, code := pbc(t, t.TempDir(), "serve", "--manage-runners", with, "--no-open", "--port", "70000", "--json"); code != 2 || !strings.Contains(out, "--manage-runners") {
+			t.Errorf("%s: %d %s", with, code, out)
+		}
 	}
 }

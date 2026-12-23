@@ -8,6 +8,7 @@ package fleet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,6 +57,8 @@ type Pool struct {
 	Memory  string   `yaml:"memory" json:"memory"`
 	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
 	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
+	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
+	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
 }
 
 // Setup is the file.
@@ -199,6 +202,8 @@ func (p Pool) check() error {
 		return fmt.Errorf("%s: jobs can run in vm, container or host, not %q", p.Name, p.Backend)
 	case p.Max < 1 || p.Min < 0 || p.Min > p.Max:
 		return fmt.Errorf("%s: from %d to %d runners is not possible; the most is at least 1 and the least is not above it", p.Name, p.Min, p.Max)
+	case p.Limit != 0 && p.Max > p.Limit:
+		return fmt.Errorf("%s: %d runners are more than the limit of %d set in the terminal", p.Name, p.Max, p.Limit)
 	case p.CPUs < 1 || p.Max > runtime.NumCPU()/p.CPUs:
 		return fmt.Errorf("%s: %d runners of %d processors do not fit in the %d of this computer", p.Name, p.Max, p.CPUs, runtime.NumCPU())
 	case !memoryRe.MatchString(p.Memory):
@@ -272,6 +277,54 @@ func (s *Setup) RemovePool(name string) error {
 		return fmt.Errorf("there is no pool %q", name)
 	}
 	return nil
+}
+
+// Pool finds one by name.
+func (s *Setup) Pool(name string) (Pool, bool) {
+	i := slices.IndexFunc(s.Pools, func(p Pool) bool { return p.Name == name })
+	if i < 0 {
+		return Pool{}, false
+	}
+	return s.Pools[i], true
+}
+
+func (s *Setup) change(name string, f func(*Pool)) error {
+	i := slices.IndexFunc(s.Pools, func(p Pool) bool { return p.Name == name })
+	if i < 0 {
+		return fmt.Errorf("there is no pool %q", name)
+	}
+	f(&s.Pools[i])
+	return s.check()
+}
+
+// Pause stops a pool from taking jobs, or lets it take them again. A running job goes on.
+func (s *Setup) Pause(name string, paused bool) error {
+	return s.change(name, func(p *Pool) { p.Paused = paused })
+}
+
+// Scale sets how many runners a pool has, and in the terminal also how many the browser
+// may set.
+func (s *Setup) Scale(name string, least, most int) error {
+	return s.change(name, func(p *Pool) { p.Min, p.Max, p.Limit = least, most, 0 })
+}
+
+// ScaleWithin sets the numbers without going over what the terminal allowed.
+func (s *Setup) ScaleWithin(name string, least, most int) error {
+	return s.change(name, func(p *Pool) { p.Limit, p.Min, p.Max = p.Most(), least, most })
+}
+
+// Most is how many runners the terminal allowed.
+func (p Pool) Most() int { return cmp.Or(p.Limit, p.Max) }
+
+// Obstacle says why probaci runners up cannot serve a pool, or "".
+func (s *Setup) Obstacle(p Pool) string {
+	if p.Backend != "container" {
+		return fmt.Sprintf("it runs jobs in %s, which probaci cannot start yet; use a pool with --backend container", p.Backend)
+	}
+	if c, _ := s.Connection(p.On); c.Org != "" && p.Min == 0 {
+		return "it serves an organisation, where probaci cannot see which jobs wait; its least number of runners has to be 1 or more (--min 1)"
+	}
+	return ""
 }
 
 // Secret reads the connection's token from where it is kept.

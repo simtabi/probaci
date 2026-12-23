@@ -1,0 +1,24 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="page-pretitle"><a href="/runners">Runners</a></div><h1 class="page-title text-break">{{.Name}}</h1></div></div>
+<div class="page-body"><div class="container-xl">
+<div class="visually-hidden" role="status" id="runners-said"></div>
+<div id="runners"{{if .Seen}} data-events="/runners/events"{{end}} data-summary="{{.Summary}}" class="row row-cards">
+  <div class="col-lg-4">
+    <section class="card mb-3" aria-labelledby="now">
+      <div class="card-header"><h2 class="card-title" id="now">Now</h2></div>
+      <div class="card-body">{{with .Seen}}<span class="badge {{stage .Stage}}">{{.Stage}}</span> in pool <a href="/runners/pools/{{.Pool}}">{{.Pool}}</a>, started {{stamp .Started}}{{else}}<span class="badge badge-muted">ended</span>{{end}}</div>
+    </section>
+    <section class="card" aria-labelledby="events">
+      <div class="card-header"><h2 class="card-title" id="events">What happened</h2></div>
+      {{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing was noted.</div>{{end}}
+    </section>
+  </div>
+  <div class="col-lg-8"><section class="card" aria-labelledby="output">
+    <div class="card-header"><h2 class="card-title" id="output">Log</h2></div>
+    {{if .Log}}{{if .Cut}}<p class="text-secondary small px-3 pt-2 mb-0">Only the end is shown. <code>probaci runners logs {{.Name}}</code> prints all of it.</p>{{end}}
+    <pre class="log mb-0" tabindex="0" aria-label="Log of {{.Name}}">{{.Log}}</pre>
+    {{else}}<div class="card-body text-secondary">{{if .Seen}}The log is kept here when the runner ends. Until then a terminal shows it: <code class="text-break">probaci runners logs {{.Name}}</code>{{else}}No log was kept.{{end}}</div>{{end}}
+  </section></div>
+</div>
+</div></div>
+{{end}}{{end}}

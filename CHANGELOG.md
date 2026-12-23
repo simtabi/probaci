@@ -21,6 +21,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `--once` takes one job and ends; Ctrl-C waits for running jobs. A container gets no folder of the computer, no
   runtime socket and no added rights. A supervisor that was killed is picked up by the next one. Pools of VMs, and
   jobs directly on the computer, cannot be started yet.
+- The web UI has *Runners* pages: pools and their state, each runner and its log, what happened, the connections and
+  the workflow check, which follow `runners up` as it works. `serve --manage-runners` lets them pause, resume and
+  resize a pool within the limit of the terminal, and add a pool of containers; without it they change nothing.
+- `runners pause`, `resume` and `scale` change a pool while `up` runs. `runners status` shows what `up` last saw, and
+  `runners doctor` checks everything the runners need.
 - `runners events` and `runners logs` show what happened; `runners clean` removes what a killed `up` left.
 - `runners connect`, `connections`, `disconnect`, `pool add`, `pool remove`, `pools` and `list` keep the GitHub
   repositories and organisations your own runners serve, and show the runners registered there. Only where a

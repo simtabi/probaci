@@ -201,3 +201,21 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestTheBrowserCannotGoOverTheLimitOfTheTerminal(t *testing.T) {
+	s := &fleet.Setup{Connections: []fleet.Connection{{Name: "w", Platform: "github", Repo: "a/b", Token: "gh"}}}
+	must(t, s.AddPool(fleet.Pool{Name: "p", On: "w", Backend: "container", Max: 2, CPUs: 1}))
+	runners := func() [3]int { return [3]int{s.Pools[0].Min, s.Pools[0].Max, s.Pools[0].Most()} }
+	must(t, s.ScaleWithin("p", 0, 1))
+	if runners() != [3]int{0, 1, 2} {
+		t.Fatalf("%v", runners())
+	}
+	must(t, s.ScaleWithin("p", 1, 2)) // back to what was allowed
+	if s.ScaleWithin("p", 0, 3) == nil {
+		t.Error("more than the terminal allowed")
+	}
+	must(t, s.Scale("p", 0, 1)) // the terminal lowers it for both
+	if s.ScaleWithin("p", 0, 2) == nil || s.Pause("other", true) == nil {
+		t.Error("an old limit, or a pool that is not there, was taken")
+	}
+}

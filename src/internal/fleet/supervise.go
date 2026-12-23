@@ -69,9 +69,11 @@ type Supervisor struct {
 	failures map[string]int
 	said     map[string]string // the last problem, by connection or pool
 	images   map[string]bool
-	halted   map[string]bool // stopped by us, so how it ended says nothing
-	once     string          // the one runner of Once
-	refused  error           // why Once could not start it
+	halted   map[string]bool   // stopped by us, so how it ended says nothing
+	once     string            // the one runner of Once
+	refused  error             // why Once could not start it
+	seen     *Status           // what this look saw, for the pages; nil outside Up
+	why      map[string]string // the last failure, by pool
 }
 
 // machine is one container of ours.
@@ -93,6 +95,9 @@ func Dir() (string, error) {
 }
 
 var runnerRe = regexp.MustCompile(`^probaci-([a-z0-9][a-z0-9-]{0,30})-([0-9a-f]{8})-[0-9a-f]{6}$`)
+
+// IsRunner reports whether name is one probaci could have given a runner.
+func IsRunner(name string) bool { return runnerRe.MatchString(name) }
 
 // open takes the lock that lets one supervisor of this user run at a time.
 func (s *Supervisor) open(ctx context.Context) (*store.Lock, error) {
@@ -118,7 +123,7 @@ func (s *Supervisor) open(ctx context.Context) (*store.Lock, error) {
 	}
 	s.clients, s.busy, s.quiet = map[string]GitHub{}, map[string]time.Time{}, map[string]time.Time{}
 	s.failures, s.said, s.images = map[string]int{}, map[string]string{}, map[string]bool{}
-	s.halted = map[string]bool{}
+	s.halted, s.why = map[string]bool{}, map[string]string{}
 	return lock, nil
 }
 
@@ -148,11 +153,15 @@ func (s *Supervisor) pools(setup *Setup) ([]Pool, error) {
 		if s.Only != "" && p.Name != s.Only {
 			continue
 		}
-		if p.Backend != "container" {
-			return nil, exitcode.New(exitcode.Usage, "pool %s runs jobs in %s, which probaci cannot start yet; add a pool with --backend container, or choose one with --pool", p.Name, p.Backend)
+		needs := p
+		if s.Once { // it starts one whatever waits
+			needs.Min = max(p.Min, 1)
 		}
-		if c, _ := setup.Connection(p.On); c.Org != "" && p.Min == 0 && !s.Once {
-			return nil, exitcode.New(exitcode.Usage, "pool %s serves an organisation, where probaci cannot see which jobs wait; give it --min 1 or more", p.Name)
+		if why := setup.Obstacle(needs); why != "" {
+			return nil, exitcode.New(exitcode.Usage, "pool %s cannot be served: %s; --pool serves another alone", p.Name, why)
+		}
+		if s.Once && p.Paused {
+			return nil, exitcode.New(exitcode.Usage, "pool %s is paused; probaci runners resume %s lets it take jobs", p.Name, p.Name)
 		}
 		out = append(out, p)
 	}
@@ -188,6 +197,11 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 			return err
 		}
 	}
+	s.seen = &Status{Started: s.Now().UTC().Format(time.RFC3339), PID: os.Getpid(), Only: s.Only}
+	defer func() {
+		s.seen.Ended = true
+		s.publish()
+	}()
 	s.say("up", "", "", fmt.Sprintf("serving %d pool(s); press Ctrl-C to stop", len(pools)))
 	for ctx.Err() == nil {
 		// Not ctx: a signal must not cut a registration off half way.
@@ -206,9 +220,10 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 		if s.Once && s.once != "" {
 			wait = drainPoll
 		}
-		pause(ctx, wait)
+		s.rest(ctx, wait)
 	}
 	s.say("stopped", "", "", "taking no more jobs; press Ctrl-C again to leave running jobs to the next probaci runners up")
+	s.seen.Draining = true
 	last, stop := hurry()
 	defer stop()
 	for {
@@ -241,6 +256,22 @@ func (s *Supervisor) Clean(ctx context.Context) (left int, err error) {
 	return len(alive), err
 }
 
+// rest waits for d, or until someone changes the pools.
+func (s *Supervisor) rest(ctx context.Context, d time.Duration) {
+	file, _ := File()
+	changed := func() time.Time {
+		fi, err := os.Stat(file)
+		if err != nil {
+			return time.Time{}
+		}
+		return fi.ModTime()
+	}
+	before := changed()
+	for end := time.Now().Add(d); ctx.Err() == nil && time.Now().Before(end) && changed().Equal(before); {
+		pause(ctx, time.Second)
+	}
+}
+
 func pause(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
@@ -260,6 +291,10 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 	}
 	var alive []machine
 	seen := map[string]bool{}
+	stage := map[string]string{}
+	if s.seen != nil {
+		s.seen.Waiting, s.seen.Problems, s.seen.Unread = map[string]int{}, map[string]string{}, map[string]string{}
+	}
 	for _, c := range setup.Connections {
 		seen[c.Name] = true
 		here := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return m.on != c.Name })
@@ -269,10 +304,13 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		if len(here) == 0 && len(pools) == 0 {
 			continue
 		}
-		kept, err := s.place(ctx, c, pools, here, drain)
+		kept, err := s.place(ctx, c, pools, here, drain, stage)
 		alive = append(alive, kept...)
 		if err != nil {
 			delete(s.clients, c.Name) // the token may have been replaced
+			if s.seen != nil {
+				s.seen.Unread[c.Name] = clean(err.Error())
+			}
 			s.problem(c.Name, err)
 			continue
 		}
@@ -286,11 +324,21 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 			}
 		}
 	}
+	if s.seen != nil {
+		s.seen.Runners = []Seen{}
+		for _, m := range alive {
+			s.seen.Runners = append(s.seen.Runners, Seen{Name: m.name, Pool: m.pool, On: m.on, Stage: cmp.Or(stage[m.name], "unknown"), Started: m.started.UTC().Format(time.RFC3339)})
+		}
+		for pool, why := range s.why {
+			s.seen.Problems[pool] = why
+		}
+		s.publish()
+	}
 	return alive, nil
 }
 
-// place looks after the runners of one connection.
-func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here []machine, drain bool) ([]machine, error) {
+// place looks after the runners of one connection, and notes the stage of each.
+func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here []machine, drain bool, stage map[string]string) ([]machine, error) {
 	alive := slices.DeleteFunc(slices.Clone(here), func(m machine) bool { return !m.alive })
 	g, ok := s.clients[c.Name]
 	if !ok {
@@ -338,6 +386,7 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 		switch {
 		case known && r.Busy:
 			working[m.pool]++
+			stage[m.name] = "busy"
 			if s.busy[m.name].IsZero() {
 				s.busy[m.name] = s.Now()
 			}
@@ -347,11 +396,13 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 			}
 			if longest, _ := time.ParseDuration(pools[i].Timeout); s.Now().Sub(s.busy[m.name]) > longest {
 				s.say("stopped", m.pool, m.name, "its job took longer than "+pools[i].Timeout)
+				stage[m.name] = "stopping"
 				if err := s.halt(ctx, m); err != nil {
 					return alive, err
 				}
 			}
 		case !known && s.Now().Sub(m.started) > settle:
+			stage[m.name] = "stopping"
 			// Its job is over, or someone removed it at GitHub: it will get no other.
 			if !s.Dry {
 				if err := s.halt(ctx, m); err != nil {
@@ -361,6 +412,9 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 			s.say("stopped", m.pool, m.name, "GitHub no longer knows it")
 		default:
 			idle[m.pool] = append(idle[m.pool], m)
+			if stage[m.name] = "starting"; r.Status == "online" {
+				stage[m.name] = "idle"
+			}
 		}
 	}
 	retire := func(m machine, why string) error {
@@ -374,10 +428,14 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 			return err
 		}
 		s.say("stopped", m.pool, m.name, why)
+		stage[m.name] = "stopping"
 		return s.halt(ctx, m)
 	}
+	paused := func(name string) bool {
+		return slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name && p.Paused })
+	}
 	for name, ms := range idle {
-		if drain || !slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name }) && s.Only == "" {
+		if drain || paused(name) || !slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name }) && s.Only == "" {
 			for _, m := range ms {
 				if err := retire(m, "it had no job"); err != nil {
 					return alive, err
@@ -389,6 +447,9 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 		return alive, nil
 	}
 	for _, p := range pools {
+		if p.Paused {
+			continue
+		}
 		waiting := 0
 		if s.Once {
 			if s.once != "" {
@@ -401,6 +462,9 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 			if waiting, err = g.Waiting(ctx, c, p.Labels); err != nil {
 				return alive, err
 			}
+		}
+		if s.seen != nil {
+			s.seen.Waiting[p.Name] = waiting
 		}
 		want := min(max(p.Min, waiting), p.Max-working[p.Name])
 		for _, m := range idle[p.Name][min(len(idle[p.Name]), max(want, 0)):] {
@@ -421,6 +485,8 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 				break
 			}
 			alive = append(alive, m)
+			stage[m.name] = "starting"
+			delete(s.why, p.Name)
 			if s.Once {
 				s.once = m.name
 				break
@@ -591,6 +657,7 @@ func (s *Supervisor) failed(pool string, err error) {
 	wait := min(poll<<min(s.failures[pool], 8), longestWait)
 	s.failures[pool]++
 	s.quiet[pool] = s.Now().Add(wait)
+	s.why[pool] = clean(err.Error())
 	s.say("problem", pool, "", fmt.Sprintf("%v; trying again in %s", err, wait))
 }
 

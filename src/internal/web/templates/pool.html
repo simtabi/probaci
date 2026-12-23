@@ -1,0 +1,39 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><div class="page-pretitle"><a href="/runners">Runners</a></div><h1 class="page-title">{{.Name}}</h1></div>{{if $.Manage}}<div class="col-auto">{{template "pausebutton" dict "Pool" .Row "CSRF" $.CSRF}}</div>{{end}}</div></div></div>
+<div class="page-body"><div class="container-xl">
+<div class="visually-hidden" role="status" id="runners-said"></div>
+<div class="row row-cards">
+  <div class="col-lg-8" id="runners" data-events="/runners/events" data-summary="{{.Summary}}">
+    <section class="card mb-3" aria-labelledby="now">
+      <div class="card-header"><h2 class="card-title" id="now">Now</h2></div>
+      <div class="card-body"><dl class="datagrid mb-0">
+        <div class="datagrid-item"><dt class="datagrid-title">State</dt><dd class="datagrid-content"><span class="badge {{.Class}}">{{.State}}</span></dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Running</dt><dd class="datagrid-content">{{.Here}} of {{.Max}}, at least {{.Min}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Serves</dt><dd class="datagrid-content text-break">{{.Place}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Runs in</dt><dd class="datagrid-content">{{if eq .Backend "container"}}a new container for each job{{else}}{{.Backend}}{{end}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Labels</dt><dd class="datagrid-content text-break">{{.Labels}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Each runner</dt><dd class="datagrid-content">{{.CPUs}} processors, {{.Memory}} memory</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Longest job</dt><dd class="datagrid-content">{{.Timeout}}</dd></div>
+      </dl>{{if .Why}}<p class="text-break mt-3 mb-0">{{.Why}}</p>{{end}}</div>
+    </section>
+    <section class="card" aria-labelledby="every">
+      <div class="card-header"><h2 class="card-title" id="every">Runners now</h2></div>
+      {{if .Runners}}{{template "runners" .Runners}}{{else}}<div class="card-body text-secondary">None.</div>{{end}}
+    </section>
+  </div>
+  <div class="col-lg-4"><section class="card" aria-labelledby="size">
+    <div class="card-header"><h2 class="card-title" id="size">Size</h2></div>
+    <div class="card-body">{{if $.Manage}}<form method="post" action="/runners/pools/{{.Name}}/scale">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <div class="row g-2"><div class="col-6"><label class="form-label" for="min">Least</label><input id="min" class="form-control" type="number" name="min" min="0" max="{{.Most}}" value="{{.Min}}" required inputmode="numeric" aria-describedby="limit"></div><div class="col-6"><label class="form-label" for="max">Most</label><input id="max" class="form-control" type="number" name="max" min="1" max="{{.Most}}" value="{{.Max}}" required inputmode="numeric" aria-describedby="limit"></div></div>
+      <p class="form-hint mt-2" id="limit">Up to {{.Most}} from here. <code class="text-break">probaci runners scale {{.Name}} --max N</code> changes that limit.</p>
+      <button class="btn btn-primary w-100" type="submit">Save size</button>
+    </form>{{else}}<p class="text-secondary mb-2">Change it in a terminal:</p><code class="text-break">probaci runners scale {{.Name}} --min {{.Min}} --max {{.Max}}</code>{{if not $.ReadOnly}}<p class="text-secondary mt-3 mb-0"><code>probaci serve --manage-runners</code> allows it here.</p>{{end}}{{end}}</div>
+  </section></div>
+  <div class="col-12"><section class="card" aria-labelledby="use">
+    <div class="card-header"><h2 class="card-title" id="use">Use it in a workflow</h2></div>
+    <div class="card-body"><p class="text-secondary">The <code>if</code> line keeps pull requests from forks away from this computer.</p><pre class="mb-0" tabindex="0" aria-label="Workflow"><code>{{.Snippet}}</code></pre></div>
+  </section></div>
+</div>
+</div></div>
+{{end}}{{end}}

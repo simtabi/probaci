@@ -1,0 +1,43 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><h1 class="page-title">Runners</h1></div>{{if and $.Manage .Connections}}<div class="col-auto"><a class="btn btn-primary" href="/runners/new-pool">{{icon "plus"}}New pool</a></div>{{end}}</div></div></div>
+<div class="page-body"><div class="container-xl">
+{{template "runnertabs" "all"}}
+<div class="visually-hidden" role="status" id="runners-said"></div>
+<div id="runners" data-events="/runners/events" data-summary="{{.Summary}}">
+{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">Your runners cannot be read</h2><div class="alert-description">{{.Err}}</div></div></div>
+{{else if not .Connections}}
+<section class="card" aria-label="Runners"><div class="empty"><div class="empty-icon">{{icon "server"}}</div><p class="empty-title">No connection yet</p><p class="empty-subtitle text-secondary">Your own runners do GitHub Actions jobs on this computer. Name a private repository in a terminal, because only there can you say where its token is:</p><div class="empty-action"><code>probaci runners connect github OWNER/NAME</code></div></div></section>
+{{else}}
+{{if .Quiet}}<div class="alert alert-warning" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">Nothing new since {{stamp .Last.Time}}</h2><div class="alert-description"><code>probaci runners up</code> is running but has not looked for minutes. Read its terminal.</div></div></div>{{end}}
+{{if .Left}}<div class="alert alert-warning" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">Runners may be left from last time</h2><div class="alert-description">Start <code>probaci runners up</code> to go on with them, or run <code>probaci runners clean</code> to remove the idle ones.</div></div></div>{{end}}
+{{if and .Pools (not .Up)}}<div class="alert alert-info" role="note"><div class="alert-icon">{{icon "server"}}</div><div><h2 class="alert-heading h4">No runner is started now</h2><div class="alert-description">Run <code>probaci runners up</code> in a terminal, and leave it open.</div></div></div>{{end}}
+<div class="row row-cards">
+  <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Supervisor</div><div class="h1 mb-1">{{if not .Up}}<span class="badge badge-muted">not running</span>{{else if .Last.Draining}}<span class="badge badge-warn">draining</span>{{else}}<span class="badge badge-ok">running</span>{{end}}</div><div class="text-secondary">{{if .Up}}since {{stamp .Last.Started}}{{else}}no job is taken{{end}}</div></div></div></div>
+  <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Runners</div><div class="h1 mb-1">{{len .Last.Runners}}</div><div class="text-secondary">{{.Busy}} busy</div></div></div></div>
+  <div class="col-sm-4"><div class="card"><div class="card-body"><div class="subheader">Pools</div><div class="h1 mb-1">{{len .Pools}}</div><div class="text-secondary">for {{.Connections}} connection{{if gt .Connections 1}}s{{end}}</div></div></div></div>
+  <div class="col-12"><section class="card" aria-labelledby="pools">
+    <div class="card-header"><h2 class="card-title" id="pools">Pools</h2></div>
+    {{if .Pools}}<div class="table-responsive"><table class="table table-vcenter card-table">
+      <thead><tr><th scope="col">Pool</th><th scope="col">Running</th><th scope="col">Waiting jobs</th><th scope="col">State</th>{{if $.Manage}}<th scope="col"><span class="visually-hidden">Change</span></th>{{end}}</tr></thead>
+      <tbody>{{range .Pools}}<tr>
+        <td><a href="/runners/pools/{{.Name}}">{{.Name}}</a><div class="text-secondary small text-nowrap">{{.Place}}</div></td>
+        <td class="text-nowrap">{{.Here}} of {{.Max}}</td><td>{{if $.Data.Up}}{{.Waiting}}{{end}}</td>
+        <td><span class="badge {{.Class}}">{{.State}}</span>{{if .Why}}<div class="text-secondary small text-break mt-1">{{.Why}}</div>{{end}}</td>
+        {{if $.Manage}}<td class="text-end">{{template "pausebutton" dict "Pool" . "CSRF" $.CSRF}}</td>{{end}}
+      </tr>{{end}}</tbody>
+    </table></div>
+    {{else}}<div class="empty"><p class="empty-title">No pool yet</p><p class="empty-subtitle text-secondary">A pool says which jobs run here and how many at once.</p><div class="empty-action">{{if $.Manage}}<a class="btn btn-primary" href="/runners/new-pool">New pool</a>{{else}}<code>probaci runners pool add NAME --on CONNECTION --backend container</code>{{end}}</div></div>{{end}}
+  </section></div>
+  <div class="col-lg-7"><section class="card" aria-labelledby="every">
+    <div class="card-header"><h2 class="card-title" id="every">Runners now</h2></div>
+    {{if .Last.Runners}}{{template "runners" .Last.Runners}}{{else}}<div class="card-body text-secondary">None. One is started when a job waits.</div>{{end}}
+  </section></div>
+  <div class="col-lg-5"><section class="card" aria-labelledby="events">
+    <div class="card-header"><h2 class="card-title" id="events">What happened</h2></div>
+    {{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing yet.</div>{{end}}
+  </section></div>
+</div>
+{{end}}
+</div>
+</div></div>
+{{end}}{{end}}

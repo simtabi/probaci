@@ -22,7 +22,7 @@ import (
 func cmdServe(g *globals) *cobra.Command {
 	var addr string
 	var port int
-	var noOpen, readOnly, remote bool
+	var noOpen, readOnly, remote, manage bool
 	var hosts []string
 	c := &cobra.Command{
 		Use:     "serve [path...]",
@@ -69,6 +69,9 @@ JSON document and then serves.`,
 			if len(hosts) > 0 && !remote {
 				return exitcode.New(exitcode.Usage, "--allow-host needs --allow-remote")
 			}
+			if manage && (readOnly || remote) {
+				return exitcode.New(exitcode.Usage, "--manage-runners does not go with --read-only or --allow-remote")
+			}
 			if port < 0 || port > 65535 {
 				return exitcode.New(exitcode.Usage, "the port must be from 0 to 65535")
 			}
@@ -80,7 +83,7 @@ JSON document and then serves.`,
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
-			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly, Hosts: hosts})
+			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly, ManageRunners: manage, Hosts: hosts})
 			if err != nil {
 				ln.Close()
 				return err
@@ -112,6 +115,7 @@ JSON document and then serves.`,
 	c.Flags().BoolVar(&remote, "allow-remote", false, "accept an --addr that other machines can reach (no encryption)")
 	c.Flags().StringArrayVar(&hosts, "allow-host", nil, "with --allow-remote, another name the server is reached by, as a proxy's; repeat for more")
 	c.Flags().BoolVar(&readOnly, "read-only", false, "show runs, but do not start or stop anything")
+	c.Flags().BoolVar(&manage, "manage-runners", false, "let the pages pause, resize and add pools of your own runners")
 	return c
 }
 

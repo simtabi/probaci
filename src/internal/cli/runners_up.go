@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -164,4 +166,107 @@ a job. probaci runners up does the same when it starts.`,
 	}
 	c.Flags().BoolVar(&dry, "dry-run", false, "say what would be removed")
 	return c
+}
+
+// changePool changes one pool and shows what became of it.
+func changePool(g *globals, c *cobra.Command, name, done string, change func(*fleet.Setup) error) error {
+	if err := fleet.Update(c.Context(), change); err != nil {
+		return err
+	}
+	s, err := fleet.Load()
+	if err != nil {
+		return err
+	}
+	p, _ := s.Pool(name)
+	return printer(g).Emit(map[string]any{"pool": p}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s: %s (%d to %d runners)\n", name, done, p.Min, p.Max)
+	})
+}
+
+func runnersPause(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "pause <pool>", Short: "Let a pool take no new jobs; running ones go on",
+		Example: "  probaci runners pause fast",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			return changePool(g, c, args[0], "paused; it takes no new jobs", func(s *fleet.Setup) error { return s.Pause(args[0], true) })
+		},
+	}
+}
+
+func runnersResume(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "resume <pool>", Short: "Let a paused pool take jobs again",
+		Example: "  probaci runners resume fast",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			return changePool(g, c, args[0], "takes jobs again", func(s *fleet.Setup) error { return s.Pause(args[0], false) })
+		},
+	}
+}
+
+func runnersScale(g *globals) *cobra.Command {
+	var least, most int
+	c := &cobra.Command{
+		Use: "scale <pool>", Short: "Change how many runners a pool has",
+		Long: `scale sets the least and the most runners of a pool. The most is also the limit for the
+browser, which can set less but not more.`,
+		Example: "  probaci runners scale fast --min 1 --max 3",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cc *cobra.Command, args []string) error {
+			if !cc.Flags().Changed("min") && !cc.Flags().Changed("max") {
+				return exitcode.New(exitcode.Usage, "say --min, --max or both")
+			}
+			return changePool(g, cc, args[0], "resized", func(s *fleet.Setup) error {
+				p, _ := s.Pool(args[0])
+				if !cc.Flags().Changed("min") {
+					least = p.Min
+				}
+				if !cc.Flags().Changed("max") { // the limit stays too
+					return s.ScaleWithin(args[0], least, p.Max)
+				}
+				return s.Scale(args[0], least, most)
+			})
+		},
+	}
+	c.Flags().IntVar(&least, "min", 0, "how many wait for work (default: as now)")
+	c.Flags().IntVar(&most, "max", 0, "how many run at once (default: as now)")
+	return c
+}
+
+func runnersStatus(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "status", Short: "Show whether probaci runners up is running, and what it last saw",
+		Example: "  probaci runners status --json",
+		Args:    cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			st, err := fleet.Last()
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(map[string]any{"running": st.Running(), "last": st}, func(w io.Writer) {
+				switch {
+				case !st.Running():
+					fmt.Fprintln(w, "not running; probaci runners up starts runners")
+				case st.Quiet(time.Now()):
+					fmt.Fprintf(w, "running, but it has not looked since %s\n", st.Time)
+				default:
+					fmt.Fprintf(w, "running since %s\n", st.Started)
+				}
+				if !st.Running() {
+					return
+				}
+				columns(w, func(w io.Writer) {
+					for _, r := range st.Runners {
+						fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, r.Stage, r.Pool)
+					}
+				})
+				for _, m := range []map[string]string{st.Problems, st.Unread} {
+					for _, name := range slices.Sorted(maps.Keys(m)) {
+						fmt.Fprintf(w, "problem  %s: %s\n", name, m[name])
+					}
+				}
+			})
+		},
+	}
 }
