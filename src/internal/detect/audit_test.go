@@ -51,3 +51,36 @@ func TestADependencyAuditIsThereOrItsAbsenceIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// The language images hold none of these programs, so each job says how to get its
+// own where nothing on PATH has it.
+func TestAToolTheImageLacksIsFetched(t *testing.T) {
+	for name, c := range map[string]struct {
+		files     map[string]string
+		job, want string
+	}{
+		"govulncheck":     {map[string]string{"go.mod": "module x\n"}, "vulncheck", "go run golang.org/x/vuln/cmd/govulncheck@v"},
+		"golangci-lint 2": {map[string]string{"go.mod": "module x\n", ".golangci.yml": "version: \"2\"\n"}, "golangci-lint", "golangci-lint/v2/cmd/golangci-lint@v2"},
+		"golangci-lint 1": {map[string]string{"go.mod": "module x\n", ".golangci.yaml": "linters: {}\n"}, "golangci-lint", "golangci-lint/cmd/golangci-lint@v1"},
+		"cargo-audit":     {map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n", "Cargo.lock": ""}, "audit", "cargo install --quiet --locked cargo-audit@"},
+		"pip-audit":       {map[string]string{"requirements.txt": "flask\n"}, "audit", "install -q pip-audit=="},
+		"pip-audit in uv": {map[string]string{"pyproject.toml": "[project]\nname = \"x\"\n", "uv.lock": ""}, "audit", "--path .venv/"},
+		"flake8":          {map[string]string{"requirements.txt": "flake8\n"}, "flake8", "flake8 "},
+	} {
+		dir := t.TempDir()
+		testutil.Write(t, dir, c.files)
+		res, err := detect.Run(dir, detect.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, j := range config.Generate(res).Jobs {
+			if j.Name == c.job {
+				found = strings.Contains(j.Run, c.want) && j.Tool == "" && (name == "flake8" || j.Network == "registry")
+			}
+		}
+		if !found {
+			t.Errorf("%s: no job %s that has %q: %+v", name, c.job, c.want, config.Generate(res).Jobs)
+		}
+	}
+}
