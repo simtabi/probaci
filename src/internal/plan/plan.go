@@ -3,6 +3,7 @@ package plan
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -75,16 +76,31 @@ func withEgress(cfg *config.Config, jobs []config.Job) []config.Job {
 
 const passedIn = "passed in run "
 
+// named returns the job names --job asks for. A * stands for any text, so one
+// workflow's jobs are gha:ci:*. A pattern without a job stays as it is, unknown.
+func named(jobs []config.Job, asked []string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range asked {
+		re := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(n), `\*`, ".*") + "$")
+		found := false
+		for _, j := range jobs {
+			if re.MatchString(j.Name) {
+				out[j.Name], found = true, true
+			}
+		}
+		if !found {
+			out[n] = true
+		}
+	}
+	return out
+}
+
 // Select applies tier, --job, --only-failed and --changed-only, in that order.
 func Select(cfg *config.Config, req Request) ([]Item, error) {
 	switch req.Tier {
 	case "pre-commit", "pre-push", "full":
 	default:
 		return nil, fmt.Errorf("unknown tier %q (pre-commit, pre-push, full)", req.Tier)
-	}
-	wanted := map[string]bool{}
-	for _, n := range req.Jobs {
-		wanted[n] = true
 	}
 	passed := map[string]bool{}
 	if req.OnlyFailed {
@@ -101,6 +117,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	var items []Item
 	found := map[string]bool{}
 	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
+	wanted := named(jobs, req.Jobs)
 	for _, j := range jobs {
 		it := Item{Job: j}
 		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier

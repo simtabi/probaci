@@ -293,6 +293,27 @@ type MultiReport struct {
 	Projects []ProjectRun `json:"projects"`
 }
 
+// Labels returns a short name for each path: its folder, with a number where two
+// folders are called the same.
+func Labels(paths []string) map[string]string {
+	out, used := map[string]string{}, map[string]int{}
+	for _, p := range paths {
+		if out[p] != "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			abs = p
+		}
+		name := filepath.Base(abs)
+		if used[name]++; used[name] > 1 {
+			name = fmt.Sprintf("%s (%d)", name, used[name])
+		}
+		out[p] = name
+	}
+	return out
+}
+
 // RunMany runs the same request in each path, parallel at a time. Every project
 // keeps its own config and record; the exit code is the most serious of all.
 func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, events func(path string) func(runner.Event)) (*MultiReport, exitcode.Code) {

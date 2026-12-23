@@ -13,7 +13,7 @@ prints an address, opens it in your browser and shows:
 - **Configuration**: the jobs and the settings a run uses, defaults included and secrets masked, the address of this server and the folder of the runs;
 - **Environment**: what `local-ci doctor` finds, such as the languages, the container runtime and missing tools.
 
-It uses the same `.local-ci.yml` and writes the same records as `local-ci run`. A run started here appears in `local-ci failures` and can be posted with `local-ci status post`. One run goes at a time. A run of some jobs is partial and never counts as passing the tier.
+It uses the same `.local-ci.yml` and writes the same records as `local-ci run`. A run started here appears in `local-ci failures` and can be posted with `local-ci status post`. With several projects, the form can run every one of them, a chosen number at once; each keeps its own record, and the page then links to them. One run goes at a time. A run of some jobs is partial and never counts as passing the tier.
 
 The pages are built with [Tabler](https://tabler.io) and are inside the `local-ci` binary. They load nothing from the network.
 

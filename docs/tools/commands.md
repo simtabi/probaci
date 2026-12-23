@@ -6,7 +6,7 @@ Twenty commands, each with `--help`, examples and `--json`.
 |---|---|
 | `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
 | `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force` (keeps the old file in `.local-ci/backups/`), `--no-agent-docs` |
-| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing); with several paths, `--parallel-repos`. It says so when it tests uncommitted changes |
+| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed`, `--job <name>` (repeatable; `*` stands for any text, so `gha:ci:*` is one workflow), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing), `--events` (each event of the run as one line of JSON on stderr: `plan`, `start`, `line`, `finish`); with several paths, `--parallel-repos`. It says so when it tests uncommitted changes |
 | `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
 | `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
@@ -19,18 +19,18 @@ Twenty commands, each with `--help`, examples and `--json`.
 | `vm incus find` | rank VMPal's Linux VMs as an Incus and Docker engine; `--vm`, `--user`, `--start` ([Incus engine VMs](incus.md)) |
 | `vm incus setup` | install and turn on what the chosen VM lacks, then check SSH, the Docker context and both engines; `--alias`, `--key`, `--dry-run` |
 | `serve [path...]`, or `ui` | the [web UI](web-ui.md) on 127.0.0.1; `--port`, `--addr`, `--no-open`, `--read-only` |
-| `tui [path]` | `run`, followed full screen in a terminal; `--tier`, `--job`, `--only-failed`. Arrow keys choose a job, PgUp and PgDn scroll, `q` cancels or leaves. Its marks are plain ASCII in a Linux locale without UTF-8, and it refuses `TERM=dumb` |
+| `tui [path...]` | `run`, followed full screen in a terminal; `--tier`, `--job`, `--only-failed`; with several paths, `--parallel-repos`. Arrow keys choose a job, PgUp and PgDn scroll, `q` cancels or leaves. Its marks are plain ASCII in a Linux locale without UTF-8, and it refuses `TERM=dumb` |
 | `version` | the version, and the system and Go release it was built with; `--version` prints the version alone |
 | `mcp` | the MCP server on stdio |
 | `agent-docs [path]` | the marked section in AGENTS.md and CLAUDE.md |
-| `doctor [path]` | environment checks with fixes: the container runtime and whether it is rootless, disk, tools, VMs, unpinned images, more than 50 kept runs; and what the project has: languages, version control, CI platforms, and a usual linter it does not use |
+| `doctor [path]` | `--strict` (exit 4 on a warning too); environment checks with fixes: the container runtime and whether it is rootless, disk, tools, VMs, unpinned images, more than 50 kept runs; and what the project has: languages, version control, CI platforms, and a usual linter it does not use |
 | `clean [path]` | prune runs (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run` |
 | `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
 | `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
 | `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
-| `remote logs` | the end of each failed GitHub job's log for HEAD, masked, and how many runs have not finished; `--run`, `--lines`, `--api-url` |
+| `remote logs` | the end of each failed job's log for HEAD, masked, and how many runs have not finished, on GitHub or GitLab, whichever `origin` is on; `--run`, `--lines`, `--api-url` (`https://HOST/api/v3` for GitHub Enterprise, `https://HOST/api/v4` for a GitLab server). GitLab needs `GITLAB_TOKEN` with the `read_api` scope, and gives a job's stage as its failed step |
 
 ## <a name="exit-codes"></a>Exit codes
 

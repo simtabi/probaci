@@ -103,3 +103,18 @@ func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
 		}
 	}
 }
+
+func TestAStarInJobStandsForAnyText(t *testing.T) {
+	s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"web:*"}}))
+	if s["web:test"] || !s["api:test"] || s["guardrails"] {
+		t.Errorf("web:*: %v", s)
+	}
+	if s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"*:test"}})); s["web:test"] || s["api:test"] {
+		t.Errorf("*:test: %v", s)
+	}
+	for _, none := range []string{"mobile:*", "web.test", "web"} {
+		if _, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{none}}); err == nil {
+			t.Errorf("%s names no job and must be an error", none)
+		}
+	}
+}

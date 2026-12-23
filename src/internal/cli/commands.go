@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -18,6 +19,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/agentdocs"
 	"github.com/simtabi/local-ci/src/internal/app"
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/doctor"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/hooks"
@@ -296,7 +298,7 @@ func humanReport(w io.Writer, p *output.Printer, rep *report.AgentReport) {
 
 func cmdRun(g *globals) *cobra.Command {
 	in := app.RunInput{}
-	var quiet, dry bool
+	var quiet, dry, events bool
 	var parallel int
 	c := &cobra.Command{
 		Use:   "run [path...]",
@@ -317,10 +319,16 @@ with a report per project.`,
   local-ci run --only-failed --json
   local-ci run --tier full --dry-run
   local-ci run --job go:test --job vet
+  local-ci run --job 'gha:ci:*'
+  local-ci run --json --events 2>events.ndjson
   local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
 			p := printer(g)
+			stream := eventLines(os.Stderr)
 			progress := func(path string) func(runner.Event) {
+				if events {
+					return func(ev runner.Event) { stream(path, ev) }
+				}
 				if g.json || quiet {
 					return nil
 				}
@@ -357,17 +365,7 @@ with a report per project.`,
 			}
 			if len(args) > 1 {
 				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
-				if err := p.Emit(all, func(w io.Writer) {
-					for _, one := range all.Projects {
-						fmt.Fprintf(w, "== %s\n", one.Path)
-						if one.Report != nil {
-							humanReport(w, p, one.Report)
-						} else {
-							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
-						}
-					}
-					fmt.Fprintf(w, "%s: %s\n", all.Status, all.Summary)
-				}); err != nil {
+				if err := p.Emit(all, func(w io.Writer) { humanMany(w, p, all) }); err != nil {
 					return err
 				}
 				return exitWith(code)
@@ -394,14 +392,44 @@ with a report per project.`,
 	f.StringVar(&in.Tier, "tier", "pre-push", "pre-commit, pre-push or full")
 	f.BoolVar(&in.ChangedOnly, "changed-only", false, "run only jobs affected by files changed since the base branch")
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
-	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable); guardrails always run")
+	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable; * stands for any text); guardrails always run")
 	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
 	f.BoolVar(&in.Committed, "committed", false, "test the last commit instead of the work tree (git, hg, svn, fossil, bzr, sl)")
 	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
 	f.IntVar(&in.MaxReportBytes, "max-report-bytes", report.DefaultMaxBytes, "cap for the compact --json report")
 	f.BoolVar(&quiet, "quiet", false, "no per-job progress on stderr")
+	f.BoolVar(&events, "events", false, "write every event of the run to stderr as one line of JSON, output lines included")
 	f.BoolVar(&dry, "dry-run", false, "list the jobs and commands without running anything")
 	return c
+}
+
+// humanMany prints the reports of several projects, one after the other.
+func humanMany(w io.Writer, p *output.Printer, all *app.MultiReport) {
+	for _, one := range all.Projects {
+		fmt.Fprintf(w, "== %s\n", one.Path)
+		if one.Report != nil {
+			humanReport(w, p, one.Report)
+		} else {
+			fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
+		}
+	}
+	fmt.Fprintf(w, "%s: %s\n", all.Status, all.Summary)
+}
+
+// eventLines writes events as JSON, one on a line. Projects run side by side, so
+// each line says which it is from when there are several.
+func eventLines(w io.Writer) func(project string, ev runner.Event) {
+	var mu sync.Mutex
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return func(project string, ev runner.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = enc.Encode(struct {
+			Project string `json:"project,omitempty"`
+			runner.Event
+		}{project, ev})
+	}
 }
 
 // humanPlan prints the jobs of a dry run. Names and commands come from the
@@ -618,10 +646,11 @@ func cmdAgentDocs(g *globals) *cobra.Command {
 }
 
 func cmdDoctor(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var strict bool
+	c := &cobra.Command{
 		Use:     "doctor [path]",
 		Short:   "Check runtime, virtualization, disk, licensing and tools, and say how to fix each",
-		Example: "  local-ci doctor\n  local-ci doctor --json",
+		Example: "  local-ci doctor\n  local-ci doctor --json\n  local-ci doctor --strict",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			rep := app.Doctor(app.DoctorInput{Path: pathArg(args)})
@@ -638,12 +667,15 @@ func cmdDoctor(g *globals) *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			if !rep.OK {
+			warned := slices.ContainsFunc(rep.Checks, func(ch doctor.Check) bool { return ch.Status == "warn" })
+			if !rep.OK || strict && warned {
 				return exitWith(exitcode.Environment)
 			}
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&strict, "strict", false, "exit 4 on a warning too")
+	return c
 }
 
 // CleanResult is clean's JSON output.

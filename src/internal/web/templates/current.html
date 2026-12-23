@@ -1,10 +1,16 @@
 {{define "content"}}{{with .Data}}
 <div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center">
-  <div class="col"><div class="page-pretitle">{{base .Project}} · {{.Input.Tier}}</div><h1 class="page-title">{{if .Running}}Run in progress{{else}}The run did not finish{{end}}</h1></div>
+  <div class="col"><div class="page-pretitle">{{if .Each}}{{len .Each}} projects{{else}}{{base .Project}}{{end}} · {{.Input.Tier}}</div><h1 class="page-title">{{if .Running}}Run in progress{{else if .Each}}The run is over{{else}}The run did not finish{{end}}</h1></div>
   {{if and .Running (not $.ReadOnly)}}<div class="col-auto"><form method="post" action="/runs/current/cancel" data-confirm="Jobs that finished keep their results. The ones running now are stopped." data-confirm-title="Cancel this run?" data-confirm-button="Cancel run"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-outline-danger">{{icon "player-stop"}}Cancel run</button></form></div>{{end}}
 </div></div></div>
 <div class="page-body"><div class="container-xl">
 {{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">No record was written</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+{{if and .Each (not .Running)}}<section class="card mb-3" aria-labelledby="each">
+  <div class="card-header"><h2 class="card-title" id="each">Projects</h2></div>
+  <div class="list-group list-group-flush">
+    {{range .Each}}<div class="list-group-item d-flex justify-content-between align-items-start"><span class="text-break">{{if .RunID}}<a href="/runs/{{.RunID}}">{{plain .Name}}</a>{{else}}{{plain .Name}}{{end}}{{if .Err}}<span class="d-block text-secondary small">{{.Err}}</span>{{end}}</span>{{template "status" .Status}}</div>{{end}}
+  </div>
+</section>{{end}}
 <div id="live"{{if .Running}} data-events="/runs/current/events"{{end}} class="row row-cards">
   <div class="col-lg-4">
     <section class="card" aria-labelledby="jobs">

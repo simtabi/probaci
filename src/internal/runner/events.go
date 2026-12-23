@@ -35,6 +35,20 @@ type Event struct {
 	Uncommitted bool `json:"uncommitted,omitempty"`
 }
 
+// In returns the event with the project's name before each job's, for a view that
+// follows several projects at once.
+func (ev Event) In(project string) Event {
+	if ev.Job != "" {
+		ev.Job = project + " · " + ev.Job
+	}
+	jobs := make([]string, len(ev.Jobs))
+	for i, j := range ev.Jobs {
+		jobs[i] = project + " · " + j
+	}
+	ev.Jobs = jobs
+	return ev
+}
+
 // emitter hands events to one receiver, one at a time. A nil emitter, or one with
 // no receiver, drops them.
 type emitter struct {

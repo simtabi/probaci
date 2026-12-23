@@ -174,7 +174,7 @@ func TestARealRun(t *testing.T) {
 	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\nguardrails: {base_branch: main}\njobs:\n  - {name: hello, kind: custom, tiers: [pre-push], run: echo hi there}\n"})
 	m := feed(model{project: "p", tier: "pre-push", cancel: func() {}}, tea.WindowSizeMsg{Width: 100, Height: 20})
 	rep, code, err := app.Run(context.Background(), app.RunInput{Path: dir, Tier: "pre-push"}, func(ev runner.Event) { m = feed(m, ev) })
-	m = feed(m, Result{rep, code, err})
+	m = feed(m, Result{Report: rep, Code: code, Err: err})
 	if s := plainScreen(m); code != 0 || !strings.Contains(s, "hello pass") || !strings.Contains(s, "hi there") || !strings.Contains(s, rep.Summary) {
 		t.Errorf("exit %d %v\n%s", code, err, s)
 	}

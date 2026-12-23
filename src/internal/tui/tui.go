@@ -46,18 +46,47 @@ type Result struct {
 	Report *report.AgentReport
 	Code   exitcode.Code
 	Err    error
+	Many   *app.MultiReport // of several projects, instead of Report
+}
+
+// summary is the line that says how it ended, or nothing when there is no report.
+func (r Result) summary() string {
+	switch {
+	case r.Many != nil:
+		return r.Many.Summary
+	case r.Report != nil:
+		return r.Report.Summary
+	}
+	return ""
 }
 
 // Run runs in on the screen until the person leaves. Leaving during the run
 // cancels it, and waits until its record is written.
 func Run(ctx context.Context, in app.RunInput, project string) (Result, error) {
+	return show(ctx, filepath.Base(project), in.Tier, func(ctx context.Context, send func(runner.Event)) (r Result) {
+		r.Report, r.Code, r.Err = app.Run(ctx, in, send)
+		return r
+	})
+}
+
+// RunMany is Run for several projects, parallel at a time, on one screen.
+func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int) (Result, error) {
+	names := app.Labels(paths)
+	return show(ctx, fmt.Sprintf("%d projects", len(paths)), in.Tier, func(ctx context.Context, send func(runner.Event)) (r Result) {
+		r.Many, r.Code = app.RunMany(ctx, paths, in, parallel, func(path string) func(runner.Event) {
+			return func(ev runner.Event) { send(ev.In(names[path])) }
+		})
+		return r
+	})
+}
+
+func show(ctx context.Context, title, tier string, run func(context.Context, func(runner.Event)) Result) (Result, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := tea.NewProgram(model{project: filepath.Base(project), tier: in.Tier, cancel: cancel, started: time.Now(), ascii: plainMarks(os.Getenv, runtime.GOOS)}, tea.WithoutSignalHandler())
+	p := tea.NewProgram(model{project: title, tier: tier, cancel: cancel, started: time.Now(), ascii: plainMarks(os.Getenv, runtime.GOOS)}, tea.WithoutSignalHandler())
 	ended := make(chan Result, 1)
 	go func() {
-		var r Result
-		r.Report, r.Code, r.Err = app.Run(ctx, in, func(ev runner.Event) { p.Send(ev) })
+		r := run(ctx, func(ev runner.Event) { p.Send(ev) })
 		ended <- r
 		p.Send(r)
 	}()
@@ -276,10 +305,10 @@ func (m model) footer() string {
 			}
 		}
 		return fmt.Sprintf("%d of %d done, %s", done, len(m.jobs), time.Since(m.started).Round(time.Second)) + dim.Render("  "+arrows+" job  PgUp/PgDn scroll  q cancel")
-	case m.result.Report == nil:
+	case m.result.summary() == "":
 		return bad.Render("no result: "+report.Plain(fmt.Sprint(m.result.Err))) + keys
 	case m.result.Code == exitcode.Pass:
-		return good.Render(m.result.Report.Summary) + dim.Render(" in "+m.took.Round(time.Second).String()) + keys
+		return good.Render(m.result.summary()) + dim.Render(" in "+m.took.Round(time.Second).String()) + keys
 	}
-	return bad.Render(m.result.Report.Summary) + dim.Render(" in "+m.took.Round(time.Second).String()) + keys
+	return bad.Render(m.result.summary()) + dim.Render(" in "+m.took.Round(time.Second).String()) + keys
 }
