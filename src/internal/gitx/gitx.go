@@ -379,6 +379,8 @@ func resolve(p string) string {
 }
 
 // GitDir returns the per-worktree git directory, used to key locks and run state.
+//
+// Deprecated: nothing calls it; a run locks in its own folder (internal/store).
 func GitDir(dir string) string {
 	out, err := Run(dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {

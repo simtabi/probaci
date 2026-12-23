@@ -462,6 +462,8 @@ func fail(w http.ResponseWriter, code int, msg string) {
 }
 
 // ListRecordings returns recorded keys per provider, for `explain` and doctor.
+//
+// Deprecated: nothing calls it.
 func ListRecordings(dir string) map[string]int {
 	out := map[string]int{}
 	entries, _ := os.ReadDir(dir)

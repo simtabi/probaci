@@ -367,8 +367,9 @@ func Plan(p *Probe, pubkey string) ([]Step, error) {
 			Name: "authorize the SSH key for " + p.User,
 			Why:  "the key this machine's SSH host uses is not in the guest's authorized_keys",
 			Script: `u="$LOCALCI_USER"; h=$(getent passwd "$u" | cut -d: -f6); g=$(id -gn "$u"); ` +
-				`install -d -m 700 -o "$u" -g "$g" "$h/.ssh" && printf '%s\n' "$LOCALCI_PUBKEY" >> "$h/.ssh/authorized_keys" && ` +
-				`chown "$u:$g" "$h/.ssh/authorized_keys" && chmod 600 "$h/.ssh/authorized_keys"`,
+				`install -d -m 700 -o "$u" -g "$g" "$h/.ssh" && f="$h/.ssh/authorized_keys" && ` +
+				`{ if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo; fi; printf '%s\n' "$LOCALCI_PUBKEY"; } >> "$f" && ` + // the last key may have no newline
+				`chown "$u:$g" "$f" && chmod 600 "$f"`,
 		})
 	}
 	return steps, nil
