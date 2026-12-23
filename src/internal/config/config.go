@@ -76,6 +76,19 @@ type Runner struct {
 	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
 	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared
+	PIDs      int      `yaml:"pids,omitempty" json:"pids,omitempty"`           // processes per container
+	// Mirror is a registry, with an optional path, that Docker Hub's images come from.
+	Mirror string `yaml:"registry_mirror,omitempty" json:"registry_mirror,omitempty"`
+	// Unpinned is what happens to an image without a digest: warn | refuse.
+	Unpinned      string       `yaml:"unpinned_images,omitempty" json:"unpinned_images,omitempty"`
+	AllowUnpinned []string     `yaml:"allow_unpinned,omitempty" json:"allow_unpinned,omitempty"` // names or name:tag
+	Signer        *ImageSigner `yaml:"image_signer,omitempty" json:"image_signer,omitempty"`
+}
+
+// ImageSigner is who must have signed every image a run uses, as cosign checks it.
+type ImageSigner struct {
+	Identity string `yaml:"identity" json:"identity"`
+	Issuer   string `yaml:"issuer" json:"issuer"`
 }
 
 // Tier holds a tier's wall-clock budget.
@@ -378,6 +391,11 @@ func (c *Config) check() error {
 	if err := c.checkNeeds(); err != nil {
 		return err
 	}
+	if c.Runner.Unpinned == "refuse" {
+		if err := c.CheckPinned(); err != nil {
+			return err
+		}
+	}
 	for k, v := range c.Images {
 		if strings.HasPrefix(v, "-") {
 			return fmt.Errorf("images: %s %q is not an image reference", k, v)
@@ -463,6 +481,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Runner.Memory == "" {
 		c.Runner.Memory = "4g"
+	}
+	if c.Runner.PIDs == 0 {
+		c.Runner.PIDs = 1024
 	}
 	if c.Runner.Timeout == "" {
 		c.Runner.Timeout = "15m"

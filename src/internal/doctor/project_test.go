@@ -119,3 +119,24 @@ func TestDoctorSeesALintJobInTheConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorLooksForCosignWhenImagesMustBeSigned(t *testing.T) {
+	look := doctor.LookPath
+	t.Cleanup(func() { doctor.LookPath = look })
+	signed := &config.Config{Runner: config.Runner{Signer: &config.ImageSigner{Identity: "ci@example.test", Issuer: "x"}}}
+	for _, there := range []bool{true, false} {
+		doctor.LookPath = func(f string) (string, error) {
+			if !there {
+				return "", errors.New("not found")
+			}
+			return "/bin/" + f, nil
+		}
+		want := map[bool]string{true: "ok", false: "fail"}[there]
+		if c := byName(doctor.Run(t.TempDir(), signed, nil))["cosign"]; c.Status != want {
+			t.Errorf("cosign there %v: %+v", there, c)
+		}
+	}
+	if c, ok := byName(doctor.Run(t.TempDir(), &config.Config{}, nil))["cosign"]; ok {
+		t.Errorf("no signer is asked for: %+v", c)
+	}
+}

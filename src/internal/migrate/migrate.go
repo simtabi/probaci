@@ -211,9 +211,8 @@ func (m *migration) commands(prefix string) {
 }
 
 const (
-	noImagePolicy = "local-ci pins images by digest instead; there is no signature check or mirror setting"
-	noSocket      = "local-ci never mounts a container runtime socket"
-	noDotenv      = "declare each name under secrets: with from: dotenv and list it on the job that needs it"
+	noSocket = "local-ci never mounts a container runtime socket"
+	noDotenv = "declare each name under secrets: with from: dotenv and list it on the job that needs it"
 )
 
 func (m *migration) probaci() error {
@@ -237,14 +236,11 @@ func (m *migration) probaci() error {
 	}
 	m.cfg.Runner.CPUs = first(m.take("docker.resources.cpus"), m.cfg.Runner.CPUs)
 	m.memory("docker.resources.memory")
-	m.refuse("docker.resources.pids_limit", "0", "the limit is fixed at 1024 processes per job")
+	m.pids("docker.resources.pids_limit")
 	m.refuse("docker.pull", "missing", "an image pinned by digest is pulled once and never changes")
 	m.refuse("docker.network", "", "set network: none, registry or open on each job")
 	m.refuse("docker.allow_socket_mount", "false", noSocket)
-	m.refuse("security.verify_images", "advisory", noImagePolicy)
-	for _, k := range []string{"allow_unsigned", "registry_mirror", "cosign_identity", "cosign_issuer"} {
-		m.refuse("security."+k, "", noImagePolicy)
-	}
+	m.images()
 	m.valuesFile("secrets_file", ".probaci/secrets")
 	m.valuesFile("env_file", ".env")
 	m.refuse("tui.theme", "auto", "the terminal view follows the terminal's colours")
@@ -314,6 +310,55 @@ func (m *migration) memory(key string) {
 		m.cfg.Runner.Memory = fmt.Sprintf("%dm", kib>>10)
 	default:
 		m.cfg.Runner.Memory = fmt.Sprintf("%dk", kib)
+	}
+}
+
+// pids carries over the process limit, where local-ci can hold a job to it.
+func (m *migration) pids(key string) {
+	old := m.take(key)
+	if old == "" || old == "0" {
+		return
+	}
+	n, err := strconv.Atoi(old)
+	if err != nil || n < 16 || n > 65536 {
+		m.note(key, "local-ci takes a limit from 16 to 65536; set runner.pids")
+		return
+	}
+	m.cfg.Runner.PIDs = n
+}
+
+// images carries over which images may be used and where they come from.
+func (m *migration) images() {
+	r := &m.cfg.Runner
+	if mirror := strings.TrimRight(m.take("security.registry_mirror"), "/"); mirror != "" {
+		if strings.Contains(mirror, "://") {
+			m.note("security.registry_mirror", "it is a host with an optional path, not an address; set runner.registry_mirror")
+		} else {
+			r.Mirror = mirror
+		}
+	}
+	list, _ := m.old["security.allow_unsigned"].([]any)
+	delete(m.old, "security.allow_unsigned")
+	for _, v := range list {
+		r.AllowUnpinned = append(r.AllowUnpinned, fmt.Sprint(v))
+	}
+	strict := m.take("security.verify_images") == "strict"
+	if strict {
+		r.Unpinned = "refuse"
+		if err := m.cfg.CheckPinned(); err != nil {
+			r.Unpinned = ""
+			m.note("security.verify_images", err.Error()+"; then set runner.unpinned_images: refuse")
+		}
+	}
+	who, issuer := m.take("security.cosign_identity"), m.take("security.cosign_issuer")
+	switch {
+	case who == "": // the issuer alone did nothing
+	case issuer == "":
+		m.note("security.cosign_identity", "cosign needs the issuer as well; set both under runner.image_signer")
+	case !strict:
+		m.note("security.cosign_identity", "it was only reported; runner.image_signer refuses an image that is not signed by it")
+	default:
+		r.Signer = &config.ImageSigner{Identity: who, Issuer: issuer}
 	}
 }
 
@@ -525,7 +570,7 @@ func (m *migration) flowforge() error {
 	}
 	m.refuse("vcs_type", "github", "local-ci detects the version-control system")
 	m.refuse("sandbox", "runc", "local-ci uses the container runtime's own default; choose gVisor or Kata there")
-	m.refuse("pids_limit", "", "the limit is fixed at 1024 processes per job")
+	m.pids("pids_limit")
 	m.refuse("state_dir", ".flowforge", "runs are kept in .local-ci/runs")
 	m.refuse("workspace", "", "pass the project's path to the command")
 	m.refuse("refresh_hz", "10", "the terminal view updates when something happens")

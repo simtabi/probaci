@@ -187,6 +187,13 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				pinned("job-image:"+j.Name, ref)
 			}
 		}
+		if cfg.Runner.Signer != nil {
+			if _, err := LookPath("cosign"); err != nil {
+				add(Check{Name: "cosign", Status: "fail", Detail: "runner.image_signer needs cosign, which is not installed", Fix: "brew install cosign"})
+			} else {
+				add(Check{Name: "cosign", Status: "ok", Detail: "images must be signed by " + cfg.Runner.Signer.Identity})
+			}
+		}
 		if len(cfg.Matrix) > 0 {
 			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
 		}

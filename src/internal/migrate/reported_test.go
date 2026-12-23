@@ -90,22 +90,25 @@ func TestAStageThatIsOnButHasNoJobIsListed(t *testing.T) {
 
 func TestNoSettingGoesWithoutAWord(t *testing.T) {
 	for body, key := range map[string]string{
-		`{"docker": {"backend": "lxc"}}`:                 "docker.backend",
-		`{"docker": {"resources": {"pids_limit": 512}}}`: "docker.resources.pids_limit",
-		`{"version": 9}`: "version",
-		`{"platforms": {"nope": {"enabled": true}}}`:                           "platforms.nope.enabled",
-		`{"platforms": {"github": {"enabled": false}}}`:                        "platforms.github.enabled",
-		`{"platforms": {"github": {"token_env": "GITLAB_TOKEN"}}}`:             "platforms.github.token_env",
-		`{"stages": [{"name": "lint", "enabled": true, "image": "x"}]}`:        "stages.lint.image",
-		`{"stages": [{"name": "lint", "enabled": true, "options": "--fast"}]}`: "stages.lint.options",
-		`{"secrets_file": "other"}`:                                            "secrets_file",
+		`{"docker": {"backend": "lxc"}}`:                                                                 "docker.backend",
+		`{"docker": {"resources": {"pids_limit": 5}}}`:                                                   "docker.resources.pids_limit",
+		`{"version": 9}`:                                                                                 "version",
+		`{"security": {"registry_mirror": "https://mirror.example"}}`:                                    "security.registry_mirror",
+		`{"security": {"verify_images": "strict", "cosign_identity": "a@example.test"}}`:                 "security.cosign_identity",
+		`{"security": {"cosign_identity": "a@example.test", "cosign_issuer": "https://issuer.example"}}`: "security.cosign_identity",
+		`{"platforms": {"nope": {"enabled": true}}}`:                                                     "platforms.nope.enabled",
+		`{"platforms": {"github": {"enabled": false}}}`:                                                  "platforms.github.enabled",
+		`{"platforms": {"github": {"token_env": "GITLAB_TOKEN"}}}`:                                       "platforms.github.token_env",
+		`{"stages": [{"name": "lint", "enabled": true, "image": "x"}]}`:                                  "stages.lint.image",
+		`{"stages": [{"name": "lint", "enabled": true, "options": "--fast"}]}`:                           "stages.lint.options",
+		`{"secrets_file": "other"}`:                                                                      "secrets_file",
 	} {
 		if _, notes := convert(t, "probaci.json", body); notes[key] == "" {
 			t.Errorf("%s: %s is not listed: %v", body, key, notes)
 		}
 	}
 	for body, key := range map[string]string{
-		`profile = "paranoid"`: "profile", `network = "bridge"`: "network", `allow_network = true`: "network", `pids_limit = 512`: "pids_limit",
+		`profile = "paranoid"`: "profile", `network = "bridge"`: "network", `allow_network = true`: "network", `pids_limit = 5`: "pids_limit",
 	} {
 		if _, notes := convert(t, "flowforge.toml", body); notes[key] == "" {
 			t.Errorf("%s: %s is not listed: %v", body, key, notes)

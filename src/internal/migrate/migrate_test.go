@@ -89,11 +89,14 @@ func TestProbaci(t *testing.T) {
 	if jobNamed(cfg, "versions") == nil || jobNamed(cfg, "secret-scan") == nil || jobNamed(cfg, "guardrails") == nil {
 		t.Error("versions, secret-scan and guardrails must stay")
 	}
+	if r := cfg.Runner; r.PIDs != 99 || r.Mirror != "mirror.example" || r.Unpinned != "refuse" {
+		t.Errorf("limits and image rules: %+v", r)
+	}
 	if cfg.Runner.Runtime != "podman" || cfg.Runner.Memory != "3g" || cfg.Runner.CPUs != "2" {
 		t.Errorf("runner: %+v", cfg.Runner)
 	}
-	want := []string{"docker.allow_socket_mount", "docker.pull", "docker.resources.pids_limit", "members", "platforms.github.enabled", "platforms.gitlab.base_url", "project.test_cmd", "secrets_file",
-		"security.registry_mirror", "security.verify_images", "stages.clean-clone", "stages.sast", "stages.sast.options", "stages.secrets", "surprise.deep", "tools.eslint.image", "tui.theme"}
+	want := []string{"docker.allow_socket_mount", "docker.pull", "members", "platforms.github.enabled", "platforms.gitlab.base_url", "project.test_cmd", "secrets_file",
+		"stages.clean-clone", "stages.sast", "stages.sast.options", "stages.secrets", "surprise.deep", "tools.eslint.image", "tui.theme"}
 	var got []string
 	for k := range notes {
 		got = append(got, k)
@@ -116,7 +119,7 @@ func TestLegacyShellTool(t *testing.T) {
 
 func TestFlowForge(t *testing.T) {
 	cfg, notes := convert(t, "flowforge.toml", "# comment\nprofile = \"hardened\"\nsandbox = 'runsc' # gVisor\nnetwork = \"bridge\"\nmax_concurrent = 4\ncpu_limit = 2.0\nmemory_limit = \"2g\"\npids_limit = 512\ntimeout_seconds = 1_200\nrunner_image = \"ubuntu:24.04\"\nodd = 1\n")
-	if r := cfg.Runner; r.Parallel != 4 || r.Memory != "2g" || r.CPUs != "2.0" || r.Timeout != "1200s" || cfg.Images["base"] != "ubuntu:24.04" {
+	if r := cfg.Runner; r.Parallel != 4 || r.Memory != "2g" || r.CPUs != "2.0" || r.Timeout != "1200s" || r.PIDs != 512 || cfg.Images["base"] != "ubuntu:24.04" {
 		t.Errorf("runner %+v, images %v", r, cfg.Images)
 	}
 	gha := 0
@@ -131,7 +134,7 @@ func TestFlowForge(t *testing.T) {
 	if gha == 0 {
 		t.Error("the workflow's job is missing")
 	}
-	if len(notes) != 3 || notes["sandbox"] == "" || notes["pids_limit"] == "" || notes["odd"] == "" {
+	if len(notes) != 2 || notes["sandbox"] == "" || notes["odd"] == "" {
 		t.Errorf("listed: %v", notes)
 	}
 }

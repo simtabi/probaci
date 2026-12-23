@@ -77,6 +77,8 @@ func TestEveryWayToWeakenAConfigIsReported(t *testing.T) {
 		"secret source":         swap("{from: env}", "{from: dotenv}"),
 		"status context":        swap("ci/one", "ci/two"),
 		"jobs share a folder":   swap("timeout: 10m,", "timeout: 10m, workspace: shared,"),
+		"image may be unpinned": swap("timeout: 10m,", "timeout: 10m, allow_unpinned: [node],"),
+		"registry mirror":       swap("timeout: 10m,", "timeout: 10m, registry_mirror: other.example,"),
 	} {
 		if len(guard.DiffConfig(o, n)) == 0 {
 			t.Errorf("%s: not reported", name)
@@ -151,5 +153,24 @@ func TestDeletingAThresholdIsReported(t *testing.T) {
 	}
 	if len(res.Violations) != 1 || res.Violations[0].Rule != guard.RuleThreshold || res.Violations[0].File != "setup.cfg" {
 		t.Errorf("%+v", res.Violations)
+	}
+}
+
+func TestLooserImageRulesAreReportedAndStricterOnesAreNot(t *testing.T) {
+	const strict = "version: 1\nproject: demo\nrunner: {unpinned_images: refuse, image_signer: {identity: a, issuer: b}}\njobs:\n  - {name: t, kind: test, tiers: [full], run: 'true', image: 'localhost/local-ci:tools'}\n"
+	o := parsed(t, strict)
+	for name, to := range map[string]string{
+		"warn again": "{unpinned_images: warn, image_signer: {identity: a, issuer: b}}",
+		"no signer":  "{unpinned_images: refuse}",
+		"another":    "{unpinned_images: refuse, image_signer: {identity: c, issuer: b}}",
+	} {
+		n := parsed(t, strings.Replace(strict, "{unpinned_images: refuse, image_signer: {identity: a, issuer: b}}", to, 1))
+		if len(guard.DiffConfig(o, n)) != 1 {
+			t.Errorf("%s: %+v", name, guard.DiffConfig(o, n))
+		}
+	}
+	loose := parsed(t, strings.Replace(strict, "{unpinned_images: refuse, image_signer: {identity: a, issuer: b}}", "{pids: 2048}", 1))
+	if v := guard.DiffConfig(loose, o); len(v) != 0 {
+		t.Errorf("stricter rules and a process limit weaken nothing: %+v", v)
 	}
 }

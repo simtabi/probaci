@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,6 +43,7 @@ type Spec struct {
 	Proxy    string            // proxy URL for registry mode, as seen from inside
 	CPUs     string
 	Memory   string
+	PIDs     int    // 0 is 1024
 	Caches   string // host cache root
 	// ServiceNet is a network with the job's services on it, for a registry job.
 	ServiceNet string
@@ -321,7 +323,7 @@ func (c Container) Args(s Spec) []string {
 	name := ContainerName(s.RunID, s.Job)
 	args := append([]string{"run", "--rm", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
 	args = append(args,
-		"--init", "--pids-limit", "1024",
+		"--init", "--pids-limit", strconv.Itoa(cmp.Or(s.PIDs, 1024)),
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "ALL",
 		"--cpus", s.CPUs, "--memory", s.Memory,
