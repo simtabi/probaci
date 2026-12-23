@@ -30,3 +30,20 @@ func TestARetryOfNothingInAnEmptyTierIsNoPass(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestABuiltInCheckOfAnotherTierRunsByName(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: scan, kind: secrets, builtin: secret-scan, tiers: [full]}\n"})
+	if _, code, err := Run(t.Context(), RunInput{Path: dir, Jobs: []string{"scan"}}, nil); err != nil || code != exitcode.Pass {
+		t.Error(code, err)
+	}
+}
+
+// As in the job's own tier: no file of it changed, so there is nothing to check.
+func TestANamedJobWithoutChangesIsNoMistakeInTheConfiguration(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: slow, kind: custom, tiers: [full], paths: ['a/**'], run: 'false'}\n"})
+	if _, code, err := Run(t.Context(), RunInput{Path: dir, Jobs: []string{"slow"}, ChangedOnly: true}, nil); err != nil || code != exitcode.Pass {
+		t.Error(code, err)
+	}
+}

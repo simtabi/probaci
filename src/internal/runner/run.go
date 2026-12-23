@@ -373,8 +373,11 @@ func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request,
 		return req, nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
 	inTier := func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }
-	own := func(it plan.Item) bool { return !it.Skip && it.Job.Builtin == "" }
-	if !slices.ContainsFunc(cfg.Jobs, inTier) && !(req.AnyTier && slices.ContainsFunc(items, own)) {
+	failed := func(it plan.Item) bool {
+		return !it.Skip && it.Job.Builtin != "guardrails" && it.Job.Builtin != "egress"
+	}
+	some := slices.ContainsFunc(cfg.Jobs, inTier) || req.AnyTier && (len(req.Jobs) > 0 || slices.ContainsFunc(items, failed))
+	if !some {
 		return req, nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
 	}
 	return req, items, nil

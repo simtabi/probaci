@@ -98,11 +98,11 @@ func sameSettings(a, b config.Job) bool {
 }
 
 // longer reports whether a job may take longer than the workflow lets it. Without a
-// timeout the limit is the configuration's.
+// timeout there it lets a job take as long as it likes.
 func longer(job, workflow string) bool {
 	most, err := time.ParseDuration(workflow)
 	if err != nil {
-		return job != workflow
+		return false
 	}
 	d, err := time.ParseDuration(job)
 	return err != nil || d > most

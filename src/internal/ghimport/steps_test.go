@@ -57,6 +57,7 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"a script writes GITHUB_ENV and GITHUB_PATH", "      - run: printf 'echo V=set >> \"$%s_ENV\"; echo /added >> \"$%s_PATH\"' GITHUB GITHUB > t.sh\n      - run: sh ./t.sh\n      - run: echo \"[$V][${PATH%%:*}]\"\n", "[set][/added]", ""},
 		{"no newline at the end", "      - run: printf Z=1 >> \"$GITHUB_ENV\"; printf /added >> \"$GITHUB_PATH\"\n      - run: echo \"[$Z][${PATH%%:*}]\"\n", "[1][/added]", ""},
 		{"a name no variable can have", "      - run: printf 'a-b=1\\nW=2\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$W]\"\n", "[2]", ""},
+		{"names the script could use itself", "      - run: for n in line name end value step limit; do echo \"$n=mine\"; done >> \"$GITHUB_ENV\"\n      - run: echo A=1 >> \"$GITHUB_ENV\"\n        timeout-minutes: 1\n      - run: echo \"[$line$name$end$value$step$limit$A]\"\n", "[minemineminemineminemine1]", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
@@ -105,6 +106,9 @@ func TestAShorterTimeoutAndAnImageSetByHandAreNoChange(t *testing.T) {
 	mine[0].Timeout, mine[0].Image = "60s", "mine"
 	if got := now.Changed(mine); len(got) != 0 {
 		t.Error(got)
+	}
+	if got := importFile(t, "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}]\n").Changed(mine); len(got) != 0 {
+		t.Errorf("a limit where the workflow has none: %q", got)
 	}
 	mine[0].Timeout = "31m"
 	if got := now.Changed(mine); len(got) != 1 {
