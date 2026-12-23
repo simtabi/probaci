@@ -588,18 +588,22 @@ func thresholds(f string, added, removed []line) []report.Violation {
 func ignores(f string, added []line) []report.Violation {
 	base := path.Base(f)
 	ignoreFile := strings.HasSuffix(base, "ignore") || strings.HasSuffix(base, "ignore.yml") || strings.HasSuffix(base, "-baseline.neon") || base == "phpstan-baseline.neon"
+	workflow := strings.HasPrefix(f, ".github/workflows/")
 	var v []report.Violation
 	for _, a := range added {
 		t := strings.TrimSpace(a.text)
 		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
 			continue
 		}
-		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) {
+		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) && (!workflow || !stepRe.MatchString(t)) {
 			v = append(v, report.Violation{Rule: RuleIgnoreWidened, File: f, Line: a.n, Message: "exclusion added: " + clip(t, 80)})
 		}
 	}
 	return v
 }
+
+// stepRe is the first line of a workflow's step or schedule, which excludes nothing.
+var stepRe = regexp.MustCompile(`^- (?:uses|run|name|cron): `)
 
 // insideIgnoreList is a weak signal: a bare list item added to a protected config
 // is usually a new exclusion (an extra path under exclude:). It is only applied

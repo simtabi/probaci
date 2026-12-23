@@ -46,6 +46,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   outside it. They refuse now.
 - A private key printed in lines shorter than 40 characters could show in a log: a line without a digit, and
   everything after the eighth line.
+- `ignore-widened` took each new step and schedule in `.github/workflows/` for an exclusion.
+- Trivy ran out of space in a container, as its database does not fit in `/tmp`. It is kept in the project's
+  cache now, and so is grype's. Jobs in the tools images no longer begin with a warning from tini.
+- Python programs such as pip and semgrep could not use the network proxy: they sign in only when its address
+  has a password.
 - The Windows VM script takes Git from its own release, checked, since Windows Server Core has no winget.
 
 ### Added to finish the port of probaci and FlowForge
