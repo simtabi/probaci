@@ -318,7 +318,7 @@ func chosenConfig(in RunInput) (*config.Config, string, []string, error) {
 		return cfg, root, []string{"--config " + in.ConfigFile}, nil
 	}
 	cfg, root, err := Load(in.Path)
-	if !in.Detect || err == nil || root != "" && exists(filepath.Join(root, config.FileName)) {
+	if !in.Detect || err == nil || root != "" && (exists(filepath.Join(root, config.FileName)) || exists(filepath.Join(root, config.OldFileName))) {
 		return cfg, root, nil, err // a file that is there is used, or its mistake reported
 	}
 	det, err := Detect(DetectInput{Path: in.Path})

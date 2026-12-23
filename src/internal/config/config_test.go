@@ -144,6 +144,16 @@ func TestFind(t *testing.T) {
 	}
 }
 
+// A project from before the program was renamed is told what to do, not that it has nothing.
+func TestTheOldConfigurationNameIsExplained(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{config.OldFileName: "version: 1\njobs: []\n", "a/b/c.txt": ""})
+	_, _, err := config.Find(filepath.Join(dir, "a", "b"))
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(dir, config.OldFileName)+" is from when") || !strings.Contains(err.Error(), "Rename it to "+config.FileName) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // The tools image is built locally and never pulled: its name has no registry
 // host, and the old, never-published registry name resolves to it.
 func TestToolsImageIsLocal(t *testing.T) {

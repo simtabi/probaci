@@ -110,10 +110,19 @@ func ResolveBase(root string, cfg *config.Config) Base {
 	return b
 }
 
+// configAt reads the configuration committed at rev. A commit from before the program
+// was renamed has it under the old name.
+func configAt(root, rev string) (string, bool) {
+	if raw, ok := gitx.Show(root, rev, config.FileName); ok {
+		return raw, true
+	}
+	return gitx.Show(root, rev, config.OldFileName)
+}
+
 // rulesAt reads the guardrail settings committed at rev, or false if the project
 // had no config there. A config that no longer parses counts as having set nothing.
 func rulesAt(root, rev string) (config.Guardrails, bool) {
-	raw, ok := gitx.Show(root, rev, config.FileName)
+	raw, ok := configAt(root, rev)
 	if !ok {
 		return config.Guardrails{}, false
 	}
@@ -703,7 +712,7 @@ func lenient(raw string) *config.Config {
 }
 
 func configWeakening(in Input, base, f string) []report.Violation {
-	oldRaw, existed := gitx.Show(in.Root, base, f)
+	oldRaw, existed := configAt(in.Root, base)
 	if !existed {
 		return nil // a new config cannot weaken an older one
 	}

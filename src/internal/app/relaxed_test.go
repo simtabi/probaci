@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/plan"
 	"github.com/simtabi/probaci/src/internal/report"
@@ -90,6 +91,15 @@ func TestDetectRunsAProjectWithoutAConfiguration(t *testing.T) {
 	testutil.Write(t, dir, map[string]string{".probaci.yml": "version: nine\n"})
 	if _, err := Plan(RunInput{Path: dir, Detect: true}); exitcode.Of(err) != exitcode.ConfigError {
 		t.Errorf("a broken file was passed over: %v", err)
+	}
+}
+
+// Guessing a configuration would pass over the checks the project still has under the old name.
+func TestDetectDoesNotPassOverTheOldConfiguration(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"README.md": "# x\n", config.OldFileName: "version: 1\njobs: []\n"})
+	if _, err := Plan(RunInput{Path: dir, Detect: true}); exitcode.Of(err) != exitcode.ConfigError || !strings.Contains(err.Error(), config.OldFileName) {
+		t.Fatal(err)
 	}
 }
 

@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed: the program is called probaci
+
+- local-ci is now **probaci**, from Latin *probāre*, "to test, to prove". The command, `.probaci.yml`, `.probaci/`,
+  `PROBACI_*` variables, the `probaci/pre-push` status, container labels, the Go and Python packages and the folder of
+  your own settings all changed. The old names are not read: a project that has only `.local-ci.yml` gets a message
+  saying what to rename. The guardrails still judge the renaming change by the old file, so it cannot loosen a check.
+- The first release is 0.2.0. Version 0.1.0 of this Go module was an earlier tool of the same name, called
+  probaci 0.1 here, and is retracted.
+
 ### Added: your own runners, first part
 
 - `runners connect`, `connections`, `disconnect`, `pool add`, `pool remove`, `pools` and `list` keep the GitHub
@@ -18,11 +27,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Settings of your own.** `config init`, `edit`, `reset` and `restore` keep a file for this machine: container
   runtime, processors, memory, parallel jobs, where runs are kept, version control, banner and the look of
-  `tui`. A system file, `LOCAL_CI_*` variables and those lines of a project's `.env` work too.
+  `tui`. A system file, `PROBACI_*` variables and those lines of a project's `.env` work too.
 - **A run can be changed for once**, with `--skip`, `--config`, `--detect`, `--skip-unavailable`,
   `--no-container`, `--profile`, `--network` and `--allow-network`, or variables. Such a run is partial: it
   names the change, never counts as passing and cannot be posted. The hooks use `run --reviewed-only`, which
-  refuses it. **Run `local-ci hooks install` again**; `doctor` says when a hook is an old one.
+  refuses it. **Run `probaci hooks install` again**; `doctor` says when a hook is an old one.
 - `runner` takes `pull`, `oci_runtime` (gVisor, Kata), `profile: hardened`, `allow_network`, `apparmor`,
   `tmp_noexec`, `max_timeout`, `clean_leftovers`, `allow_socket_mount`, `workspace: checkout` and
   `image_signer.advice`; a job takes `socket`. Guardrails report a change that loosens any of them, and
@@ -31,12 +40,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has grype.
 - `init --interactive`, `--workflow FILE` and `--env-example`.
 - `vendor lint` and `vendor run` start a CI vendor's own program where it is installed.
-- `docs` prints the documentation, and `logs` says where a run's logs are. `logs --self` prints local-ci's log
+- `docs` prints the documentation, and `logs` says where a run's logs are. `logs --self` prints probaci's log
   about itself; `-v` puts more in it.
 - `install` and `uninstall`, and the scripts `install.sh` and `install.ps1`, which check the download.
-- `clean --all`, and `LOCAL_CI_PROJECTS` for a run without a path.
+- `clean --all`, and `PROBACI_PROJECTS` for a run without a path.
 - `serve --allow-remote` and `--allow-host`, and `/healthz` with a token of its own.
-- A Go package, `pkg/localci`, and a Python module, `src/python/local_ci.py`.
+- A Go package, `pkg/probaci`, and a Python module, `src/python/probaci.py`.
 - An image with the Docker client, `make socket-image`.
 - `checksums.txt` of a release is signed with cosign. CodeQL, Scorecard and a keepalive wait for the
   repository to be public. CI runs gosec.
@@ -95,12 +104,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A workflow's own `defaults` are now used.
 - **Yarn 1 projects get commands Yarn 1 has.** They got `--immutable` and `yarn npm audit`. Their
   lockfile is now audited with trivy, as are Ruby projects without `bundler-audit`; a Ruby or Rust
-  project without a lockfile gets a warning. **Run `local-ci init` in a new folder, or correct these
+  project without a lockfile gets a warning. **Run `probaci init` in a new folder, or correct these
   jobs by hand, in a config generated earlier.**
 - **`clean --containers` uses the configured `runner.runtime`.** It always used the first one installed.
 - **`doctor` lists unpinned images of jobs and services**, not only those under `images:`.
 - **`init --force` and `config migrate --force` keep a copy** of each file they replace, in
-  `.local-ci/backups/`.
+  `.probaci/backups/`.
 - **Run folders and logs can be read by their owner only.** Other users of the machine could read them.
 - **`status post` and `remote logs` work with GitHub Enterprise** when `--api-url` names the server. They
   read its token from `GH_ENTERPRISE_TOKEN` or `gh`, and no longer send it a github.com token. For
@@ -116,7 +125,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   short or plain word is masked only where it stands alone.
 - `doctor` says whether the container runtime is rootless, lists the project's languages, version control
   and CI platforms, and mentions more than 50 kept runs.
-- `local-ci version`, and `local-ci ui` as another name for `serve`.
+- `probaci version`, and `probaci ui` as another name for `serve`.
 - Web UI: runs in progress are in the lists, also those from a terminal; each running job shows its time;
   the configuration page shows the server's address and the run folder. `serve --addr` takes a port, and
   says when the default port was taken.
@@ -137,7 +146,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.
   Jobs used to share one folder, so one could rewrite a script that a later one ran. **A job that read
-  files another job left in the project must use `$LOCAL_CI_OUT` or build them itself**, or the project
+  files another job left in the project must use `$PROBACI_OUT` or build them itself**, or the project
   sets `runner.workspace: shared`, which needs an approval.
 - **Reports must be written by the run.** A committed `junit`, `sarif` or coverage report, or a committed
   golden output, used to count when no job wrote one. A test report that lists no tests is a warning.
@@ -151,7 +160,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Playwright's `test.describe`, the `.each` forms, a Rust ignore with a reason, comments without a space);
   every threshold on a line and every one of a name, not the first or last; and an `allow-secret` marker
   beside a credential in text files, docs and `testdata/`.
-- **`run --staged` and `--committed` take `.local-ci.yml` from git's index or commit**, and the guardrails
+- **`run --staged` and `--committed` take `.probaci.yml` from git's index or commit**, and the guardrails
   and the list of changed files come from there too. Other version-control systems still use the file on disk. A config edited only on disk used to choose the jobs.
 - **A file moved to another package affects the one it left** in `--changed-only` and `pre-commit`.
 - **A commit that only deletes files runs the jobs those files belong to** in `pre-commit`.
@@ -171,7 +180,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first commit, or when the base branch is missing. They used to pass without checking anything.
   `pre-commit` reports the job as `not checked`. If your base branch is not `main`, set
   `guardrails.base_branch`; `init` now writes the default branch's name.
-- **Any change to `.local-ci.yml` that is not known to be harmless or stricter is now `config-weakened`.**
+- **Any change to `.probaci.yml` that is not known to be harmless or stricter is now `config-weakened`.**
   Only a fixed list used to be reported, so `env: {GOFLAGS: "-run=NONE"}`, another `dir`, image or
   `install`, a `*` registry allowlist or a 9-hour budget passed. **New image versions and similar edits
   now need an approval**; `docs/guardrails.md` lists what does not.
@@ -182,14 +191,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`status post` accepts only a record signed by this machine's key.** An edited record with its
   signature removed used to be accepted. `verify` now reports `signed_by_this_machine`.
 - **The pre-push hook refuses a push of anything but the checked-out commit in a clean tree.** Run
-  `local-ci hooks install` again to get this. A `lefthook.yml` you wrote by hand needs
-  `use_stdin: true` and `local-ci hook git pre-push` before the tier.
+  `probaci hooks install` again to get this. A `lefthook.yml` you wrote by hand needs
+  `use_stdin: true` and `probaci hook git pre-push` before the tier.
 - **A tracked file marked `assume-unchanged` or `skip-worktree` is now a `hidden-edit` violation**
   (exit 5) and makes the run dirty. Git hides edits to such a file, so a run could pass on content
   that was in no commit. If you use either flag on purpose, clear it with
   `git update-index --no-assume-unchanged --no-skip-worktree <file>`, or have a person approve it.
   Files that a sparse checkout leaves out do not count.
-- **`$LOCAL_CI_OUT` reaches a job only as an environment variable.** Its value used to be pasted into
+- **`$PROBACI_OUT` reaches a job only as an environment variable.** Its value used to be pasted into
   the script, so a project path with a space lost the output or overwrote a neighbouring file, a path
   with shell characters ran as shell, and VM jobs wrote to a path that exists only on the host.
   **Inside single quotes the variable is no longer expanded**; use double quotes. Generated configs
@@ -222,12 +231,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **A job that installs into the image while it runs must do it in an image instead.**
 - **Each project has its own dependency cache**, so one project's job cannot change what another
   installs. The first run after this downloads everything again.
-- **`clean --caches` honours `LOCAL_CI_CACHE_DIR`** and removes only `local-ci-projects` inside it.
+- **`clean --caches` honours `PROBACI_CACHE_DIR`** and removes only `probaci-projects` inside it.
 - **`clean` leaves runs, containers and networks that are still in use**, other users' containers, and
   the runs that test counts are compared with.
 - **`hooks install` refuses a hooks folder outside the repository** (a global `core.hooksPath`), and a
   second install over a hook that was put back by hand; it used to overwrite the saved original.
-- **The agent stop hook blocks when `.local-ci.yml` no longer loads or was deleted.** It used to let
+- **The agent stop hook blocks when `.probaci.yml` no longer loads or was deleted.** It used to let
   the agent finish.
 - **The eval refuses to run when another job of the run changed the project's files**, because it has
   live credentials. Its recordings go to the run's folder, not to the checkout.
@@ -258,7 +267,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`run --tier pre-commit` works in a folder that is not a git repository.** It asked git what changed and
   exited 4. It now runs every job of the tier there; `--changed-only` still exits 4.
 - **An imported workflow job sees `GITHUB_ACTIONS`, `GITHUB_JOB` and `GITHUB_WORKFLOW`** when its steps use them.
-- **A misspelt subcommand (`local-ci config nope`) exits 2.** It printed the help and exited 0.
+- **A misspelt subcommand (`probaci config nope`) exits 2.** It printed the help and exited 0.
 - **The first commit of a repository is checked.** `pre-commit` and `--changed-only` did not count staged
   files as changed before there was a commit, so every job was skipped and the run passed.
 - **An imported GitHub workflow does what the workflow does.** Each step gets its own shell, `env`,
@@ -285,7 +294,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The generated GitHub workflow finds a secret in a diff that also deletes a file, accepts a weakening
   a person approved, and quotes the values it takes from the config.
 - Setup errors in `init` exit 3 or 4, not 70. The compact report's size limit covers guardrails.
-- **The builtin secret scan read no files in a full run** once `.local-ci/runs/` was in `.gitignore`,
+- **The builtin secret scan read no files in a full run** once `.probaci/runs/` was in `.gitignore`,
   which `init` adds. It now reads the snapshot. **A project without gitleaks may see findings for the
   first time.**
 - **A project in a subdirectory of its repository** is now checked properly: guardrails compared paths
@@ -293,7 +302,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   passed; `--staged` ran jobs in the wrong layout; its own run state made every run dirty.
 - **File names outside ASCII** no longer escape the guardrails, `--changed-only` and the secret scan.
 - **Declared secrets are masked in JUnit and SARIF reports, test names, timed-out jobs and the files a
-  job leaves in `$LOCAL_CI_OUT`**, including each line of a multi-line secret and its XML and JSON
+  job leaves in `$PROBACI_OUT`**, including each line of a multi-line secret and its XML and JSON
   escaped forms. They used to reach the record and the reports.
 - **Eval caps hold** for streamed and compressed answers, for Gemini's usage format, and for parallel
   requests: 20 at once used to pass a cap of 2. Compressed answers are also recorded as text.
@@ -306,7 +315,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   address, so recorded tests failed in containers. Only that address on the host is let through.
 - **So does a job with `network: none` or `services`,** through a relay container that adds no route: the
   job reaches the replay server and still nothing else. It needs a tools image built from this version.
-- **`bin/local-ci-sandbox` starts.** It exited with 141 and no message before creating anything. It also
+- **`bin/probaci-sandbox` starts.** It exited with 141 and no message before creating anything. It also
   works with the bash 3.2 that macOS ships, and removes its proxy container and network when the
   session ends.
 - Several first runs at once now share one signing key, and a signing key that cannot be read is reported
@@ -315,10 +324,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A record no longer says clean when the tree changed while it was being copied, or when `git status`
   failed.
 - `make test`, and so `make ci`, runs the suite under `-race` (6.5s becomes 11s). The registry-proxy
-  race fixed in #5 passed every plain run. The `test` job in `.local-ci.yml` runs under `-race`
-  too, so `local-ci run` and CI catch the same races; that edit carries a person's approval in
-  `.local-ci/approvals.yml`.
-- **VM jobs now copy their outputs back.** The guest sends `$LOCAL_CI_OUT` as
+  race fixed in #5 passed every plain run. The `test` job in `.probaci.yml` runs under `-race`
+  too, so `probaci run` and CI catch the same races; that edit carries a person's approval in
+  `.probaci/approvals.yml`.
+- **VM jobs now copy their outputs back.** The guest sends `$PROBACI_OUT` as
   `tar -czf - -C <wd>/out .`, whose first entry is `./`; `untar` refused it as an escape and
   `VMExec` dropped the error, so no VM job's reports ever reached the host. A failed copy-back is
   now an environment error.
@@ -333,7 +342,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   failed `rm -f`.
 - Docs: `commands.md` said sixteen commands (there are fifteen; a test now compares it with the
   command tree); the exit-code lists in the README and getting-started gained 2, 7 and 70; the
-  four `LOCAL_CI_*` environment variables are documented in `docs/configuration.md`.
+  four `PROBACI_*` environment variables are documented in `docs/configuration.md`.
 - **The `self` job is green again: three failures, three unrelated causes.** Every pull request in
   this repository was red, and the Dependabot PR was the only one of four across the estate that
   could not merge. None of the three was a flaky runner.
@@ -343,15 +352,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     since `egress` sorts before `summarise` -- and reported a perfectly good output as "output not
     produced". Which job won that race depended on scheduling, so the failure came and went. It now
     resolves against the golden file names and ignores a directory that holds none of them; a job
-    writing to `$LOCAL_CI_OUT` is still found. Five tests cover it in
+    writing to `$PROBACI_OUT` is still found. Five tests cover it in
     `internal/runner/golden_outdir_internal_test.go`, three of which go red against the old code.
     They need no listener, unlike `TestLLMAppRunsOfflineFromRecordings`, which was the only previous
     coverage of this path and skips wherever local port binding is refused.
-  - **A test asserted on a directory local-ci deliberately does not stage.**
-    `TestNothingPullsTheRegistryToolsImage` walked `../.local-ci`, but `internal/runner/snapshot.go`
-    skips `.local-ci` (with `.git`, `vendor`, `build` and friends) when it snapshots the tree for a
-    job, so running this suite *through local-ci* -- which is how CI runs it -- failed the whole
-    test with `lstat ../.local-ci: no such file or directory`. That root is now optional, the other
+  - **A test asserted on a directory probaci deliberately does not stage.**
+    `TestNothingPullsTheRegistryToolsImage` walked `../.probaci`, but `internal/runner/snapshot.go`
+    skips `.probaci` (with `.git`, `vendor`, `build` and friends) when it snapshots the tree for a
+    job, so running this suite *through probaci* -- which is how CI runs it -- failed the whole
+    test with `lstat ../.probaci: no such file or directory`. That root is now optional, the other
     two stay required, and each root must contribute files, so an absent directory cannot quietly
     shrink what the test inspects.
   - **The vulnerability scan fetched its own tool through the egress proxy.** Reaching
@@ -359,12 +368,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     (`remote error: tls: ...`): it passed on `eded4a7` and failed on `294ca3e` with identical
     config. `golang.org/x/vuln` is now a `tool` dependency, so it is in `go.sum` and therefore in
     setup-go's module cache before the job starts, and `go run` resolves it without a fetch. The
-    command in `.local-ci.yml` is **byte-identical** on purpose: the `config-weakened` guardrail
+    command in `.probaci.yml` is **byte-identical** on purpose: the `config-weakened` guardrail
     flags any change to a job's command and has no approval path, so editing it would fail every
     run until the change reached main. The network stays `registry`, because the scan still fetches
     the vulnerability database from `vuln.go.dev`. Adding the tool dependency moved `x/sync`,
     `x/sys`, `x/text` and `x/tools` up and added `x/telemetry`.
-  - The version is now pinned in two places, go.mod and `.local-ci.yml`, so
+  - The version is now pinned in two places, go.mod and `.probaci.yml`, so
     `src/govulncheck_pin_test.go` fails if they disagree or if the tool directive is dropped --
     either would silently restore the fetch this change removes.
 
@@ -376,13 +385,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `confirm=release-go` dispatch. The Homebrew cask and the `ghcr.io` image push are removed from
   the release and frozen (neither was ever published), and the macOS universal binary is now
   published, bare and as a `.tar.gz`, as the docs already said.
-- The tools image is built locally and never pulled: it is `localhost/local-ci:tools`, built with
+- The tools image is built locally and never pulled: it is `localhost/probaci:tools`, built with
   `make tools-image`, and container jobs run it with `--pull never` after checking it exists,
-  stopping with the build command when it does not. `local-ci init`'s Dockerfile and
-  `bin/local-ci-sandbox` use the same name. Configs that still name the old
-  `ghcr.io/simtabi/local-ci:tools` (never published) resolve to the local image.
-- Build output follows the per-OS layout: `make build` writes `build/<os>/local-ci` (it was
-  `build/local-ci`), GoReleaser writes into the ignored `.cache/goreleaser/` instead of
+  stopping with the build command when it does not. `probaci init`'s Dockerfile and
+  `bin/probaci-sandbox` use the same name. Configs that still name the old
+  `ghcr.io/simtabi/probaci:tools` (never published) resolve to the local image.
+- Build output follows the per-OS layout: `make build` writes `build/<os>/probaci` (it was
+  `build/probaci`), GoReleaser writes into the ignored `.cache/goreleaser/` instead of
   `build/dist/`, and the new `make cross` and `make snapshot` copy the binaries into `build/<os>/`
   and the archives into `build/archives/`, each with a `checksums.txt`
   (`src/internal/tools/flatdist`). `make check-build` (`src/internal/tools/buildlayout`) fails
@@ -405,7 +414,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Fossil, Bazaar and Sapling checkouts. The record says which revision. `detect --json` names the system under `vcs`.
 - **`run` takes several projects.** Each keeps its own config and record; the exit code is the most serious one and
   `--json` prints one document. `--parallel-repos` runs them side by side. One path gives the same report as before.
-- **`config migrate`** writes `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml` and
+- **`config migrate`** writes `.probaci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml` and
   lists every setting it could not carry over.
 - **`remote logs`** prints the end of each failed GitHub job's log, with secrets masked and control characters removed.
 - A checkout of another version-control system can pass a tier. The guardrails job is skipped there with a warning;
@@ -420,14 +429,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`commitlint`**, a builtin that checks every commit since the base branch, without Node. `init` adds it only
   where the project has a commitlint configuration. A configuration written as code is not run.
 - **`yaml-lint` and `sast` jobs** where the project has a yamllint configuration or its own Semgrep rules.
-  local-ci ships no Semgrep rules. `sast` is a new job kind.
+  probaci ships no Semgrep rules. `sast` is a new job kind.
 - **Reports have `warnings`**, which are worth reading and never fail a run.
 - The tools image has actionlint 1.7.12 and yamllint. **Rebuild it (`make tools-image`) to use the new jobs.**
 - The configuration files of yamllint, Semgrep, commitlint and actionlint are protected, and `nosemgrep` and
   yamllint disable comments count as lint suppressions.
-- **A job never runs as root.** When local-ci itself is root, container jobs run as uid 10001 and get
+- **A job never runs as root.** When probaci itself is root, container jobs run as uid 10001 and get
   ownership of their own folders.
-- `local-ci vm incus find` and `local-ci vm incus setup`: find a VMPal Linux VM to serve as a remote
+- `probaci vm incus find` and `probaci vm incus setup`: find a VMPal Linux VM to serve as a remote
   Incus and Docker engine, rank the running ones (Incus initialised, Docker, SSH, an `incus` name;
   a tie asks for `--vm`), and set the chosen one up as root through `vmpal exec --admin`, which needs
   no SSH: install `openssh-server`, `docker.io` and `incus` when missing (Debian and Ubuntu), turn on
@@ -437,26 +446,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   host or a stale host-key pin is reported with the fix (authama's command when installed, with the
   guest's real fingerprints) and exit 4. A finished guest gets no steps, so a second run changes
   nothing. See `docs/tools/incus.md`.
-- `local-ci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,
+- `probaci detect`: detectors for Node (npm, pnpm, yarn, bun), PHP/Composer/Laravel, Python (pip,
   uv, poetry, pipenv), Go, Rust, Java/Kotlin (Maven, Gradle), .NET, Ruby, Swift, Dart/Flutter,
   Elixir, Terraform/Helm/Pulumi/Ansible, Dockerfiles and shell; monorepo workspaces (pnpm/npm/yarn/
   bun workspaces, Turborepo, Nx, Lerna, Rush, Composer path repositories, Go and Cargo workspaces).
-- GitHub Actions import: workflow jobs translated into local-ci jobs, with every untranslatable item listed.
-- `.local-ci.yml` schema version 1, validated against a published JSON Schema.
+- GitHub Actions import: workflow jobs translated into probaci jobs, with every untranslatable item listed.
+- `.probaci.yml` schema version 1, validated against a published JSON Schema.
 - Runners: fresh containers on Docker, Podman or nerdctl; the host runner; VMs on Parallels,
   VMware and Vagrant reset to a clean snapshot before every job.
 - Tiers pre-commit, pre-push and full; `--changed-only` with workspace dependencies, `--only-failed`,
   `--job`; one retry for flaky tests, always reported.
 - Reports: run record (config hash, executed tests, ed25519 signature), compact agent report with a
-  size cap, JUnit XML, SARIF, coverage, human summary; `local-ci failures`, `local-ci explain`.
+  size cap, JUnit XML, SARIF, coverage, human summary; `probaci failures`, `probaci explain`.
 - Guardrails: protected paths, human approvals pinned to content, and detection of deleted or
   skipped tests, focus markers, suppressions, lowered thresholds, widened ignores, edited
   recordings and test-count drops; exit code 5.
-- MCP server (`local-ci mcp`) with detect, run, failures, explain, status and doctor tools,
+- MCP server (`probaci mcp`) with detect, run, failures, explain, status and doctor tools,
   progress notifications and cancellation.
-- `local-ci agent-docs`, agent hook configs for Claude Code, Codex and Cursor, git hooks (plain or
-  lefthook), `local-ci status post`, `local-ci remote workflow|protection|cost`, `local-ci doctor`,
-  `local-ci clean`, `local-ci verify`.
+- `probaci agent-docs`, agent hook configs for Claude Code, Codex and Cursor, git hooks (plain or
+  lefthook), `probaci status post`, `probaci remote workflow|protection|cost`, `probaci doctor`,
+  `probaci clean`, `probaci verify`.
 - Offline AI testing: replay of recorded responses, local-model mode, a capped opt-in eval job,
   golden/schema/rubric checks, and an egress guard for paid API hosts.
 - Multi-arch tools image with ecosystem variants, an agent sandbox launcher with an egress

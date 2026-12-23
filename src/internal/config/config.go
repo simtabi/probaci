@@ -35,6 +35,10 @@ import (
 // FileName is the config file looked up at the project root.
 const FileName = ".probaci.yml"
 
+// OldFileName is what the file was called when the program was local-ci. It is not
+// read, except by the guardrails in commits from that time.
+const OldFileName = ".local-ci.yml"
+
 //go:embed schema/probaci.schema.json
 var SchemaJSON []byte
 
@@ -682,14 +686,21 @@ func Find(dir string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
+	old := ""
 	for d := abs; ; d = filepath.Dir(d) {
 		p := filepath.Join(d, FileName)
 		if _, err := os.Stat(p); err == nil {
 			return p, d, nil
 		}
+		if _, err := os.Stat(filepath.Join(d, OldFileName)); err == nil && old == "" {
+			old = filepath.Join(d, OldFileName)
+		}
 		if filepath.Dir(d) == d {
 			break
 		}
+	}
+	if old != "" {
+		return "", abs, exitcode.New(exitcode.ConfigError, "%s is from when probaci was called local-ci, and is not read. Rename it to %s, .local-ci/ beside it to .probaci/, and LOCAL_CI_ variables to PROBACI_", old, FileName)
 	}
 	return "", abs, exitcode.New(exitcode.ConfigError, "no %s found at or above %s (run `probaci init`)", FileName, abs)
 }

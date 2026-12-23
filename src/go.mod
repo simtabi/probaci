@@ -4,6 +4,9 @@ go 1.27.0
 
 toolchain go1.27.5
 
+// v0.1.0 was an earlier tool of the same name; module proxies still serve it.
+retract v0.1.0
+
 require (
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/lipgloss/v2 v2.1.1
