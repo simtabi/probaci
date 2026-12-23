@@ -1,5 +1,6 @@
 // Package output decides how results are printed. local-ci never prompts and never
-// pages; colour appears only when stdout is a terminal and NO_COLOR is unset.
+// pages; colour appears only when stdout is a terminal NO_COLOR is unset
+// and TERM is not dumb.
 package output
 
 import (
@@ -19,7 +20,12 @@ type Printer struct {
 
 // New builds a printer for the process streams.
 func New(jsonMode bool) *Printer {
-	return &Printer{Out: os.Stdout, Err: os.Stderr, JSON: jsonMode, Color: !jsonMode && IsTerminal(os.Stdout) && os.Getenv("NO_COLOR") == ""}
+	return &Printer{Out: os.Stdout, Err: os.Stderr, JSON: jsonMode, Color: !jsonMode && colour(os.Getenv, IsTerminal(os.Stdout))}
+}
+
+// colour says whether the terminal shows colours and the person wants them.
+func colour(getenv func(string) string, tty bool) bool {
+	return tty && getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
 }
 
 // IsTerminal reports whether f is a character device. It avoids a dependency on

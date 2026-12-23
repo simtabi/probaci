@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
 // importOne imports a workflow with the given steps and runs the resulting script.
@@ -84,7 +86,7 @@ func TestDirectoriesStartAtTheRoot(t *testing.T) {
 func TestWhatAStepLosesIsReported(t *testing.T) {
 	for name, steps := range map[string]string{
 		"if:":             "      - run: echo x\n        if: github.ref == 'refs/heads/main'\n",
-		"timeout-minutes": "      - run: echo x\n        timeout-minutes: 1\n",
+		"timeout-minutes": "      - run: echo x\n        timeout-minutes: ${{ inputs.t }}\n",
 	} {
 		res, _, _ := importOne(t, steps)
 		found := false
@@ -136,13 +138,14 @@ func TestOneOddJobDoesNotLoseTheOthers(t *testing.T) {
 	}
 }
 
+// The first value, and since the whole matrix is imported, every other one too.
 func TestTheFirstMatrixValueIsUsed(t *testing.T) {
 	runs, images, reasons := importJobs(t, "  a:\n    timeout-minutes: '${{ matrix.t }}'\n    strategy: {matrix: {node: [22, 24], t: [5]}}\n    steps: [{run: 'echo v${{ matrix.node }}'}]\n"+
 		"  b:\n    strategy: {matrix: {include: [{dir: one}, {dir: two}]}}\n    steps: [{run: 'echo ${{ matrix.dir }}'}]\n"+
 		"  c:\n    steps: [{uses: golangci/golangci-lint-action@v9}]\n"+
 		"  d:\n    steps: [{run: \"echo '${{ format('{0}', github.sha) }}'\"}]\n")
-	if !strings.Contains(runs["a"], "echo v22") || !strings.Contains(runs["b"], "echo one") {
-		t.Errorf("a %s\nb %s", runs["a"], runs["b"])
+	if !strings.Contains(runs["a:22-5"], "echo v22") || !strings.Contains(runs["a:24-5"], "echo v24") || !strings.Contains(runs["b:one"], "echo one") || !strings.Contains(runs["b:two"], "echo two") {
+		t.Errorf("%v", runs)
 	}
 	if images["c"] != "golang" || !strings.Contains(reasons, "c: golangci-lint is not in the golang image") {
 		t.Errorf("the linter's image: %q\n%s", images["c"], reasons)
@@ -175,4 +178,16 @@ func TestADownloadFromAnotherJobIsReported(t *testing.T) {
 	if err != nil || len(res.Unmapped) != 1 || !strings.Contains(res.Unmapped[0].Reason, "files from another job") {
 		t.Errorf("%v %+v", err, res.Unmapped)
 	}
+}
+
+// importFile imports one whole workflow file.
+func importFile(t *testing.T, text string) *Result {
+	t.Helper()
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": text})
+	res, err := Import(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }

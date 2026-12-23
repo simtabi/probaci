@@ -95,11 +95,13 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 			return pm + " run " + script
 		}
 	}
+	// Yarn 1 has other options than its successors, and marks its lockfile.
+	yarn1 := pm == "yarn" && (strings.HasPrefix(pj.PackageManager, "yarn@1.") || strings.Contains(t.Read(join(dir, "yarn.lock")), "# yarn lockfile v1"))
 	exec := map[string]string{"npm": "npx --no-install", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
 	p.Install = map[string]string{
 		"npm":  "npm ci",
 		"pnpm": "pnpm install --frozen-lockfile",
-		"yarn": "yarn install --immutable",
+		"yarn": "yarn install " + map[bool]string{true: "--frozen-lockfile", false: "--immutable"}[yarn1],
 		"bun":  "bun install --frozen-lockfile",
 	}[pm]
 	if len(p.Lockfiles) == 0 {
@@ -163,7 +165,12 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if len(p.Lockfiles) > 0 {
 		audit := map[string]string{"npm": "npm audit --audit-level=high", "pnpm": "pnpm audit --audit-level high", "yarn": "yarn npm audit --severity high", "bun": "bun audit"}[pm]
-		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: audit, Tiers: pp, Network: "registry", Paths: []string{"package.json", p.Lockfiles[0]}})
+		c := Check{Name: "audit", Kind: KindAudit, Run: audit, Tiers: pp, Network: "registry", Paths: []string{"package.json", p.Lockfiles[0]}}
+		if yarn1 {
+			// `yarn audit` exits 1 both for a finding of no weight and when it cannot reach its server.
+			c = trivyAudit("yarn.lock")
+		}
+		p.Checks = append(p.Checks, c)
 	}
 	if contains(p.Frameworks, "react-native") || contains(p.Frameworks, "expo") {
 		p.Platforms = append(p.Platforms, "ios", "android")
@@ -539,6 +546,8 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 		Check{Name: "build", Kind: KindBuild, Run: "cargo build --workspace --release", Tiers: pp, Paths: paths})
 	if len(p.Lockfiles) > 0 {
 		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "cargo audit", Tool: "cargo-audit", Tiers: pp, Network: "registry", Paths: []string{"Cargo.lock"}})
+	} else {
+		p.Warnings = append(p.Warnings, "no Cargo.lock: the dependency audit has nothing to read; commit the lockfile")
 	}
 	p.AIProviders = aiProviders(cargo)
 	p.Services = servicesIn(t, dir, cargo)
@@ -559,8 +568,9 @@ type jvmDetector struct{}
 
 func (jvmDetector) Name() string { return "jvm" }
 
-// javaAudit reads the versions from file with trivy, which knows both formats.
-func javaAudit(file string) Check {
+// trivyAudit reads the versions from file, a lockfile or a pom.xml. It needs only the
+// tools image, so it serves the ecosystems whose own tool has no audit.
+func trivyAudit(file string) Check {
 	return Check{Name: "audit", Kind: KindAudit, Run: "trivy fs --scanners vuln --exit-code 1 --severity HIGH,CRITICAL " + file, Tool: "trivy", Image: "tools", Tiers: pp, Network: "registry", Paths: []string{file}}
 }
 
@@ -610,9 +620,9 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	// Neither build tool checks for known vulnerabilities by itself.
 	switch {
 	case pom != "":
-		p.Checks = append(p.Checks, javaAudit("pom.xml"))
+		p.Checks = append(p.Checks, trivyAudit("pom.xml"))
 	case len(p.Lockfiles) > 0:
-		p.Checks = append(p.Checks, javaAudit("gradle.lockfile"))
+		p.Checks = append(p.Checks, trivyAudit("gradle.lockfile"))
 	default:
 		p.Warnings = append(p.Warnings, "no gradle.lockfile: the dependency audit has nothing to read; turn on dependency locking")
 	}
@@ -719,6 +729,10 @@ func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if has(gem, "bundler-audit") {
 		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: "bundle exec bundle-audit check --update", Tiers: pp, Network: "registry", Paths: []string{"Gemfile.lock"}})
+	} else if len(p.Lockfiles) > 0 {
+		p.Checks = append(p.Checks, trivyAudit("Gemfile.lock"))
+	} else {
+		p.Warnings = append(p.Warnings, "no Gemfile.lock: the dependency audit has nothing to read; commit the lockfile")
 	}
 	p.AIProviders = aiProviders(gem)
 	p.Services = servicesIn(t, dir, gem)

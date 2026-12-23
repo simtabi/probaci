@@ -4,16 +4,22 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/detect"
 	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/store"
 )
 
 // Check is one finding.
@@ -56,6 +62,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	} else {
 		add(Check{Name: "git", Status: "ok"})
 	}
+	project(root, cfg, add)
 
 	switch {
 	case cfgErr != nil:
@@ -92,7 +99,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
-			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out})
+			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + lastLine(out) + rights(runtimeFound)})
 			if strings.Contains(out, "Docker Desktop") {
 				add(Check{Name: "docker-desktop-licence", Status: "warn", Detail: "Docker Desktop needs a paid subscription in organisations with 250+ employees or $10M+ annual revenue (docker.com/pricing, checked 2026-11-04)", Fix: "use Colima (MIT), Podman or Rancher Desktop (Apache-2.0) if your company is above either threshold; OrbStack is $8/user/month for commercial use"})
 			}
@@ -118,7 +125,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	optional := []struct{ bin, why, fix string }{
 		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
-		{"trivy", "image-scan and Java audit jobs", "brew install trivy"},
+		{"trivy", "image-scan jobs and the audit of Java, Ruby and Yarn 1 projects", "brew install trivy"},
 		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
 		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
 		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
@@ -160,16 +167,31 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				}
 			}
 		}
-		for k, ref := range cfg.Images {
+		pinned := func(name, ref string) {
+			if ref != "" && ref != config.ToolsImage && !strings.Contains(ref, "@sha256:") {
+				add(Check{Name: name, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(cfg.Images)) {
+			ref := cfg.Images[k]
 			if ref != "" && cfg.Image(config.Job{Image: k}) == config.ToolsImage {
 				if ref != config.ToolsImage {
 					add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " was never published; local-ci uses the locally built " + config.ToolsImage, Fix: "set images." + k + ": " + config.ToolsImage + " in .local-ci.yml"})
 				}
 				continue
 			}
-			if ref != "" && !strings.Contains(ref, "@sha256:") {
-				add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " is not pinned by digest", Fix: "pin it: image@sha256:<digest> (docs/images.md)"})
+			pinned("image:"+k, ref)
+		}
+		for _, j := range cfg.Jobs {
+			if ref := cfg.Image(j); ref == j.Image { // not a key of images: or a built-in one
+				pinned("job-image:"+j.Name, ref)
 			}
+		}
+		if len(cfg.Matrix) > 0 {
+			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
+		}
+		for _, k := range slices.Sorted(maps.Keys(cfg.Services)) {
+			pinned("service-image:"+k, cfg.Services[k].Image)
 		}
 		if cfg.AI.Mode == "local" && cfg.AI.LocalModel != nil && cfg.AI.LocalModel.Backend == "ollama" {
 			if _, err := LookPath("ollama"); err != nil {
@@ -195,6 +217,69 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	return rep
 }
 
+// maxRuns is how many runs a project may keep before doctor mentions them.
+const maxRuns = 50
+
+// project describes what local-ci sees in the folder.
+func project(root string, cfg *config.Config, add func(Check)) {
+	if n := len(store.New(root).Runs()); n > maxRuns {
+		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, filepath.Join(store.Dir, "runs")), Fix: "local-ci clean --keep 20"})
+	}
+	det, err := detect.Run(root, detect.Options{})
+	if err != nil {
+		return
+	}
+	var languages, platforms []string
+	for _, p := range det.Packages {
+		languages = append(languages, p.Languages...)
+	}
+	for _, ci := range det.CIPlatforms {
+		platforms = append(platforms, ci.Name)
+	}
+	slices.Sort(languages)
+	for _, c := range []Check{
+		{Name: "languages", Detail: strings.Join(slices.Compact(languages), ", ")},
+		{Name: "ci-platforms", Detail: strings.Join(platforms, ", ")},
+	} {
+		if c.Detail != "" {
+			c.Status = "ok"
+			add(c)
+		}
+	}
+	if det.VCS != nil {
+		add(Check{Name: "version-control", Status: "ok", Detail: det.VCS.System})
+	}
+	for _, p := range det.Packages {
+		if tool := p.MissingLinter(); tool != "" && !lints(cfg, p.Dir, tool) {
+			add(Check{Name: "linter:" + p.Dir, Status: "warn", Detail: tool + ", the usual linter for " + p.Ecosystem + ", is not used here", Fix: "add " + tool + " to the project and a lint job to " + config.FileName + ", if you want one"})
+		}
+	}
+}
+
+// lints reports whether a job of the configuration checks dir, or runs tool.
+func lints(cfg *config.Config, dir, tool string) bool {
+	return cfg != nil && slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool {
+		return strings.Contains(j.Run, tool) || j.Kind == detect.KindLint && filepath.Clean(j.Dir) == filepath.Clean(dir)
+	})
+}
+
+// rights says whether the runtime's daemon runs as an ordinary user, or nothing
+// when it does not tell.
+func rights(bin string) string {
+	format := "{{json .SecurityOptions}}"
+	if bin == "podman" {
+		format = "{{.Host.Security.Rootless}}"
+	}
+	out, err := Probe(bin, "info", "--format", format)
+	switch {
+	case err != nil:
+		return ""
+	case lastLine(out) == "true" || strings.Contains(out, "rootless"):
+		return ", rootless"
+	}
+	return ", rootful (its daemon has root rights, in its own VM on macOS and Windows)"
+}
+
 // runtimeQuery asks a runtime for its server's version, which fails when the server
 // is not reachable. Only docker has Server.Platform; podman and nerdctl reject it.
 func runtimeQuery(bin string) []string {
@@ -215,6 +300,12 @@ func vmFix(p string) string {
 		return "install VMware Fusion (macOS) or Workstation (Windows/Linux); vmrun ships with both"
 	}
 	return "install Vagrant and the vagrant-parallels or vagrant-vmware-desktop provider"
+}
+
+// lastLine is the answer of a program that may print warnings before it.
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	return s[strings.LastIndexByte(s, '\n')+1:]
 }
 
 func firstLine(s string) string {

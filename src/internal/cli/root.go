@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"syscall"
 
@@ -83,6 +85,21 @@ func contains(s, sub string) bool {
 	return false
 }
 
+func cmdVersion(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:     "version",
+		Short:   "Print the version and what it was built for",
+		Example: "  local-ci version --json",
+		Args:    cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			doc := map[string]string{"version": version.Version, "go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH}
+			return printer(g).Emit(doc, func(w io.Writer) {
+				fmt.Fprintf(w, "local-ci %s (%s/%s, %s)\n", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+			})
+		},
+	}
+}
+
 func newRoot(g *globals) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "local-ci",
@@ -102,7 +119,7 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
-		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
+		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdVersion(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
 	)
 	for _, c := range root.Commands() {
 		refuseUnknown(c)

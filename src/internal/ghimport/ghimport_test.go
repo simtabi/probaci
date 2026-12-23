@@ -13,11 +13,11 @@ func TestImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Jobs) != 1 {
-		t.Fatalf("want 1 translated job, got %d: %+v", len(res.Jobs), res.Jobs)
+	if len(res.Jobs) != 2 {
+		t.Fatalf("want 2 translated jobs, got %d: %+v", len(res.Jobs), res.Jobs)
 	}
 	j := res.Jobs[0]
-	if j.Name != "gha:ci:test" || j.Image != "node" || !strings.Contains(j.Run, "npm ci") || !strings.Contains(j.Run, "npm test") {
+	if j.Name != "gha:ci:test:ubuntu-latest-22" || j.Image != "node:22-slim" || !strings.Contains(j.Run, "npm ci") || !strings.Contains(j.Run, "npm test") {
 		t.Fatalf("bad translation: %+v", j)
 	}
 	if strings.Contains(j.Run, "${{") {
@@ -33,7 +33,7 @@ func TestImport(t *testing.T) {
 	for _, u := range res.Unmapped {
 		reasons += u.Job + ":" + u.Reason + "\n"
 	}
-	for _, want := range []string{"reusable workflow", "codecov/codecov-action", "macos", "matrix key node", "expressions"} {
+	for _, want := range []string{"reusable workflow", "codecov/codecov-action", "macos", "expressions"} {
 		if !strings.Contains(reasons, want) {
 			t.Errorf("unmapped list should mention %q:\n%s", want, reasons)
 		}

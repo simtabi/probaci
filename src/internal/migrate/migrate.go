@@ -21,6 +21,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
+	"github.com/simtabi/local-ci/src/internal/ghimport"
 )
 
 // Files are the configurations Apply reads, in the order they are looked for.
@@ -419,7 +420,7 @@ func (m *migration) stage(name string, on bool) {
 		drop(sast)
 		needs(sast, "write your own rules in .semgrep.yml, then add a sast job; local-ci ships none")
 	case "dockerfile-lint":
-		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") }
+		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") && !imported(j) }
 		drop(lint)
 		needs(lint, "there is no Dockerfile")
 	case "container-scan":
@@ -532,8 +533,8 @@ func (m *migration) flowforge() error {
 	return nil
 }
 
-// imported reports whether a job comes from a GitHub workflow.
-func imported(j config.Job) bool { return strings.HasPrefix(j.Name, "gha:") }
+// imported reports whether a job comes from a workflow.
+func imported(j config.Job) bool { return ghimport.Imported(j.Name) }
 
 func first(s ...string) string {
 	for _, v := range s {

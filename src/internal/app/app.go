@@ -32,7 +32,7 @@ type DetectInput struct {
 	Path string `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
 }
 
-// DetectOutput is the detect result plus the GitHub workflow import.
+// DetectOutput is the detect result plus the import of its GitHub, Gitea and Forgejo workflows.
 type DetectOutput struct {
 	*detect.Result
 	Workflows *ghimport.Result `json:"github_workflows,omitempty"`
@@ -46,11 +46,8 @@ func Detect(in DetectInput) (*DetectOutput, error) {
 		return nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
 	out := &DetectOutput{Result: res}
-	if res.HasGitHubCI {
-		gi, err := ghimport.Import(res.Root)
-		if err == nil {
-			out.Workflows = gi
-		}
+	if gi, err := ghimport.Import(res.Root); err == nil && len(gi.Workflows) > 0 {
+		out.Workflows = gi
 	}
 	return out, nil
 }
@@ -164,17 +161,18 @@ func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.A
 
 // PlannedJob is a job as a run would treat it.
 type PlannedJob struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Skip    string `json:"skip,omitempty"` // why it would not run
-	Dir     string `json:"dir,omitempty"`
-	Install string `json:"install,omitempty"`
-	Run     string `json:"run,omitempty"`
-	Builtin string `json:"builtin,omitempty"`
-	Image   string `json:"image,omitempty"`
-	VM      string `json:"vm,omitempty"`
-	Network string `json:"network,omitempty"`
-	Timeout string `json:"timeout,omitempty"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Skip    string   `json:"skip,omitempty"` // why it would not run
+	Dir     string   `json:"dir,omitempty"`
+	Needs   []string `json:"needs,omitempty"`
+	Install string   `json:"install,omitempty"`
+	Run     string   `json:"run,omitempty"`
+	Builtin string   `json:"builtin,omitempty"`
+	Image   string   `json:"image,omitempty"`
+	VM      string   `json:"vm,omitempty"`
+	Network string   `json:"network,omitempty"`
+	Timeout string   `json:"timeout,omitempty"`
 }
 
 // PlanResult is what `run --dry-run` prints.
@@ -197,7 +195,7 @@ func Plan(in RunInput) (*PlanResult, error) {
 	res := &PlanResult{DryRun: true, Tier: opt.Request.Tier, Jobs: []PlannedJob{}}
 	for _, it := range items {
 		j := it.Job
-		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
+		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Needs: j.Needs, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
 		if j.Builtin == "" {
 			p.Timeout = opt.Config.JobTimeout(j).String()
 			if j.VM == "" && !runner.OnHost(opt.Config) {
@@ -241,6 +239,40 @@ func prepare(in RunInput) (runner.Options, error) {
 		req.Last = last
 	}
 	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
+}
+
+// ProjectPlan is one project's part of a plan over several.
+type ProjectPlan struct {
+	Path     string      `json:"path"`
+	ExitCode int         `json:"exit_code"`
+	ExitName string      `json:"exit_name"`
+	Error    string      `json:"error,omitempty"` // why there is no plan
+	Plan     *PlanResult `json:"plan,omitempty"`
+}
+
+// MultiPlan is what `run --dry-run` prints for several projects.
+type MultiPlan struct {
+	DryRun   bool          `json:"dry_run"`
+	Projects []ProjectPlan `json:"projects"`
+}
+
+// PlanMany plans the same request in each path. The code is the most serious of all.
+func PlanMany(paths []string, in RunInput) (*MultiPlan, exitcode.Code) {
+	out := &MultiPlan{DryRun: true}
+	var codes []exitcode.Code
+	for _, p := range paths {
+		mine := in
+		mine.Path = p
+		one := ProjectPlan{Path: p}
+		plan, err := Plan(mine)
+		code := exitcode.Pass
+		if err != nil {
+			code, one.Error = exitcode.Of(err), err.Error()
+		}
+		one.Plan, one.ExitCode, one.ExitName = plan, int(code), code.Name()
+		out.Projects, codes = append(out.Projects, one), append(codes, code)
+	}
+	return out, exitcode.Worst(codes...)
 }
 
 // ProjectRun is one project's part of a run over several.

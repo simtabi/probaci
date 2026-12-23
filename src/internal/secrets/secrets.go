@@ -10,6 +10,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"html"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,14 +72,7 @@ func (r *Resolver) Resolve(names []string) (map[string]string, error) {
 			}
 			val = v
 		case "dotenv":
-			file := def.File
-			if file == "" {
-				file = ".env"
-			}
-			if !filepath.IsAbs(file) {
-				file = filepath.Join(r.Root, file)
-			}
-			v, err := readDotenv(file, ref)
+			v, err := readDotenv(r.dotenvPath(def), ref)
 			if err != nil {
 				return nil, fmt.Errorf("secret %s: %w", name, err)
 			}
@@ -109,33 +103,155 @@ func (r *Resolver) Resolve(names []string) (map[string]string, error) {
 	return out, nil
 }
 
+// MaskBeside registers the values that stand in the same dotenv files as the named
+// secrets and look like credentials themselves. A job with one value of a file can
+// often read the rest of it, so they are masked as well.
+func (r *Resolver) MaskBeside(m *Masker, names []string) error {
+	read := map[string]bool{}
+	for _, name := range names {
+		def, ok := r.Defs[name]
+		if !ok || def.From != "dotenv" || read[r.dotenvPath(def)] {
+			continue
+		}
+		read[r.dotenvPath(def)] = true
+		err := eachDotenv(r.dotenvPath(def), func(k, v string) bool {
+			for _, form := range dotenvForms(v) {
+				maskNeighbour(m, k, form)
+			}
+			return true
+		})
+		if err != nil {
+			return fmt.Errorf("the rest of %s cannot be read, so it cannot be masked: %w", filepath.Base(r.dotenvPath(def)), err)
+		}
+	}
+	return nil
+}
+
+// dotenvForms is a value as it stands, and as loaders read it that end one at its
+// closing quote or at a comment.
+func dotenvForms(v string) []string {
+	forms := []string{v}
+	if v != "" && (v[0] == '"' || v[0] == '\'') {
+		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
+			forms = append(forms, v[1:1+end])
+		}
+	} else if value, _, ok := strings.Cut(v, " #"); ok {
+		forms = append(forms, strings.TrimSpace(value))
+	}
+	return forms
+}
+
+var (
+	// secretName is a name whose value is a credential; aboutSecret one that only says
+	// something about a credential, such as how long it lasts.
+	secretName  = regexp.MustCompile(`(?i)(password|passwd|passphrase|secret|token|credential|api_?key|(^|_)(pass|pwd|auth|pin|private|webhook|key|dsn)(_|$))`)
+	aboutSecret = regexp.MustCompile(`(?i)_(ttl|expir[a-z]*|lifetime|length|size|rounds|cost|issuer|name|type|host|port|user|username|algorithm|enabled|driver|method|mode|path|file)$`)
+	// plainValue is an answer to a question, not a credential.
+	plainValue = regexp.MustCompile(`(?i)^(true|false|null|none|nil|yes|no|on|off|[0-9]{1,5}|[0-9]+\.[0-9]+)$`)
+	word       = regexp.MustCompile(`^[A-Za-z]{1,15}$`)
+	address    = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
+	longRun    = regexp.MustCompile(`[A-Za-z0-9+/_=]{16,}`)
+)
+
+// random reports a long run of letters and digits, as in a key.
+func random(s string) bool {
+	return slices.ContainsFunc(longRun.FindAllString(s, -1), func(run string) bool {
+		return strings.ContainsAny(run, "0123456789") && strings.ContainsAny(strings.ToLower(run), "abcdefghijklmnopqrstuvwxyz")
+	})
+}
+
+// maskNeighbour decides on one value nobody declared. Nothing says it is a secret, and
+// masking an ordinary word everywhere would spoil logs and break the reports a job
+// writes, so a short one is masked only where it stands alone.
+func maskNeighbour(m *Masker, name, v string) {
+	named := secretName.MatchString(name) && !aboutSecret.MatchString(name)
+	if address.MatchString(v) {
+		u, err := url.Parse(v)
+		if err != nil {
+			m.Add(v)
+			return
+		}
+		pass, _ := u.User.Password()
+		if len(pass) >= 8 && !word.MatchString(pass) {
+			m.Add(pass, url.QueryEscape(pass), url.PathEscape(pass))
+		}
+		hook := strings.Contains(strings.ToLower(name), "webhook") && len(u.Path) > 1
+		if pass != "" || u.RawQuery != "" || hook || slices.ContainsFunc(strings.Split(u.Path, "/"), random) {
+			m.Add(v)
+		}
+		return
+	}
+	switch {
+	case plainValue.MatchString(v):
+	case named && len(v) >= 8 && !word.MatchString(v):
+		m.Add(v)
+	case named:
+		m.AddWord(v)
+	case !strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "./") && random(v):
+		m.Add(v)
+	}
+}
+
+func (r *Resolver) dotenvPath(def config.Secret) string {
+	file := def.File
+	if file == "" {
+		file = ".env"
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(r.Root, file)
+	}
+	return file
+}
+
 func readDotenv(path, key string) (string, error) {
-	f, err := os.Open(path)
+	val, found := "", false
+	err := eachDotenv(path, func(k, v string) bool {
+		if k == key {
+			val, found = v, true
+		}
+		return !found
+	})
 	if err != nil {
 		return "", err
 	}
+	if !found {
+		return "", fmt.Errorf("%s not found in %s", key, filepath.Base(path))
+	}
+	return val, nil
+}
+
+// eachDotenv calls do with each name and value in the file until it returns false.
+func eachDotenv(path string, do func(k, v string) bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 16<<20) // a certificate can be one very long line
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		line = strings.TrimPrefix(line, "export ")
 		k, v, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(k) != key {
+		if !ok || strings.HasPrefix(k, "#") {
 			continue
 		}
 		v = strings.TrimSpace(v)
 		if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
 			v = v[1 : len(v)-1]
 		}
-		return v, nil
+		if !do(strings.TrimSpace(k), v) {
+			return nil
+		}
 	}
-	return "", fmt.Errorf("%s not found in %s", key, filepath.Base(path))
+	return sc.Err()
 }
 
 // Masker redacts registered values and credential-shaped strings.
 type Masker struct {
 	mu     sync.RWMutex
 	values []string
+	words  []string // redacted only where they stand alone
 }
 
 // Mask is the replacement text.
@@ -187,6 +303,40 @@ func (m *Masker) Add(vals ...string) {
 	sort.Slice(m.values, func(i, j int) bool { return len(m.values[i]) > len(m.values[j]) })
 }
 
+// AddWord registers a value that is redacted only where no letter, digit or
+// underscore touches it, and never as the name of an XML element.
+func (m *Masker) AddWord(v string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(v) >= 4 && !slices.Contains(m.words, v) {
+		m.words = append(m.words, v)
+	}
+}
+
+// replaceWord redacts v in s where it stands alone.
+func replaceWord(s, v string) string {
+	inWord := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	var b strings.Builder
+	last := 0
+	for at := 0; ; {
+		i := strings.Index(s[at:], v)
+		if i < 0 {
+			break
+		}
+		from, to := at+i, at+i+len(v)
+		at = to
+		joined := from > 0 && inWord(s[from-1]) && inWord(v[0]) || to < len(s) && inWord(s[to]) && inWord(v[len(v)-1])
+		if joined || strings.HasSuffix(s[:from], "<") || strings.HasSuffix(s[:from], "</") {
+			continue
+		}
+		b.WriteString(s[last:from] + Mask)
+		last = to
+	}
+	return b.String() + s[last:]
+}
+
 // jsonText is v as it appears between the quotes of a JSON string. Go escapes
 // &, < and > unless told not to; most other encoders leave them alone.
 func jsonText(v string, escapeHTML bool) string {
@@ -212,13 +362,16 @@ func xmlText(v string) string {
 // as many report writers do.
 var xmlTextOnly = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// Registered redacts only the values given to Add. It is for a job's own output
+// Registered redacts only the values given to Add and AddWord. It is for a job's own output
 // files, where text that merely looks like a credential may be real content.
 func (m *Masker) Registered(s string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, v := range m.values {
 		s = strings.ReplaceAll(s, v, Mask)
+	}
+	for _, v := range m.words {
+		s = replaceWord(s, v)
 	}
 	return s
 }

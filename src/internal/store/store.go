@@ -55,10 +55,15 @@ func (s *Store) RunDir(id string) string { return filepath.Join(s.base(), "runs"
 // share one.
 func (s *Store) Create(id string) (string, error) {
 	d := s.RunDir(id)
-	if err := os.MkdirAll(filepath.Dir(d), 0o755); err != nil {
+	runs := filepath.Dir(d)
+	if err := os.MkdirAll(runs, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Mkdir(d, 0o755); err != nil {
+	// Logs hold the project's code and output. An older version left this open.
+	if err := os.Chmod(runs, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(d, 0o700); err != nil {
 		return "", fmt.Errorf("run directory %s: %w", d, err)
 	}
 	// Read by Live. A run that cannot say it is running is only cleaned too early.

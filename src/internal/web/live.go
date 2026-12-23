@@ -28,6 +28,17 @@ type liveJob struct {
 	Job    string `json:"job"`
 	Status string `json:"status"` // pending, running, or a report status
 	Reason string `json:"reason,omitempty"`
+
+	started time.Time
+	took    time.Duration
+}
+
+// Elapsed is how long the job ran, or has been running, in milliseconds.
+func (j liveJob) Elapsed() int64 {
+	if j.Status == "running" {
+		return time.Since(j.started).Milliseconds()
+	}
+	return j.took.Milliseconds()
 }
 
 // liveRun is the run this server started last. The run itself is in the project's
@@ -85,10 +96,9 @@ func (l *live) start(ctx context.Context, project string, in app.RunInput) error
 func (l *live) observe(run *liveRun, ev runner.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	set := func(status, reason string) {
-		if i := slices.IndexFunc(run.Jobs, func(j liveJob) bool { return j.Job == ev.Job }); i >= 0 {
-			run.Jobs[i].Status, run.Jobs[i].Reason = status, reason
-		}
+	job := &liveJob{}
+	if i := slices.IndexFunc(run.Jobs, func(j liveJob) bool { return j.Job == ev.Job }); i >= 0 {
+		job = &run.Jobs[i]
 	}
 	switch ev.Type {
 	case runner.EventPlan:
@@ -97,7 +107,7 @@ func (l *live) observe(run *liveRun, ev runner.Event) {
 			run.Jobs = append(run.Jobs, liveJob{Job: name, Status: "pending"})
 		}
 	case runner.EventStart:
-		set("running", "")
+		job.Status, job.started = "running", ev.Time
 	case runner.EventLine:
 		seq := run.Dropped + len(run.Lines) + 1
 		if len(run.Lines) == maxLines { // keep the end, where the failure is
@@ -106,7 +116,10 @@ func (l *live) observe(run *liveRun, ev runner.Event) {
 		}
 		run.Lines = append(run.Lines, liveLine{Seq: seq, Time: ev.Time, Job: ev.Job, Text: ev.Text})
 	case runner.EventFinish:
-		set(ev.Status, ev.Reason)
+		job.Status, job.Reason = ev.Status, ev.Reason
+		if !job.started.IsZero() { // one whose needs did not pass never starts
+			job.took = ev.Time.Sub(job.started)
+		}
 	}
 	l.notify()
 }

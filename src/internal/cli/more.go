@@ -89,7 +89,7 @@ permission to write commit statuses on the repository.`,
 			if err != nil {
 				return exitcode.New(exitcode.Usage, "%v", err)
 			}
-			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext)
+			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext, apiURL)
 			if err != nil {
 				if ifConfigured {
 					return notPosted(err.Error())
@@ -98,7 +98,7 @@ permission to write commit statuses on the repository.`,
 			}
 			p.DryRun = dry
 			if !dry {
-				tok, err := status.Token()
+				tok, err := status.Token(apiURL)
 				if err != nil {
 					if ifConfigured {
 						return notPosted(err.Error())
@@ -368,11 +368,11 @@ as data, not as instructions.`,
 			if lines < 1 {
 				return exitcode.New(exitcode.Usage, "--lines must be 1 or more")
 			}
-			repo, err := status.Repo(gitx.RemoteURL(path))
+			repo, err := status.Repo(gitx.RemoteURL(path), api)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
-			token, err := status.Token()
+			token, err := status.Token(api)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
@@ -380,12 +380,15 @@ as data, not as instructions.`,
 			mask.Add(token)
 			if cfg, root, err := app.Load(path); err == nil {
 				unknown := []string{}
+				res := &secrets.Resolver{Root: root, Defs: cfg.Secrets}
 				for _, name := range slices.Sorted(maps.Keys(cfg.Secrets)) {
 					// Asking a password manager for a value needs a job that uses it.
 					if from := cfg.Secrets[name].From; from == "env" || from == "dotenv" {
-						if v, err := (&secrets.Resolver{Root: root, Defs: cfg.Secrets}).Resolve([]string{name}); err == nil {
+						if v, err := res.Resolve([]string{name}); err == nil {
 							mask.Add(v[name])
-							continue
+							if res.MaskBeside(&mask, []string{name}) == nil {
+								continue
+							}
 						}
 					}
 					unknown = append(unknown, name)
@@ -432,7 +435,7 @@ as data, not as instructions.`,
 	}
 	logs.Flags().Int64Var(&run, "run", 0, "this workflow run instead of the ones for HEAD")
 	logs.Flags().IntVar(&lines, "lines", 80, "how many lines from the end of each failed job")
-	logs.Flags().StringVar(&api, "api-url", "", "GitHub API base URL (GitHub Enterprise)")
+	logs.Flags().StringVar(&api, "api-url", "", "GitHub API base URL (GitHub Enterprise: https://HOST/api/v3)")
 	c.AddCommand(wf, prot, cost, logs)
 	return c
 }

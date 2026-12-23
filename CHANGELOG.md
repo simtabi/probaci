@@ -6,6 +6,51 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed after the second audit of the port
+
+- **A GitHub import lists every key it does not use.** `needs`, `environment`, `permissions`,
+  `concurrency`, `outputs`, options of a service and of `actions/checkout` disappeared without a word.
+  A workflow's own `defaults` are now used.
+- **Yarn 1 projects get commands Yarn 1 has.** They got `--immutable` and `yarn npm audit`. Their
+  lockfile is now audited with trivy, as are Ruby projects without `bundler-audit`; a Ruby or Rust
+  project without a lockfile gets a warning. **Run `local-ci init` in a new folder, or correct these
+  jobs by hand, in a config generated earlier.**
+- **`clean --containers` uses the configured `runner.runtime`.** It always used the first one installed.
+- **`doctor` lists unpinned images of jobs and services**, not only those under `images:`.
+- **`init --force` and `config migrate --force` keep a copy** of each file they replace, in
+  `.local-ci/backups/`.
+- **Run folders and logs can be read by their owner only.** Other users of the machine could read them.
+- **`status post` and `remote logs` work with GitHub Enterprise** when `--api-url` names the server. They
+  read its token from `GH_ENTERPRISE_TOKEN` or `gh`, and no longer send it a github.com token. For
+  `*.ghe.com` they read `GH_TOKEN`, as `gh` does.
+- The web UI's licences page said that everything in it is under the MIT licence.
+
+### Added from the second audit
+
+- `run --dry-run` takes several projects.
+- `run` says when it tests uncommitted changes.
+- `init` and `doctor` name the usual linter a project does not use.
+- With a `dotenv` secret, the other credentials in that file are masked too, in `remote logs` as well. A
+  short or plain word is masked only where it stands alone.
+- `doctor` says whether the container runtime is rootless, lists the project's languages, version control
+  and CI platforms, and mentions more than 50 kept runs.
+- `local-ci version`, and `local-ci ui` as another name for `serve`.
+- Web UI: runs in progress are in the lists, also those from a terminal; each running job shows its time;
+  the configuration page shows the server's address and the run folder. `serve --addr` takes a port, and
+  says when the default port was taken.
+- **Jobs can name what they need.** `needs: [build]` starts a job after `build` has passed, and skips it
+  when `build` does not pass. Every report names the jobs that did not run for that reason.
+- **Workflows are imported more faithfully.** Every combination of a matrix becomes a job, `needs` is kept,
+  a setup action's version chooses the image, and an `if:` that is false for a pull request leaves its step
+  or job out. `timeout-minutes` of a step and `path` of `actions/checkout` are applied.
+- Workflows of Gitea and Forgejo are imported too.
+- A release carries its source and an SBOM for each archive.
+- `src/scripts/refresh-digests.sh` moves the images pinned in the job defaults and the tools image to their
+  tags' current digests.
+- The sandbox page maps its controls to the CIS Docker Benchmark and NIST SP 800-190.
+- `doctor` warns about `matrix:` in the configuration, which nothing has ever used.
+- `tui` uses ASCII marks where the locale is not UTF-8, and nothing is coloured with `TERM=dumb`.
+
 ### Changed
 
 - **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.

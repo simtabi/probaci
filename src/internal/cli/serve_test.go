@@ -2,7 +2,9 @@ package cli_test
 
 import (
 	"bufio"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
@@ -56,9 +59,62 @@ func TestServePrintsOneDocumentAndServes(t *testing.T) {
 	}
 }
 
+// serve starts "local-ci serve" and returns what it prints until the address is there.
+func serve(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(bin, append([]string{"serve", "--no-open"}, args...)...)
+	cmd.Dir = dir
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	var out strings.Builder
+	for lines := bufio.NewScanner(pipe); lines.Scan(); {
+		out.WriteString(lines.Text() + "\n")
+		if strings.Contains(lines.Text(), "/?token=") {
+			return out.String()
+		}
+	}
+	t.Fatalf("no address: %s", out.String())
+	return ""
+}
+
+func TestServeTakesAnAddressWithAPortAndSaysWhenItMoved(t *testing.T) {
+	testutil.Isolate(t)
+	testutil.RequireListen(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("true")})
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := free.Addr().String()
+	free.Close()
+	if out := serve(t, dir, "--addr", at); !strings.Contains(out, "http://"+at+"/") || strings.Contains(out, "in use") {
+		t.Errorf("--addr %s: %s", at, out)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second) // if it finds a port after all, it serves
+	defer stop()
+	taken := exec.CommandContext(ctx, bin, "serve", "--no-open", "--addr", at)
+	taken.Dir = dir
+	if out, _ := taken.CombinedOutput(); taken.ProcessState.ExitCode() != 4 {
+		t.Errorf("a chosen port that is taken: exit %d %s", taken.ProcessState.ExitCode(), out)
+	}
+	if held, err := net.Listen("tcp", "127.0.0.1:7844"); err == nil { // else something else has it already
+		defer held.Close()
+	}
+	if out := serve(t, dir); !strings.Contains(out, "port 7844 is in use") {
+		t.Errorf("a port that moved: %s", out)
+	}
+}
+
 func TestServeRefusesOtherMachinesAndBadPaths(t *testing.T) {
 	for _, args := range [][]string{
-		{"--addr", "0.0.0.0"}, {"--addr", "::"}, {"--addr", ""}, {"--addr", "example.com"}, {"--addr", "127.0.0.1:80"},
+		{"--addr", "0.0.0.0"}, {"--addr", "::"}, {"--addr", ""}, {"--addr", "example.com"}, {"--addr", "0.0.0.0:7850"}, {"--addr", ":7850"},
+		{"--addr", "127.0.0.1:70000"}, {"--addr", "127.0.0.1:http"}, {"--addr", "127.0.0.1:7850", "--port", "7851"},
 		{"--port", "70000"}, {"--port", "-1"}, {"no-such-folder"},
 	} {
 		if out, code := lci(t, t.TempDir(), append([]string{"serve", "--json"}, args...)...); code != 2 {

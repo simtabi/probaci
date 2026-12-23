@@ -100,6 +100,10 @@ equivalent is listed with what to do about it.`,
 			if _, err := config.Parse(raw, config.FileName); err != nil {
 				return exitcode.New(exitcode.ConfigError, "the settings in %s do not make a valid config: %v", file, err)
 			}
+			kept, err := backup(root, config.FileName, raw)
+			if err != nil {
+				return exitcode.New(exitcode.Environment, "keep a copy of %s: %v", target, err)
+			}
 			if err := os.WriteFile(target, raw, 0o644); err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
@@ -110,7 +114,13 @@ equivalent is listed with what to do about it.`,
 				unmapped = []migrate.Unmapped{}
 			}
 			doc := map[string]any{"from": file, "written": target, "jobs": len(cfg.Jobs), "unmapped": unmapped, "next": []string{"review " + config.FileName, "local-ci doctor", "local-ci run --tier pre-push"}}
+			if kept != "" {
+				doc["backups"] = []string{kept}
+			}
 			return printer(g).Emit(doc, func(w io.Writer) {
+				if kept != "" {
+					fmt.Fprintf(w, "copied the old one to %s\n", kept)
+				}
 				fmt.Fprintf(w, "wrote %s with %d jobs from %s\n", target, len(cfg.Jobs), file)
 				for _, u := range unmapped {
 					fmt.Fprintf(w, "  not carried over: %s: %s\n", report.Plain(u.Key), u.Reason)

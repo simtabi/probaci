@@ -26,6 +26,7 @@
         "parser": {"enum": ["generic", "go-test", "junit", "sarif", "eslint-unix", "none"]},
         "junit": {"type": "string"},
         "sarif": {"type": "string"},
+        "needs": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Jobs of the same run that must pass before this one starts; if one does not, this job is skipped and the run fails for that one."},
         "paths": {"$ref": "#/$defs/stringList", "description": "Globs (relative to dir) that make this job affected for --changed-only."},
         "affected_by": {"$ref": "#/$defs/stringList", "description": "Extra globs relative to the project root (e.g. a workspace dependency) that also make this job affected."},
         "timeout": {"$ref": "#/$defs/duration"},

@@ -3,6 +3,14 @@
 <div class="page-body"><div class="container-xl">
 {{template "projects" .}}
 {{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">The configuration cannot be used</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+<section class="card mb-3" aria-labelledby="server">
+  <div class="card-header"><h2 class="card-title" id="server">This server</h2></div>
+  <div class="card-body"><dl class="row mb-0">
+    <dt class="col-sm-3">Address</dt><dd class="col-sm-9 text-break">{{.Address}}</dd>
+    <dt class="col-sm-3">Runs are kept in</dt><dd class="col-sm-9 text-break">{{.Runs}}</dd>
+    <dt class="col-sm-3">Runs from here</dt><dd class="col-sm-9 mb-0">{{if $.ReadOnly}}Read-only: none can be started or cancelled{{else}}Can be started and cancelled{{end}}</dd>
+  </dl></div>
+</section>
 {{with .Shown}}
 <section class="card mb-3" aria-labelledby="jobs">
   <div class="card-header"><h2 class="card-title" id="jobs">Jobs</h2></div>

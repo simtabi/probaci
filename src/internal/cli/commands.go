@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,8 +78,10 @@ type InitResult struct {
 	Root     string              `json:"root"`
 	Written  []string            `json:"written"`
 	Skipped  []string            `json:"skipped,omitempty"`
+	Backups  []string            `json:"backups,omitempty"` // copies of what --force replaced
 	Jobs     int                 `json:"jobs"`
 	Unmapped []ghimport.Unmapped `json:"unmapped_workflow_items,omitempty"`
+	Suggest  []string            `json:"suggestions,omitempty"`
 	Next     []string            `json:"next"`
 }
 
@@ -92,7 +96,8 @@ func cmdInit(g *globals) *cobra.Command {
   .local-ci/Dockerfile             a digest-pinned toolchain image for this project
   AGENTS.md, CLAUDE.md             a marked local-ci section (content outside it is kept)
   .gitignore                       entries for run artifacts
-Existing files are never overwritten unless --force is given (and .local-ci.yml is
+Existing files are never overwritten unless --force is given, which first copies them
+to .local-ci/backups/ (and .local-ci.yml is
 protected, so a forced rewrite that weakens checks still trips the guardrails).`,
 		Example: `  local-ci init
   local-ci init ../shop --hooks --agent-hooks --remote-workflow --json`,
@@ -109,6 +114,11 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				res.Unmapped = det.Workflows.Unmapped
 			}
 			res.Jobs = len(cfg.Jobs)
+			for _, p := range det.Packages {
+				if tool := p.MissingLinter(); tool != "" {
+					res.Suggest = append(res.Suggest, p.Dir+" does not use "+tool+", the usual linter for "+p.Ecosystem)
+				}
+			}
 			raw, err := config.Marshal(cfg)
 			if err != nil {
 				return err
@@ -121,6 +131,13 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				if _, err := os.Stat(p); err == nil && !force {
 					res.Skipped = append(res.Skipped, rel)
 					return nil
+				}
+				kept, err := backup(root, rel, data)
+				if err != nil {
+					return exitcode.New(exitcode.Environment, "keep a copy of %s: %v", rel, err)
+				}
+				if kept != "" {
+					res.Backups = append(res.Backups, kept)
 				}
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 					return err
@@ -186,11 +203,17 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				for _, f := range res.Written {
 					fmt.Fprintf(w, "  wrote   %s\n", f)
 				}
+				for _, f := range res.Backups {
+					fmt.Fprintf(w, "  backup  %s\n", f)
+				}
 				for _, f := range res.Skipped {
 					fmt.Fprintf(w, "  kept    %s (exists; --force to overwrite)\n", f)
 				}
 				for _, u := range res.Unmapped {
 					fmt.Fprintf(w, "  unmapped %s/%s %s: %s\n", u.Workflow, u.Job, u.Step, u.Reason)
+				}
+				for _, s := range res.Suggest {
+					fmt.Fprintf(w, "  suggest %s\n", s)
 				}
 				fmt.Fprintln(w, "next: "+strings.Join(res.Next, "; "))
 			})
@@ -213,13 +236,48 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
+// backup copies root/rel to .local-ci/backups/<time>/ before next replaces it, and
+// returns the copy's path from root. A missing or equal file needs no copy.
+func backup(root, rel string, next []byte) (string, error) {
+	old, err := os.ReadFile(filepath.Join(root, rel))
+	if errors.Is(err, os.ErrNotExist) || err == nil && bytes.Equal(old, next) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	to := filepath.Join(store.Dir, "backups", time.Now().UTC().Format("20060102T150405.000000Z"), rel)
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(to)), 0o700); err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(to), os.WriteFile(filepath.Join(root, to), old, 0o600)
+}
+
 func ensureGitignore(root string) (bool, error) {
 	p := filepath.Join(root, ".gitignore")
 	b, _ := os.ReadFile(p)
 	if strings.Contains(string(b), "# local-ci run state") {
-		return false, nil
+		const runs, backups = "/.local-ci/runs/", "/.local-ci/backups/"
+		lines, at := strings.SplitAfter(string(b), "\n"), -1
+		for i, l := range lines {
+			switch strings.TrimSpace(l) {
+			case backups:
+				return false, nil
+			case runs:
+				at = i
+			}
+		}
+		if at < 0 {
+			return false, nil
+		}
+		// Same end of line as its neighbour, which may be the last line without one.
+		own := strings.Replace(lines[at], runs, backups, 1)
+		if !strings.HasSuffix(own, "\n") {
+			own += "\n"
+		}
+		return true, os.WriteFile(p, []byte(strings.Join(slices.Insert(lines, at, own), "")), 0o644)
 	}
-	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
+	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/backups/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
 	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
 		block = "\n" + block
 	}
@@ -270,17 +328,32 @@ with a report per project.`,
 					path += " "
 				}
 				return func(ev runner.Event) {
-					if ev.Type != runner.EventFinish {
-						return
+					switch {
+					case ev.Type == runner.EventPlan && ev.Uncommitted:
+						fmt.Fprintf(os.Stderr, "%stesting the files on disk, uncommitted changes included\n", path)
+					case ev.Type == runner.EventFinish:
+						fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 					}
-					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 				}
 			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
 			if len(args) > 1 && dry {
-				return exitcode.New(exitcode.Usage, "--dry-run takes one project at a time")
+				all, code := app.PlanMany(args, in)
+				if err := p.Emit(all, func(w io.Writer) {
+					for _, one := range all.Projects {
+						fmt.Fprintf(w, "== %s\n", one.Path)
+						if one.Plan != nil {
+							humanPlan(w, one.Plan)
+						} else {
+							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
+						}
+					}
+				}); err != nil {
+					return err
+				}
+				return exitWith(code)
 			}
 			if len(args) > 1 {
 				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
@@ -342,7 +415,7 @@ func humanPlan(w io.Writer, r *app.PlanResult) {
 		}
 		n++
 		fmt.Fprintf(w, "run   %s", report.Plain(j.Name))
-		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
+		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"after", strings.Join(j.Needs, ", ")}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
 			if kv[1] != "" {
 				fmt.Fprintf(w, "  %s %s", kv[0], report.Plain(kv[1]))
 			}
@@ -600,8 +673,15 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root := absPath(pathArg(args))
-			if _, r, err := config.Find(root); err == nil {
+			runtime := "auto"
+			var runtimeNote string
+			if file, r, err := config.Find(root); err == nil {
 				root = r
+				if cfg, err := config.Load(file); err == nil {
+					runtime = cfg.Runner.Runtime
+				} else {
+					runtimeNote = config.FileName + " cannot be read, so its runner.runtime is not used: " + err.Error()
+				}
 			}
 			st := store.New(root)
 			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
@@ -625,7 +705,10 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 				}
 			}
 			if containers {
-				bin, err := runner.DetectRuntime("auto")
+				if runtimeNote != "" {
+					res.Notes = append(res.Notes, runtimeNote)
+				}
+				bin, err := runner.DetectRuntime(runtime)
 				if err != nil {
 					res.Notes = append(res.Notes, err.Error())
 				} else {

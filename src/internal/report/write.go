@@ -55,7 +55,7 @@ func Compact(r *Record, maxBytes int) AgentReport {
 		maxBytes = DefaultMaxBytes
 	}
 	a := AgentReport{Status: r.Status, ExitCode: r.ExitCode, ExitName: r.ExitName, RunID: r.ID, Tier: r.Tier, Record: filepath.Join(r.Dir, "record.json"), Flaky: r.Flaky}
-	var failed, passed, other int
+	var failed, passed, other, held int
 	for _, j := range r.Jobs {
 		for _, w := range j.Warnings {
 			a.Warnings = append(a.Warnings, j.Name+": "+w)
@@ -64,6 +64,9 @@ func Compact(r *Record, maxBytes int) AgentReport {
 		case StatusPass, StatusFlaky:
 			passed++
 		case StatusSkipped:
+			if notRun(j) {
+				held++
+			}
 		default:
 			if j.Status == StatusFail || j.Status == StatusTimeout || j.Status == StatusError || j.Status == StatusGuardrail {
 				failed++
@@ -81,7 +84,10 @@ func Compact(r *Record, maxBytes int) AgentReport {
 			a.Guardrails = append(a.Guardrails, v)
 		}
 	}
-	a.Summary = fmt.Sprintf("%d passed, %d failed of %d jobs; %d tests", passed, failed, passed+failed+other, r.TestCount)
+	a.Summary = fmt.Sprintf("%d passed, %d failed of %d jobs; %d tests", passed, failed, passed+failed+other+held, r.TestCount)
+	if held > 0 {
+		a.Summary += fmt.Sprintf("; %d not run, because what they need did not pass", held)
+	}
 	if len(r.Flaky) > 0 {
 		a.Summary += fmt.Sprintf("; %d flaky", len(r.Flaky))
 	}
@@ -135,10 +141,17 @@ func Compact(r *Record, maxBytes int) AgentReport {
 	return a
 }
 
+// notRun reports a job that was part of the run and was held back, unlike one that was
+// never selected.
+func notRun(j JobResult) bool { return j.Status == StatusSkipped && len(j.Warnings) > 0 }
+
 // Human writes a short summary for people.
 func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 	mark := map[string]string{StatusPass: paint("32", "ok  "), StatusFlaky: paint("33", "flky"), StatusFail: paint("31", "FAIL"), StatusError: paint("35", "ERR "), StatusTimeout: paint("31", "TIME"), StatusSkipped: paint("2", "skip"), StatusCancelled: paint("2", "cncl"), StatusGuardrail: paint("31", "GUARD")}
 	for _, j := range r.Jobs {
+		if notRun(j) {
+			fmt.Fprintf(w, "%s %-40s not run: %s\n", mark[j.Status], j.Name, j.Reason)
+		}
 		if j.Status == StatusSkipped {
 			continue
 		}
@@ -219,6 +232,9 @@ func JUnit(path string, r *Record) error {
 	}
 	out := suites{Name: "local-ci " + r.Tier}
 	for _, j := range r.Jobs {
+		if notRun(j) {
+			out.Suites = append(out.Suites, ts{Name: j.Name, Tests: 1, Time: "0.000", Cases: []tc{{Name: j.Name, Classname: j.Kind, Skipped: &struct{}{}}}})
+		}
 		if j.Status == StatusSkipped {
 			continue
 		}

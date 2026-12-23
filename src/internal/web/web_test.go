@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -361,7 +362,15 @@ func TestOneRunAtATimeAndCancel(t *testing.T) {
 	if w := b.post("/runs", url.Values{"tier": {"pre-push"}}); w.Code != 409 || !strings.Contains(w.Body.String(), `href="/runs/current"`) {
 		t.Errorf("a second run: %d", w.Code)
 	}
+	for _, path := range []string{"/", "/runs"} {
+		if list := b.get(path).Body.String(); !strings.Contains(list, `<td><a href="/runs/current">`) || !strings.Contains(list, ">running</span>") {
+			t.Errorf("%s does not list the run in progress", path)
+		}
+	}
 	page := b.get("/runs/current").Body.String()
+	if !regexp.MustCompile(`data-role="time">[0-9.]+m?s<`).MatchString(page) {
+		t.Error("the running job has no time")
+	}
 	if !strings.Contains(page, "data-events=") || !strings.Contains(page, "began") || !strings.Contains(page, "Cancel run") {
 		t.Error("the page of the run in progress lacks its output or its button")
 	}
@@ -476,7 +485,7 @@ func TestEventsFollowTheRunToItsEnd(t *testing.T) {
 	}
 	all := get("")
 	text := fmt.Sprint(all)
-	if len(all) == 0 || all[len(all)-1].event != "done" || !strings.Contains(text, "began") || !strings.Contains(text, "ended") || !strings.Contains(text, `"status":"pass"`) {
+	if len(all) == 0 || all[len(all)-1].event != "done" || !strings.Contains(text, "began") || !strings.Contains(text, "ended") || !strings.Contains(text, `"status":"pass"`) || !regexp.MustCompile(`"ms":[2-9][0-9]{3}`).MatchString(text) {
 		t.Fatalf("events %s", text)
 	}
 	var lines []sse
@@ -585,6 +594,41 @@ func TestAForgedRecordOpensNoOtherFile(t *testing.T) {
 		if w := b.get("/runs/" + p + "/record.json"); w.Code == 200 {
 			t.Errorf("run %s answered", p)
 		}
+	}
+}
+
+// A run from a terminal is in the list while it goes on; one that died is not.
+func TestARunFromElsewhereIsListedWhileItGoesOn(t *testing.T) {
+	root := project(t, conf)
+	st := store.New(root)
+	live, dead := store.NewRunID(), store.NewRunID()
+	for id, pid := range map[string]string{live: strconv.Itoa(os.Getpid()), dead: "0"} {
+		dir, err := st.Create(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pid"), []byte(pid), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := signIn(t, newServer(t, false, root)).get("/runs").Body.String()
+	if n := strings.Count(page, ">running</span>"); n != 1 || strings.Contains(page, `href="/runs/`+live) {
+		t.Errorf("%d running, or a link to a run without a record", n)
+	}
+}
+
+func TestSettingsNameTheServerAndTheRunFolder(t *testing.T) {
+	root := project(t, conf)
+	s := newServer(t, true, root)
+	token := s.gate.token // gone once it is used
+	page := signIn(t, s).get("/config").Body.String()
+	for _, want := range []string{s.ln.Addr().String(), filepath.Join(root, ".local-ci", "runs"), "Read-only"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if token == "" || strings.Contains(page, token) {
+		t.Error("the page shows the sign-in token")
 	}
 }
 

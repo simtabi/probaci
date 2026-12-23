@@ -96,6 +96,7 @@ type Job struct {
 	Parser     string            `yaml:"parser,omitempty" json:"parser,omitempty"`
 	JUnit      string            `yaml:"junit,omitempty" json:"junit,omitempty"`
 	SARIF      string            `yaml:"sarif,omitempty" json:"sarif,omitempty"`
+	Needs      []string          `yaml:"needs,omitempty" json:"needs,omitempty"`
 	Paths      []string          `yaml:"paths,omitempty" json:"paths,omitempty"`
 	AffectedBy []string          `yaml:"affected_by,omitempty" json:"affected_by,omitempty"`
 	Timeout    string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
@@ -374,6 +375,9 @@ func (c *Config) check() error {
 			return fmt.Errorf("job %q: image %q is not an image reference", j.Name, j.Image)
 		}
 	}
+	if err := c.checkNeeds(); err != nil {
+		return err
+	}
 	for k, v := range c.Images {
 		if strings.HasPrefix(v, "-") {
 			return fmt.Errorf("images: %s %q is not an image reference", k, v)
@@ -382,6 +386,51 @@ func (c *Config) check() error {
 	for k, sv := range c.Services {
 		if strings.HasPrefix(sv.Image, "-") {
 			return fmt.Errorf("services: %s image %q is not an image reference", k, sv.Image)
+		}
+	}
+	return nil
+}
+
+// checkNeeds refuses needs that no order of the jobs can satisfy.
+func (c *Config) checkNeeds() error {
+	jobs := map[string]Job{}
+	for _, j := range c.Jobs {
+		jobs[j.Name] = j
+	}
+	for _, j := range c.Jobs {
+		if j.Builtin != "" && len(j.Needs) > 0 {
+			return fmt.Errorf("job %q: a builtin has its fixed place in a run and takes no needs", j.Name)
+		}
+		for _, n := range j.Needs {
+			if other, ok := jobs[n]; !ok {
+				return fmt.Errorf("job %q: needs unknown job %q", j.Name, n)
+			} else if other.Builtin != "" {
+				return fmt.Errorf("job %q: needs %q, a builtin; only jobs with run: can be needed", j.Name, n)
+			}
+		}
+	}
+	const open, done = 1, 2
+	state := map[string]int{}
+	var visit func(name string) error
+	visit = func(name string) error {
+		switch state[name] {
+		case open:
+			return fmt.Errorf("job %q: its needs lead back to itself", name)
+		case done:
+			return nil
+		}
+		state[name] = open
+		for _, n := range jobs[name].Needs {
+			if err := visit(n); err != nil {
+				return err
+			}
+		}
+		state[name] = done
+		return nil
+	}
+	for _, j := range c.Jobs {
+		if err := visit(j.Name); err != nil {
+			return err
 		}
 	}
 	return nil

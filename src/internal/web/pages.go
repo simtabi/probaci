@@ -169,7 +169,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		for i, j := range run.Jobs {
 			if sent[j.Job] != j {
 				sent[j.Job] = j
-				send("job", 0, map[string]any{"index": i, "job": j.Job, "status": j.Status, "reason": j.Reason, "class": badge(j.Status)})
+				send("job", 0, map[string]any{"index": i, "job": j.Job, "status": j.Status, "reason": j.Reason, "ms": j.Elapsed(), "class": badge(j.Status)})
 			}
 		}
 		for _, l := range run.Lines {
@@ -195,11 +195,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listed is a finished run as the lists show it.
+// listed is a run as the lists show it. One that goes on has a stand-in record.
 type listed struct {
 	Project string
 	Record  *report.Record
 	Failed  int
+	Live    bool
+	Link    string // "" for a run that another program started and has not finished
 }
 
 // list reads the newest records of the projects.
@@ -219,9 +221,12 @@ func (s *Server) list(roots []string, limit int) []listed {
 		}
 		rec, err := app.LastRecord(f.root, f.id)
 		if err != nil {
-			continue // still running, or ended before it had a record
+			if store.New(f.root).Live(f.id) { // else it ended before it had a record
+				out = append(out, s.goingOn(f.root, f.id))
+			}
+			continue
 		}
-		one := listed{Project: f.root, Record: rec}
+		one := listed{Project: f.root, Record: rec, Link: "/runs/" + f.id}
 		one.Record.ID = f.id // the folder's name, whatever the file says
 		for _, j := range rec.Jobs {
 			if badge(j.Status) == "badge-bad" {
@@ -231,6 +236,19 @@ func (s *Server) list(roots []string, limit int) []listed {
 		out = append(out, one)
 	}
 	return out
+}
+
+// goingOn is the row of a run that has no record yet.
+func (s *Server) goingOn(root, id string) listed {
+	one := listed{Project: root, Live: true, Record: &report.Record{ID: id, Status: "running"}}
+	if at, err := time.Parse("20060102T150405Z", strings.SplitN(id, "-", 2)[0]); err == nil {
+		one.Record.Started = at.Format(time.RFC3339)
+		one.Record.DurationMS = time.Since(at).Milliseconds()
+	}
+	if run, _, ok := s.live.get(0); ok && run.Running() && run.RunID == id {
+		one.Link, one.Record.Tier = "/runs/current", run.Input.Tier
+	}
+	return one
 }
 
 func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
@@ -341,8 +359,10 @@ func readLog(runDir, path string) ([]byte, bool, error) {
 
 type configData struct {
 	picker
-	Shown *app.ShownConfig
-	Err   string
+	Shown   *app.ShownConfig
+	Err     string
+	Address string // of this server, without the sign-in token
+	Runs    string // where the project's runs are kept
 }
 
 func (s *Server) config(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +371,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		s.noProject(w, r)
 		return
 	}
-	d := configData{picker: p}
+	d := configData{picker: p, Address: "http://" + s.ln.Addr().String(), Runs: filepath.Join(p.Root, store.Dir, "runs")}
 	shown, err := app.ShowConfig(p.Root)
 	if err != nil {
 		d.Err = report.Plain(err.Error())

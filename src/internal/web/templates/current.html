@@ -10,7 +10,7 @@
     <section class="card" aria-labelledby="jobs">
       <div class="card-header"><h2 class="card-title" id="jobs">Jobs</h2><div class="card-actions text-secondary" id="progress" role="status">{{if not .Jobs}}{{if .Running}}Preparing{{end}}{{end}}</div></div>
       <div class="list-group list-group-flush" id="job-list">
-        {{range .Jobs}}<div class="list-group-item d-flex justify-content-between align-items-start"><span class="text-break">{{plain .Job}}<span class="d-block text-secondary small" data-role="reason">{{.Reason}}</span></span><span class="badge {{badge .Status}}" data-role="status">{{.Status}}</span></div>{{end}}
+        {{range .Jobs}}<div class="list-group-item d-flex justify-content-between align-items-start"><span class="text-break">{{plain .Job}}<span class="d-block text-secondary small" data-role="reason">{{.Reason}}</span></span><span class="text-nowrap ms-2"><span class="text-secondary small me-2" data-role="time">{{if ne .Status "pending"}}{{dur .Elapsed}}{{end}}</span><span class="badge {{badge .Status}}" data-role="status">{{.Status}}</span></span></div>{{end}}
       </div>
     </section>
   </div>

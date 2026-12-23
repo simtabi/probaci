@@ -61,6 +61,18 @@ archives:
       - src: vm/packer/**/*
         dst: share/local-ci/packer
 
+# The source as it was at the tag. GitHub's own archives of a tag are made on request,
+# and their checksums are not promised to stay the same.
+source:
+  enabled: true
+  name_template: '{{ .ProjectName }}_source'
+  prefix_template: '{{ .ProjectName }}-{{ .Version }}/'
+
+# What each archive contains, as SPDX JSON. The shared workflow installs syft;
+# `make snapshot` leaves this out.
+sboms:
+  - artifacts: archive
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

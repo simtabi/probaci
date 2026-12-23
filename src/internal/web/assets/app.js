@@ -59,12 +59,30 @@
       name.appendChild(reason);
       var status = make("span", "badge");
       status.setAttribute("data-role", "status");
-      item.appendChild(name);
-      item.appendChild(status);
+      var time = make("span", "text-secondary small me-2");
+      time.setAttribute("data-role", "time");
+      var end = make("span", "text-nowrap ms-2");
+      end.append(time, status);
+      item.append(name, end);
       list.appendChild(item);
     }
     return list.children[i];
   }
+
+  // The same form as the server's: 120ms, 4.2s, 1m5s.
+  function duration(ms) {
+    if (ms < 1000) { return Math.round(ms) + "ms"; }
+    if (ms < 59950) { return Math.round(ms / 100) / 10 + "s"; }
+    var s = Math.round(ms / 1000);
+    var h = Math.floor(s / 3600);
+    return (h ? h + "h" : "") + Math.floor(s % 3600 / 60) + "m" + s % 60 + "s";
+  }
+  // The clock of each running job counts on here between the server's messages.
+  window.setInterval(function () {
+    Array.prototype.forEach.call(list.children, function (n) {
+      if (n.since !== undefined) { n.querySelector("[data-role=time]").textContent = duration(performance.now() - n.since); }
+    });
+  }, 1000);
 
   var source = new EventSource(address);
   source.addEventListener("job", function (msg) {
@@ -74,6 +92,8 @@
     status.className = "badge " + e.class;
     status.textContent = e.status;
     r.querySelector("[data-role=reason]").textContent = e.reason;
+    r.since = e.status === "running" ? performance.now() - e.ms : undefined;
+    r.querySelector("[data-role=time]").textContent = e.status === "pending" ? "" : duration(e.ms);
     var all = Array.prototype.map.call(list.children, function (n) { return n.querySelector("[data-role=status]").textContent; });
     progress.textContent = all.filter(function (s) { return s !== "pending" && s !== "running"; }).length + " of " + all.length;
   });

@@ -145,9 +145,6 @@ func TestDryRunListsTheJobsAndRunsNothing(t *testing.T) {
 	if _, code := lci(t, dir, "run", "--dry-run", "--job", "nope"); code != 2 {
 		t.Errorf("an unknown job: exit %d", code)
 	}
-	if _, code := lci(t, dir, "run", "--dry-run", dir, dir); code != 2 {
-		t.Errorf("several projects: exit %d", code)
-	}
 }
 
 func TestLicensesPrintsEveryNotice(t *testing.T) {
