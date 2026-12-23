@@ -197,7 +197,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 			names = append(names, it.Job.Name)
 		}
 	}
-	e.events.send(Event{Type: EventPlan, Jobs: names, Total: total})
+	e.events.send(Event{Type: EventPlan, Jobs: names, Total: total, Uncommitted: e.rec.Dirty && !opt.Staged && !opt.Committed})
 	run := func(j config.Job, do func(context.Context, config.Job) *report.JobResult) {
 		e.events.send(Event{Type: EventStart, Job: j.Name})
 		r := do(rctx, j)
@@ -855,6 +855,7 @@ func (e *engine) jobEnv(j config.Job) (env, secretEnv map[string]string, err err
 	}
 	if len(j.Secrets) > 0 {
 		res := &secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}
+		e.masker.Add(res.Beside(j.Secrets)...)
 		vals, err := res.Resolve(j.Secrets)
 		if err != nil {
 			return nil, nil, err

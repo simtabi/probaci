@@ -97,11 +97,11 @@
     <thead><tr><th scope="col">Run</th><th scope="col">Result</th><th scope="col">Project</th><th scope="col">Tier</th><th scope="col">Tests</th><th scope="col">Time</th></tr></thead>
     <tbody>
     {{range .}}<tr>
-      <td><a href="/runs/{{.Record.ID}}">{{stamp .Record.Started}}</a>{{if .Record.Commit}}<div class="text-secondary small">{{short .Record.Commit}}{{if .Record.Branch}} on {{plain .Record.Branch}}{{end}}</div>{{end}}</td>
+      <td>{{if .Link}}<a href="{{.Link}}">{{stamp .Record.Started}}</a>{{else}}{{stamp .Record.Started}}{{end}}{{if .Record.Commit}}<div class="text-secondary small">{{short .Record.Commit}}{{if .Record.Branch}} on {{plain .Record.Branch}}{{end}}</div>{{end}}</td>
       <td>{{template "status" .Record.Status}}{{if .Failed}} <span class="text-secondary small">{{.Failed}} job{{if gt .Failed 1}}s{{end}}</span>{{end}}</td>
       <td title="{{.Project}}">{{base .Project}}</td>
       <td>{{plain .Record.Tier}}{{if .Record.Selection.Partial}} <span class="text-secondary">(partial)</span>{{end}}</td>
-      <td>{{.Record.TestCount}}</td>
+      <td>{{if not .Live}}{{.Record.TestCount}}{{end}}</td>
       <td class="text-nowrap">{{dur .Record.DurationMS}}</td>
     </tr>{{end}}
     </tbody>

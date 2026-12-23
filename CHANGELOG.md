@@ -24,6 +24,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read its token from `GH_ENTERPRISE_TOKEN` or `gh`, and no longer send it a github.com token.
 - The web UI's licences page said that everything in it is under the MIT licence.
 
+### Added from the second audit
+
+- `run --dry-run` takes several projects.
+- `run` says when it tests uncommitted changes.
+- `init` and `doctor` name the usual linter a project does not use.
+- With a `dotenv` secret, the other credentials in that file are masked too.
+- `doctor` says whether the container runtime is rootless, lists the project's languages, version control
+  and CI platforms, and mentions more than 50 kept runs.
+- `local-ci version`, and `local-ci ui` as another name for `serve`.
+- Web UI: runs in progress are in the lists, also those from a terminal; each running job shows its time;
+  the configuration page shows the server's address and the run folder. `serve --addr` takes a port, and
+  says when the default port was taken.
+- `tui` uses ASCII marks where the locale is not UTF-8, and nothing is coloured with `TERM=dumb`.
+
 ### Changed
 
 - **Each job works in its own copy of the project**, taken after its install, as on a hosted CI service.

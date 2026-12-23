@@ -4,9 +4,11 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -14,8 +16,10 @@ import (
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/detect"
 	"github.com/simtabi/local-ci/src/internal/gitx"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/store"
 )
 
 // Check is one finding.
@@ -58,6 +62,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	} else {
 		add(Check{Name: "git", Status: "ok"})
 	}
+	project(root, add)
 
 	switch {
 	case cfgErr != nil:
@@ -94,7 +99,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
-			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out})
+			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out + rights(runtimeFound)})
 			if strings.Contains(out, "Docker Desktop") {
 				add(Check{Name: "docker-desktop-licence", Status: "warn", Detail: "Docker Desktop needs a paid subscription in organisations with 250+ employees or $10M+ annual revenue (docker.com/pricing, checked 2026-11-04)", Fix: "use Colima (MIT), Podman or Rancher Desktop (Apache-2.0) if your company is above either threshold; OrbStack is $8/user/month for commercial use"})
 			}
@@ -207,6 +212,62 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		}
 	}
 	return rep
+}
+
+// maxRuns is how many runs a project may keep before doctor mentions them.
+const maxRuns = 50
+
+// project describes what local-ci sees in the folder.
+func project(root string, add func(Check)) {
+	if n := len(store.New(root).Runs()); n > maxRuns {
+		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, filepath.Join(store.Dir, "runs")), Fix: "local-ci clean --keep 20"})
+	}
+	det, err := detect.Run(root, detect.Options{})
+	if err != nil {
+		return
+	}
+	var languages, platforms []string
+	for _, p := range det.Packages {
+		languages = append(languages, p.Languages...)
+	}
+	for _, ci := range det.CIPlatforms {
+		platforms = append(platforms, ci.Name)
+	}
+	slices.Sort(languages)
+	for _, c := range []Check{
+		{Name: "languages", Detail: strings.Join(slices.Compact(languages), ", ")},
+		{Name: "ci-platforms", Detail: strings.Join(platforms, ", ")},
+	} {
+		if c.Detail != "" {
+			c.Status = "ok"
+			add(c)
+		}
+	}
+	if det.VCS != nil {
+		add(Check{Name: "version-control", Status: "ok", Detail: det.VCS.System})
+	}
+	for _, p := range det.Packages {
+		if tool := p.MissingLinter(); tool != "" {
+			add(Check{Name: "linter:" + p.Dir, Status: "warn", Detail: tool + ", the usual linter for " + p.Ecosystem + ", is not used here", Fix: "add " + tool + " to the project and a lint job to " + config.FileName + ", if you want one"})
+		}
+	}
+}
+
+// rights says whether the runtime's daemon runs as an ordinary user, or nothing
+// when it does not tell.
+func rights(bin string) string {
+	format := "{{json .SecurityOptions}}"
+	if bin == "podman" {
+		format = "{{.Host.Security.Rootless}}"
+	}
+	out, err := Probe(bin, "info", "--format", format)
+	switch {
+	case err != nil:
+		return ""
+	case out == "true" || strings.Contains(out, "rootless"):
+		return ", rootless"
+	}
+	return ", rootful (its daemon has root rights, in its own VM on macOS and Windows)"
 }
 
 // runtimeQuery asks a runtime for its server's version, which fails when the server

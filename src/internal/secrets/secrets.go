@@ -71,14 +71,7 @@ func (r *Resolver) Resolve(names []string) (map[string]string, error) {
 			}
 			val = v
 		case "dotenv":
-			file := def.File
-			if file == "" {
-				file = ".env"
-			}
-			if !filepath.IsAbs(file) {
-				file = filepath.Join(r.Root, file)
-			}
-			v, err := readDotenv(file, ref)
+			v, err := readDotenv(r.dotenvPath(def), ref)
 			if err != nil {
 				return nil, fmt.Errorf("secret %s: %w", name, err)
 			}
@@ -109,10 +102,64 @@ func (r *Resolver) Resolve(names []string) (map[string]string, error) {
 	return out, nil
 }
 
+// Beside returns the values that stand in the same dotenv files as the named
+// secrets and look like credentials themselves. A job with one value of a file can
+// often read the rest of it, so they are masked as well.
+func (r *Resolver) Beside(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if def, ok := r.Defs[name]; ok && def.From == "dotenv" {
+			_ = eachDotenv(r.dotenvPath(def), func(k, v string) bool {
+				if secretName.MatchString(k) || !ordinary.MatchString(v) {
+					out = append(out, v)
+				}
+				return true
+			}) // a file that cannot be read is reported by Resolve
+		}
+	}
+	return out
+}
+
+var (
+	secretName = regexp.MustCompile(`(?i)(pass|secret|token|credential|private|api_?key|_key$|^key$|_dsn$)`)
+	// ordinary values would only make a log unreadable when masked: words, numbers,
+	// host names, paths, and addresses without a password.
+	ordinary = regexp.MustCompile(`^(?:[A-Za-z]{1,20}(?:[ ._/-][A-Za-z]{1,20})*|[0-9.:,]*|\.{0,2}/[A-Za-z0-9._/-]*|[a-z][a-z0-9+.-]*://[^@?#]*)$`)
+)
+
+func (r *Resolver) dotenvPath(def config.Secret) string {
+	file := def.File
+	if file == "" {
+		file = ".env"
+	}
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(r.Root, file)
+	}
+	return file
+}
+
 func readDotenv(path, key string) (string, error) {
-	f, err := os.Open(path)
+	val, found := "", false
+	err := eachDotenv(path, func(k, v string) bool {
+		if k == key {
+			val, found = v, true
+		}
+		return !found
+	})
 	if err != nil {
 		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("%s not found in %s", key, filepath.Base(path))
+	}
+	return val, nil
+}
+
+// eachDotenv calls do with each name and value in the file until it returns false.
+func eachDotenv(path string, do func(k, v string) bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -120,16 +167,18 @@ func readDotenv(path, key string) (string, error) {
 		line := strings.TrimSpace(sc.Text())
 		line = strings.TrimPrefix(line, "export ")
 		k, v, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(k) != key {
+		if !ok || strings.HasPrefix(k, "#") {
 			continue
 		}
 		v = strings.TrimSpace(v)
 		if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
 			v = v[1 : len(v)-1]
 		}
-		return v, nil
+		if !do(strings.TrimSpace(k), v) {
+			return nil
+		}
 	}
-	return "", fmt.Errorf("%s not found in %s", key, filepath.Base(path))
+	return sc.Err()
 }
 
 // Masker redacts registered values and credential-shaped strings.

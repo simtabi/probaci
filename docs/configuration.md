@@ -67,7 +67,7 @@ secrets:
   SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
 ```
 
-A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not.
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not. With a `dotenv` secret, the other values of that file are masked as well when their name or shape is that of a credential; plain words, numbers, paths and addresses stay readable.
 
 ## `guardrails`
 

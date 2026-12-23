@@ -4,10 +4,12 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +27,19 @@ import (
 // maxLines is how much output is kept on screen. The job logs have it all.
 const maxLines = 5000
 
-// Available reports whether a person is at a terminal.
-func Available() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }
+// Available reports whether a person is at a terminal that can be drawn on.
+func Available() bool {
+	return os.Getenv("TERM") != "dumb" && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+}
+
+// plainMarks says whether the terminal may not show characters beyond ASCII.
+func plainMarks(getenv func(string) string, goos string) bool {
+	if goos == "darwin" || goos == "windows" {
+		return false
+	}
+	locale := strings.ToLower(cmp.Or(getenv("LC_ALL"), getenv("LC_CTYPE"), getenv("LANG")))
+	return !strings.Contains(locale, "utf-8") && !strings.Contains(locale, "utf8")
+}
 
 // Result is how the run ended, as app.Run returns it.
 type Result struct {
@@ -40,7 +53,7 @@ type Result struct {
 func Run(ctx context.Context, in app.RunInput, project string) (Result, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := tea.NewProgram(model{project: filepath.Base(project), tier: in.Tier, cancel: cancel, started: time.Now()}, tea.WithoutSignalHandler())
+	p := tea.NewProgram(model{project: filepath.Base(project), tier: in.Tier, cancel: cancel, started: time.Now(), ascii: plainMarks(os.Getenv, runtime.GOOS)}, tea.WithoutSignalHandler())
 	ended := make(chan Result, 1)
 	go func() {
 		var r Result
@@ -70,6 +83,7 @@ type model struct {
 	took          time.Duration
 	tick          int
 	w, h          int
+	ascii         bool
 }
 
 type tickMsg struct{}
@@ -174,6 +188,19 @@ var (
 // mark is a job's sign. The word beside it says the same, for a terminal without
 // colour and for a person who does not see it.
 func (m model) mark(status string) string {
+	if m.ascii {
+		switch status {
+		case report.StatusPass:
+			return good.Render("+")
+		case "running":
+			return amber.Render(string(`|/-\`[m.tick%4]))
+		case "pending", report.StatusSkipped, report.StatusCancelled:
+			return dim.Render("-")
+		case report.StatusFlaky:
+			return amber.Render("!")
+		}
+		return bad.Render("x")
+	}
 	switch status {
 	case report.StatusPass:
 		return good.Render("✓")
@@ -233,7 +260,11 @@ func (m model) choice(i int, text string) string {
 }
 
 func (m model) footer() string {
-	keys := dim.Render("  ↑↓ job  PgUp/PgDn scroll  q quit")
+	arrows := "↑↓"
+	if m.ascii {
+		arrows = "Up/Down"
+	}
+	keys := dim.Render("  " + arrows + " job  PgUp/PgDn scroll  q quit")
 	switch {
 	case m.leaving:
 		return amber.Render("cancelling") + dim.Render("  waiting for the jobs to stop")
@@ -244,7 +275,7 @@ func (m model) footer() string {
 				done++
 			}
 		}
-		return fmt.Sprintf("%d of %d done, %s", done, len(m.jobs), time.Since(m.started).Round(time.Second)) + dim.Render("  ↑↓ job  PgUp/PgDn scroll  q cancel")
+		return fmt.Sprintf("%d of %d done, %s", done, len(m.jobs), time.Since(m.started).Round(time.Second)) + dim.Render("  "+arrows+" job  PgUp/PgDn scroll  q cancel")
 	case m.result.Report == nil:
 		return bad.Render("no result: "+report.Plain(fmt.Sprint(m.result.Err))) + keys
 	case m.result.Code == exitcode.Pass:

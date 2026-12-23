@@ -31,6 +31,8 @@ type Event struct {
 	Reason string    `json:"reason,omitempty"` // finish
 	Done   int       `json:"done,omitempty"`   // finish: how many jobs have finished
 	Total  int       `json:"total,omitempty"`  // plan, finish
+	// plan: the files on disk are tested, and they are in no commit.
+	Uncommitted bool `json:"uncommitted,omitempty"`
 }
 
 // emitter hands events to one receiver, one at a time. A nil emitter, or one with

@@ -1,0 +1,96 @@
+package doctor_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/doctor"
+	"github.com/simtabi/local-ci/src/internal/testutil"
+)
+
+func byName(r doctor.Report) map[string]doctor.Check {
+	out := map[string]doctor.Check{}
+	for _, c := range r.Checks {
+		out[c.Name] = c
+	}
+	return out
+}
+
+func TestDoctorDescribesTheProject(t *testing.T) {
+	dir := testutil.Repo(t, map[string]string{
+		"package.json": `{"name":"a"}`, "api/go.mod": "module x\n", "api/x.go": "package x\n",
+		".github/workflows/ci.yml": "on: push\n", ".gitlab-ci.yml": "a: 1\n",
+	})
+	got := byName(doctor.Run(dir, nil, nil))
+	for name, want := range map[string]string{"languages": "go, javascript", "version-control": "git", "ci-platforms": "github, gitlab"} {
+		if c := got[name]; c.Status != "ok" || c.Detail != want {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	for name, tool := range map[string]string{"linter:.": "eslint", "linter:api": "golangci-lint"} {
+		if c := got[name]; c.Status != "warn" || !strings.Contains(c.Detail, tool) || c.Fix == "" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if _, ok := got["runs"]; ok {
+		t.Error("there are no runs to report")
+	}
+	testutil.Write(t, dir, map[string]string{"package.json": `{"name":"a","devDependencies":{"oxlint":"1"}}`, "api/.golangci.yml": "version: 2\n"})
+	got = byName(doctor.Run(dir, nil, nil))
+	for _, name := range []string{"linter:.", "linter:api"} {
+		if c, ok := got[name]; ok {
+			t.Errorf("%s has a linter: %+v", name, c)
+		}
+	}
+}
+
+func TestDoctorNoticesPiledUpRuns(t *testing.T) {
+	dir := t.TempDir()
+	add := func(from, to int) {
+		for i := from; i < to; i++ {
+			if err := os.MkdirAll(filepath.Join(dir, ".local-ci", "runs", "20260101T0000"+string(rune('0'+i/10))+string(rune('0'+i%10))+"Z-abcdef"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(0, 50)
+	if c, ok := byName(doctor.Run(dir, nil, nil))["runs"]; ok {
+		t.Errorf("50 runs are fine: %+v", c)
+	}
+	add(50, 51)
+	if c := byName(doctor.Run(dir, nil, nil))["runs"]; c.Status != "warn" || !strings.Contains(c.Detail, "51 runs") || !strings.Contains(c.Fix, "local-ci clean") {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestDoctorSaysWhoseRightsTheRuntimeHas(t *testing.T) {
+	look, probe := doctor.LookPath, doctor.Probe
+	t.Cleanup(func() { doctor.LookPath, doctor.Probe = look, probe })
+	doctor.LookPath = func(f string) (string, error) { return "/bin/" + f, nil }
+	for _, c := range []struct{ bin, answer, want string }{
+		{"docker", `["name=seccomp,profile=builtin","name=rootless"]`, "rootless"},
+		{"docker", `["name=seccomp,profile=builtin"]`, "rootful"},
+		{"podman", "true", "rootless"},
+		{"podman", "false", "rootful"},
+		{"nerdctl", `["name=rootless"]`, "rootless"},
+		{"docker", "", ""}, // no answer: nothing is claimed
+	} {
+		doctor.Probe = func(_ string, args ...string) (string, error) {
+			if f := args[len(args)-1]; strings.Contains(f, "SecurityOptions") || strings.Contains(f, "Rootless") {
+				if c.answer == "" {
+					return "no such field", errors.New("exit 1")
+				}
+				return c.answer, nil
+			}
+			return "5.0.0", nil
+		}
+		got := byName(doctor.Run(t.TempDir(), &config.Config{Runner: config.Runner{Isolation: "container", Runtime: c.bin}}, nil))["container-runtime"]
+		if got.Status != "ok" || c.want != "" && !strings.Contains(got.Detail, c.want) || c.want == "" && strings.Contains(got.Detail, "root") {
+			t.Errorf("%s answering %q: %+v", c.bin, c.answer, got)
+		}
+	}
+}

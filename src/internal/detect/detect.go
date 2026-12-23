@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -82,6 +83,22 @@ type Package struct {
 	Checks          []Check           `json:"checks"`
 	DependsOn       []string          `json:"depends_on,omitempty"`
 	Warnings        []string          `json:"warnings,omitempty"`
+}
+
+// MissingLinter names the linter most projects of this ecosystem use, when this one
+// has neither it nor a common replacement.
+func (p Package) MissingLinter() string {
+	usual := map[string][]string{
+		"go": {"golangci-lint"}, "node": {"eslint", "@biomejs/biome", "oxlint", "xo", "standard"},
+		"php": {"phpstan"}, "python": {"ruff", "flake8"}, "ruby": {"rubocop"},
+	}[p.Ecosystem]
+	if len(usual) == 0 || slices.ContainsFunc(usual, func(l string) bool { return slices.Contains(p.Linters, l) }) {
+		return ""
+	}
+	if p.Ecosystem == "node" && slices.ContainsFunc(p.Checks, func(c Check) bool { return c.Kind == KindLint }) {
+		return "" // its own lint script, whatever that runs
+	}
+	return usual[0]
 }
 
 // Workspace is a monorepo tool spanning several packages.

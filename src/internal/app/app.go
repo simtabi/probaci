@@ -243,6 +243,40 @@ func prepare(in RunInput) (runner.Options, error) {
 	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
 }
 
+// ProjectPlan is one project's part of a plan over several.
+type ProjectPlan struct {
+	Path     string      `json:"path"`
+	ExitCode int         `json:"exit_code"`
+	ExitName string      `json:"exit_name"`
+	Error    string      `json:"error,omitempty"` // why there is no plan
+	Plan     *PlanResult `json:"plan,omitempty"`
+}
+
+// MultiPlan is what `run --dry-run` prints for several projects.
+type MultiPlan struct {
+	DryRun   bool          `json:"dry_run"`
+	Projects []ProjectPlan `json:"projects"`
+}
+
+// PlanMany plans the same request in each path. The code is the most serious of all.
+func PlanMany(paths []string, in RunInput) (*MultiPlan, exitcode.Code) {
+	out := &MultiPlan{DryRun: true}
+	var codes []exitcode.Code
+	for _, p := range paths {
+		mine := in
+		mine.Path = p
+		one := ProjectPlan{Path: p}
+		plan, err := Plan(mine)
+		code := exitcode.Pass
+		if err != nil {
+			code, one.Error = exitcode.Of(err), err.Error()
+		}
+		one.Plan, one.ExitCode, one.ExitName = plan, int(code), code.Name()
+		out.Projects, codes = append(out.Projects, one), append(codes, code)
+	}
+	return out, exitcode.Worst(codes...)
+}
+
 // ProjectRun is one project's part of a run over several.
 type ProjectRun struct {
 	Path     string              `json:"path"`

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -23,8 +24,9 @@ func cmdServe(g *globals) *cobra.Command {
 	var port int
 	var noOpen, readOnly bool
 	c := &cobra.Command{
-		Use:   "serve [path...]",
-		Short: "Open the web UI: start runs, watch them, and read earlier ones",
+		Use:     "serve [path...]",
+		Aliases: []string{"ui"},
+		Short:   "Open the web UI: start runs, watch them, and read earlier ones",
 		Long: `Open the web UI on this machine: start a run, watch it, and read earlier runs,
 the configuration and the environment checks. It uses the same configuration and
 the same records as "local-ci run", and needs nothing from the network.
@@ -39,17 +41,27 @@ LOCAL_CI_NO_BROWSER=1 turns that off. With --json it prints the address as one
 JSON document and then serves.`,
 		Example: "  local-ci serve\n  local-ci serve ../api ../web --read-only",
 		RunE: func(c *cobra.Command, args []string) error {
+			chosen := c.Flags().Changed("port")
+			if host, p, err := net.SplitHostPort(addr); err == nil {
+				if chosen {
+					return exitcode.New(exitcode.Usage, "--addr %s already has a port; leave --port out", addr)
+				}
+				if port, err = strconv.Atoi(p); err != nil {
+					return exitcode.New(exitcode.Usage, "--addr %s: the port must be a number", addr)
+				}
+				addr, chosen = host, true
+			}
 			if !web.Loopback(addr) {
 				return exitcode.New(exitcode.Usage, "--addr %q is not an address of this machine alone; use 127.0.0.1 and an SSH tunnel (see --help)", addr)
 			}
 			if port < 0 || port > 65535 {
-				return exitcode.New(exitcode.Usage, "--port must be from 0 to 65535")
+				return exitcode.New(exitcode.Usage, "the port must be from 0 to 65535")
 			}
 			projects, err := projectRoots(args)
 			if err != nil {
 				return err
 			}
-			ln, err := web.Listen(addr, port, c.Flags().Changed("port"))
+			ln, err := web.Listen(addr, port, chosen)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
@@ -66,6 +78,9 @@ JSON document and then serves.`,
 				}
 				fmt.Fprintln(out, string(b))
 			} else {
+				if at := ln.Addr().(*net.TCPAddr).Port; port != 0 && at != port {
+					fmt.Fprintf(out, "port %d is in use, so this is on port %d\n", port, at)
+				}
 				fmt.Fprintf(out, "local-ci is at %s\nThe address signs in one browser, once. Press Ctrl-C to stop.\n", srv.URL())
 				if !noOpen && browserAllowed(os.Getenv, output.IsTerminal(os.Stdout), runtime.GOOS) {
 					if err := openBrowser(srv.URL()); err != nil {
@@ -76,7 +91,7 @@ JSON document and then serves.`,
 			return srv.Serve(c.Context())
 		},
 	}
-	c.Flags().StringVar(&addr, "addr", "127.0.0.1", "address of this machine to listen on")
+	c.Flags().StringVar(&addr, "addr", "127.0.0.1", "address of this machine to listen on, or address:port")
 	c.Flags().IntVar(&port, "port", web.DefaultPort, "port to listen on; a port given here is not replaced when it is taken")
 	c.Flags().BoolVar(&noOpen, "no-open", false, "do not open a browser")
 	c.Flags().BoolVar(&readOnly, "read-only", false, "show runs, but do not start or stop anything")

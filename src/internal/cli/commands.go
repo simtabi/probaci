@@ -81,6 +81,7 @@ type InitResult struct {
 	Backups  []string            `json:"backups,omitempty"` // copies of what --force replaced
 	Jobs     int                 `json:"jobs"`
 	Unmapped []ghimport.Unmapped `json:"unmapped_workflow_items,omitempty"`
+	Suggest  []string            `json:"suggestions,omitempty"`
 	Next     []string            `json:"next"`
 }
 
@@ -113,6 +114,11 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				res.Unmapped = det.Workflows.Unmapped
 			}
 			res.Jobs = len(cfg.Jobs)
+			for _, p := range det.Packages {
+				if tool := p.MissingLinter(); tool != "" {
+					res.Suggest = append(res.Suggest, p.Dir+" does not use "+tool+", the usual linter for "+p.Ecosystem)
+				}
+			}
 			raw, err := config.Marshal(cfg)
 			if err != nil {
 				return err
@@ -205,6 +211,9 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				}
 				for _, u := range res.Unmapped {
 					fmt.Fprintf(w, "  unmapped %s/%s %s: %s\n", u.Workflow, u.Job, u.Step, u.Reason)
+				}
+				for _, s := range res.Suggest {
+					fmt.Fprintf(w, "  suggest %s\n", s)
 				}
 				fmt.Fprintln(w, "next: "+strings.Join(res.Next, "; "))
 			})
@@ -305,17 +314,32 @@ with a report per project.`,
 					path += " "
 				}
 				return func(ev runner.Event) {
-					if ev.Type != runner.EventFinish {
-						return
+					switch {
+					case ev.Type == runner.EventPlan && ev.Uncommitted:
+						fmt.Fprintf(os.Stderr, "%stesting the files on disk, uncommitted changes included\n", path)
+					case ev.Type == runner.EventFinish:
+						fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 					}
-					fmt.Fprintf(os.Stderr, "%s[%d/%d] %s %s\n", path, ev.Done, ev.Total, ev.Status, ev.Job)
 				}
 			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
 			if len(args) > 1 && dry {
-				return exitcode.New(exitcode.Usage, "--dry-run takes one project at a time")
+				all, code := app.PlanMany(args, in)
+				if err := p.Emit(all, func(w io.Writer) {
+					for _, one := range all.Projects {
+						fmt.Fprintf(w, "== %s\n", one.Path)
+						if one.Plan != nil {
+							humanPlan(w, one.Plan)
+						} else {
+							fmt.Fprintf(w, "%s: %s\n", one.ExitName, one.Error)
+						}
+					}
+				}); err != nil {
+					return err
+				}
+				return exitWith(code)
 			}
 			if len(args) > 1 {
 				all, code := app.RunMany(c.Context(), args, in, parallel, progress)
