@@ -57,6 +57,34 @@ func Imported(name string) bool {
 	return slices.ContainsFunc(folders, func(f struct{ path, prefix string }) bool { return strings.HasPrefix(name, f.prefix) })
 }
 
+// Changed names what differs between the imported jobs of a configuration and what an
+// import makes of the workflows now: jobs that are new, gone, or have other steps. A
+// configuration without imported jobs left them out on purpose, so it gets nothing.
+func (r *Result) Changed(jobs []config.Job) []string {
+	now, had := map[string]string{}, map[string]bool{}
+	for _, j := range r.Jobs {
+		now[j.Name] = j.Run
+	}
+	var out []string
+	for _, j := range jobs {
+		if !Imported(j.Name) {
+			continue
+		}
+		had[j.Name] = true
+		if run, ok := now[j.Name]; !ok {
+			out = append(out, j.Name+" (gone)")
+		} else if !strings.Contains(j.Run, strings.TrimSpace(run)) { // lines may have been added
+			out = append(out, j.Name+" (other steps)")
+		}
+	}
+	for _, j := range r.Jobs {
+		if len(had) > 0 && !had[j.Name] {
+			out = append(out, j.Name+" (new)")
+		}
+	}
+	return out
+}
+
 type workflow struct {
 	Name     string               `yaml:"name"`
 	Env      map[string]string    `yaml:"env"`
@@ -743,12 +771,7 @@ func (j *jobImport) finish() bool {
 	}
 	job.Run = jobScript(j.exports, j.cmds, job.Dir, cmp.Or(j.os(), "Linux"))
 	for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": j.id, "GITHUB_WORKFLOW": cmp.Or(j.workflowImport.from.Name, j.path)} {
-		if strings.Contains(job.Run, name) {
-			job.Env[name] = v
-		}
-	}
-	if len(job.Env) == 0 {
-		job.Env = nil
+		job.Env[name] = v
 	}
 	for _, m := range secretRe.FindAllStringSubmatch(strings.Join(j.used, "\n"), -1) {
 		if m[1] != "GITHUB_TOKEN" {

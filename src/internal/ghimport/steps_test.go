@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
@@ -51,6 +52,7 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"a later step reads GITHUB_ENV", "      - run: echo \"V=a b\" >> \"$GITHUB_ENV\"\n      - run: echo \"[$V]\"\n", "[a b]", ""},
 		{"GITHUB_ENV with several lines", "      - run: printf 'V<<END\\none=1\\ntwo\\nEND\\nW=3\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$V][$W]\"\n", "[one=1\ntwo][3]", ""},
 		{"the names GitHub gives the run", "      - run: echo \"$GITHUB_ACTIONS $GITHUB_JOB $GITHUB_WORKFLOW\"\n", "true t .github/workflows/ci.yml", ""},
+		{"a script reads the names too", "      - run: printf 'echo \"[$%s_ACTIONS][$%s_TEMP]\" >&2; echo x=1 >> \"$%s_OUTPUT\"' GITHUB RUNNER GITHUB > t.sh\n      - run: sh ./t.sh\n", "[true][/", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
@@ -65,6 +67,27 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 				t.Errorf("%v\n%s", err, out)
 			}
 		})
+	}
+}
+
+func TestAChangedWorkflowIsNoticed(t *testing.T) {
+	const one = "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}]\n"
+	had := importFile(t, one).Jobs
+	had[0].Run = "export MINE=1\n" + had[0].Run
+	had = append(had, config.Job{Name: "lint", Run: "true"})
+	for name, c := range map[string]struct{ text, want string }{
+		"the same":    {one, ""},
+		"other steps": {strings.ReplaceAll(one, "echo a", "echo b"), "gha:ci:a (other steps)"},
+		"new job":     {one + "  b:\n    steps: [{run: 'false'}]\n", "gha:ci:b (new)"},
+		"renamed":     {strings.ReplaceAll(one, "  a:", "  c:"), "gha:ci:a (gone), gha:ci:c (new)"},
+	} {
+		now := importFile(t, c.text)
+		if got := strings.Join(now.Changed(had), ", "); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if got := now.Changed(had[1:]); len(got) != 0 {
+			t.Errorf("%s: a configuration that left the workflow out: %q", name, got)
+		}
 	}
 }
 

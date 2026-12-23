@@ -86,16 +86,18 @@ func TestAStepsTimeoutIsApplied(t *testing.T) {
 // Without a timeout program the step still runs.
 func TestAStepsTimeoutNeedsNoProgram(t *testing.T) {
 	res := importFile(t, "on: push\njobs:\n  a:\n    steps: [{run: 'echo reached', timeout-minutes: 5}]\n")
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Fatal(err)
-	}
 	bin := t.TempDir()
-	if err := os.Symlink(sh, bin+"/sh"); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"sh", "mktemp", "touch", "rm"} { // everything but timeout
+		at, err := exec.LookPath(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(at, bin+"/"+p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	cmd := exec.Command(sh, "-c", res.Jobs[0].Run)
-	cmd.Env = []string{"PATH=" + bin}
+	cmd := exec.Command(bin+"/sh", "-c", res.Jobs[0].Run)
+	cmd.Env = []string{"PATH=" + bin, "TMPDIR=" + bin}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "reached") {
 		t.Errorf("%v %s", err, out)
 	}
@@ -322,7 +324,8 @@ jobs:
 		t.Errorf("%v %s", err, out)
 	}
 	for _, path := range []string{"../out", "/abs", "a/../../out"} {
-		if run := importFile(t, "on: push\njobs:\n  a:\n    steps: [{uses: actions/checkout@v7, with: {path: "+path+"}}, {run: echo x}]\n").Jobs[0].Run; strings.Contains(run, "out") || strings.Contains(run, "abs") {
+		_, run, ok := strings.Cut(importFile(t, "on: push\njobs:\n  a:\n    steps: [{uses: actions/checkout@v7, with: {path: "+path+"}}, {run: echo x}]\n").Jobs[0].Run, "touch ")
+		if !ok || strings.Contains(run, "out") || strings.Contains(run, "abs") {
 			t.Errorf("a folder outside the project: %s", run)
 		}
 	}
