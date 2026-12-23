@@ -62,7 +62,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	} else {
 		add(Check{Name: "git", Status: "ok"})
 	}
-	project(root, add)
+	project(root, cfg, add)
 
 	switch {
 	case cfgErr != nil:
@@ -99,7 +99,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
-			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + out + rights(runtimeFound)})
+			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + lastLine(out) + rights(runtimeFound)})
 			if strings.Contains(out, "Docker Desktop") {
 				add(Check{Name: "docker-desktop-licence", Status: "warn", Detail: "Docker Desktop needs a paid subscription in organisations with 250+ employees or $10M+ annual revenue (docker.com/pricing, checked 2026-11-04)", Fix: "use Colima (MIT), Podman or Rancher Desktop (Apache-2.0) if your company is above either threshold; OrbStack is $8/user/month for commercial use"})
 			}
@@ -221,7 +221,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 const maxRuns = 50
 
 // project describes what local-ci sees in the folder.
-func project(root string, add func(Check)) {
+func project(root string, cfg *config.Config, add func(Check)) {
 	if n := len(store.New(root).Runs()); n > maxRuns {
 		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, filepath.Join(store.Dir, "runs")), Fix: "local-ci clean --keep 20"})
 	}
@@ -250,10 +250,17 @@ func project(root string, add func(Check)) {
 		add(Check{Name: "version-control", Status: "ok", Detail: det.VCS.System})
 	}
 	for _, p := range det.Packages {
-		if tool := p.MissingLinter(); tool != "" {
+		if tool := p.MissingLinter(); tool != "" && !lints(cfg, p.Dir, tool) {
 			add(Check{Name: "linter:" + p.Dir, Status: "warn", Detail: tool + ", the usual linter for " + p.Ecosystem + ", is not used here", Fix: "add " + tool + " to the project and a lint job to " + config.FileName + ", if you want one"})
 		}
 	}
+}
+
+// lints reports whether a job of the configuration checks dir, or runs tool.
+func lints(cfg *config.Config, dir, tool string) bool {
+	return cfg != nil && slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool {
+		return strings.Contains(j.Run, tool) || j.Kind == detect.KindLint && filepath.Clean(j.Dir) == filepath.Clean(dir)
+	})
 }
 
 // rights says whether the runtime's daemon runs as an ordinary user, or nothing
@@ -267,7 +274,7 @@ func rights(bin string) string {
 	switch {
 	case err != nil:
 		return ""
-	case out == "true" || strings.Contains(out, "rootless"):
+	case lastLine(out) == "true" || strings.Contains(out, "rootless"):
 		return ", rootless"
 	}
 	return ", rootful (its daemon has root rights, in its own VM on macOS and Windows)"
@@ -293,6 +300,12 @@ func vmFix(p string) string {
 		return "install VMware Fusion (macOS) or Workstation (Windows/Linux); vmrun ships with both"
 	}
 	return "install Vagrant and the vagrant-parallels or vagrant-vmware-desktop provider"
+}
+
+// lastLine is the answer of a program that may print warnings before it.
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	return s[strings.LastIndexByte(s, '\n')+1:]
 }
 
 func firstLine(s string) string {

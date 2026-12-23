@@ -311,8 +311,9 @@ func (e *engine) inOrder(jobs []config.Job, run func(config.Job)) {
 			return inRun[n] && r.Status != report.StatusPass && r.Status != report.StatusFlaky
 		})
 		if failed >= 0 {
+			why := "it needs " + j.Needs[failed] + ", which did not pass"
 			r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Status: report.StatusSkipped, Runner: "-",
-				Reason: "it needs " + j.Needs[failed] + ", which did not pass"}
+				Reason: why, Warnings: []string{"not run: " + why}}
 			e.store(r)
 			e.events.finish(r, e.masker.String)
 			continue
@@ -884,9 +885,11 @@ func (e *engine) jobEnv(j config.Job) (env, secretEnv map[string]string, err err
 	}
 	if len(j.Secrets) > 0 {
 		res := &secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}
-		e.masker.Add(res.Beside(j.Secrets)...)
 		vals, err := res.Resolve(j.Secrets)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := res.MaskBeside(e.masker, j.Secrets); err != nil {
 			return nil, nil, err
 		}
 		for k, v := range vals {

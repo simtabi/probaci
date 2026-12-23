@@ -782,7 +782,11 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 		env[k] = v
 	}
 	if len(ev.Secrets) > 0 {
-		vals, err := (&secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}).Resolve(ev.Secrets)
+		res := &secrets.Resolver{Root: e.opt.Root, Defs: e.cfg.Secrets}
+		vals, err := res.Resolve(ev.Secrets)
+		if err == nil {
+			err = res.MaskBeside(e.masker, ev.Secrets)
+		}
 		if err != nil {
 			r.Status, r.Reason = report.StatusError, err.Error()
 			return

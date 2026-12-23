@@ -210,7 +210,7 @@ jobs:
 }
 
 func TestConditions(t *testing.T) {
-	pull := picture{event: "pull_request", matrix: map[string]string{"php": "8.4"}, needs: []string{"build"}, steps: map[string]bool{"lint": true}}
+	pull := picture{event: "pull_request", os: "Linux", matrix: values{"php": "8.4"}, needs: map[string]string{"build": "success"}, steps: map[string]bool{"lint": true}}
 	push, unknown := picture{event: "push"}, picture{}
 	for _, tc := range []struct {
 		p    picture

@@ -118,6 +118,10 @@ func TestAnEnterpriseServerGetsItsOwnToken(t *testing.T) {
 	if got, err := status.Token("https://git.acme.dev/api/v3"); got != own || err != nil {
 		t.Errorf("enterprise: %v", err)
 	}
+	// GitHub hosts these, and gh sends them GH_TOKEN.
+	if got, err := status.Token("https://api.acme.ghe.com"); got != public || err != nil {
+		t.Errorf("ghe.com was given another server's token, or none: %v", err)
+	}
 }
 
 func TestWorkflowAndCost(t *testing.T) {

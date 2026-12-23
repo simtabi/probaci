@@ -420,7 +420,7 @@ func (m *migration) stage(name string, on bool) {
 		drop(sast)
 		needs(sast, "write your own rules in .semgrep.yml, then add a sast job; local-ci ships none")
 	case "dockerfile-lint":
-		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") }
+		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") && !imported(j) }
 		drop(lint)
 		needs(lint, "there is no Dockerfile")
 	case "container-scan":

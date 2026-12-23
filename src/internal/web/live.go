@@ -116,7 +116,10 @@ func (l *live) observe(run *liveRun, ev runner.Event) {
 		}
 		run.Lines = append(run.Lines, liveLine{Seq: seq, Time: ev.Time, Job: ev.Job, Text: ev.Text})
 	case runner.EventFinish:
-		job.Status, job.Reason, job.took = ev.Status, ev.Reason, ev.Time.Sub(job.started)
+		job.Status, job.Reason = ev.Status, ev.Reason
+		if !job.started.IsZero() { // one whose needs did not pass never starts
+			job.took = ev.Time.Sub(job.started)
+		}
 	}
 	l.notify()
 }

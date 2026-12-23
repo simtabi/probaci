@@ -1,9 +1,13 @@
 package cli_test
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,5 +102,47 @@ func TestRunsArePrivate(t *testing.T) {
 		if fi.Mode().Perm()&0o077 != 0 {
 			t.Errorf("%s is %v", p, fi.Mode().Perm())
 		}
+	}
+}
+
+func TestTheIgnoreFileIsCompletedWhateverItsLineEnds(t *testing.T) {
+	for _, text := range []string{"a\r\n# local-ci run state (x)\r\n/.local-ci/runs/\r\nz\r\n", "# local-ci run state (x)\n/.local-ci/runs/"} {
+		dir := t.TempDir()
+		testutil.Write(t, dir, map[string]string{"go.mod": "module x\n", ".gitignore": text})
+		for range 2 {
+			if out, code := lci(t, dir, "init", "--force"); code != 0 {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+		got := strings.Fields(string(b))
+		if n := strings.Count(string(b), "/.local-ci/backups/"); n != 1 || !slices.Contains(got, "/.local-ci/backups/") || !slices.Contains(got, "/.local-ci/runs/") || strings.Contains(text, "\r") != strings.Contains(string(b), "backups/\r\n") {
+			t.Errorf("%q", b)
+		}
+	}
+}
+
+func TestRemoteLogsMaskTheRestOfADotenvFile(t *testing.T) {
+	testutil.RequireListen(t)
+	declared, other, token := testutil.Hex(t, 12), testutil.Hex(t, 12), testutil.Hex(t, 12)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			fmt.Fprintf(w, "declared %s other %s\n", declared, other)
+		case strings.HasSuffix(r.URL.Path, "/jobs"):
+			fmt.Fprint(w, `{"total_count":1,"jobs":[{"id":7,"name":"test","conclusion":"failure"}]}`)
+		default:
+			fmt.Fprint(w, `{"total_count":1,"workflow_runs":[{"id":1,"name":"CI","status":"completed","conclusion":"failure"}]}`)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("GH_ENTERPRISE_TOKEN", token)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	name, _, _ := strings.Cut(host, ":")
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nsecrets: {A_TOKEN: {from: dotenv}}\njobs: [{name: a, kind: custom, tiers: [full], run: 'true'}]\n", ".env": "A_TOKEN=" + declared + "\nOTHER_SECRET=" + other + "\n"})
+	testutil.Git(t, dir, "remote", "add", "origin", "https://"+name+"/acme/app.git")
+	out, code := lci(t, dir, "remote", "logs", "--api-url", srv.URL)
+	if code != 0 && code != 1 || !strings.Contains(out, "declared ***") || strings.Contains(out, other) || strings.Contains(out, declared) {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

@@ -20,7 +20,7 @@ const findTimeout = `limit=$(command -v timeout || true)`
 
 // Steps hand values to later steps through files GitHub names in the environment.
 // These lines create the files, and the two functions read them after a step.
-const runnerFiles = `export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/local-ci.XXXXXX")" RUNNER_OS=Linux
+const runnerFiles = `export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/local-ci.XXXXXX")"
 export GITHUB_ENV="$RUNNER_TEMP/env" GITHUB_PATH="$RUNNER_TEMP/path" GITHUB_OUTPUT="$RUNNER_TEMP/output" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
 touch "$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 read_env() {
@@ -47,8 +47,8 @@ read_path() {
   : >"$GITHUB_PATH"
 }`
 
-// jobScript joins the steps of a job whose directory is dir.
-func jobScript(exports, cmds []string, dir string) string {
+// jobScript joins the steps of a job whose directory is dir, on a system runner.os names.
+func jobScript(exports, cmds []string, dir, system string) string {
 	lines := append([]string{"set -e", pickShell}, exports...)
 	body := strings.Join(cmds, "\n")
 	if strings.Contains(body, "${limit:+") {
@@ -57,7 +57,7 @@ func jobScript(exports, cmds []string, dir string) string {
 	if !strings.Contains(body, "GITHUB_") && !strings.Contains(body, "RUNNER_") {
 		return strings.Join(append(lines, cmds...), "\n")
 	}
-	lines = append(lines, `export GITHUB_WORKSPACE="$(cd `+toRoot(dir)+` && pwd)"`, runnerFiles)
+	lines = append(lines, `export GITHUB_WORKSPACE="$(cd `+toRoot(dir)+` && pwd)"`, "export RUNNER_OS="+system, runnerFiles)
 	for _, c := range cmds {
 		lines = append(lines, c)
 		if strings.Contains(c, "GITHUB_ENV") {

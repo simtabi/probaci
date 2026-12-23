@@ -27,10 +27,12 @@ func (t truth) not() truth { return [...]truth{maybe, yes, no}[t] }
 
 // picture is what a local run stands for when a condition asks.
 type picture struct {
-	event  string            // the event, "" when the workflow has several and none is a pull request
-	matrix map[string]string // the job's combination
-	needs  []string          // jobs that passed, or this one would not run
-	steps  map[string]bool   // ids of earlier steps, which passed for the same reason
+	event    string            // the event, "" when the workflow has several and none is a pull request
+	os       string            // runner.os, "" when it is not known
+	matrix   values            // the job's combination
+	computed bool              // the combination is not all known
+	needs    map[string]string // results of needed jobs that are known, by id in lower case
+	steps    map[string]bool   // ids of earlier steps, which passed, or the job would have stopped
 }
 
 // describe says it in words.
@@ -42,7 +44,9 @@ func (p picture) describe() string {
 }
 
 // value looks up a name such as github.event_name. ok is false when it is not known.
+// Names on GitHub are the same in upper and lower case.
 func (p picture) value(name string) (v any, ok bool) {
+	name = strings.ToLower(name)
 	pull := strings.HasPrefix(p.event, "pull_request")
 	switch name {
 	case "true":
@@ -63,15 +67,20 @@ func (p picture) value(name string) (v any, ok bool) {
 	case "github.ref_type":
 		return "branch", pull
 	case "runner.os":
-		return "Linux", true
+		return p.os, p.os != ""
 	}
 	parts := strings.Split(name, ".")
 	switch {
 	case parts[0] == "matrix":
-		v, ok := p.matrix[strings.Join(parts[1:], ".")]
-		return v, ok
+		v, ok, isPart := p.matrix.find(strings.Join(parts[1:], "."))
+		_, isList := v.(list)
+		if isList || isPart || exprRe.MatchString(asText(v)) {
+			return nil, false
+		}
+		return v, ok || !p.computed && p.matrix != nil // null when this combination lacks it
 	case len(parts) == 3 && parts[0] == "needs" && parts[2] == "result":
-		return "success", slices.Contains(p.needs, parts[1])
+		result, ok := p.needs[parts[1]]
+		return result, ok
 	case len(parts) == 3 && parts[0] == "steps" && (parts[2] == "outcome" || parts[2] == "conclusion"):
 		return "success", p.steps[parts[1]]
 	}
@@ -81,6 +90,9 @@ func (p picture) value(name string) (v any, ok bool) {
 // truth evaluates an if:. Locally a job stops at its first failure, so at any point
 // where a condition is asked everything before it has passed.
 func (p picture) truth(cond string) truth {
+	if len(cond) > maxCondition {
+		return maybe
+	}
 	c := strings.TrimSpace(cond)
 	if strings.HasPrefix(c, "${{") && strings.HasSuffix(c, "}}") {
 		c = strings.TrimSpace(c[3 : len(c)-2])
@@ -95,6 +107,18 @@ func (p picture) truth(cond string) truth {
 		return maybe
 	}
 	return res.truth
+}
+
+// maxCondition is how long a condition may be, in bytes; GitHub stops at 21,000
+// characters. Brackets are read by recursion, which needs a limit.
+const maxCondition = 21_000
+
+// shown is a condition for a note.
+func shown(cond string) string {
+	if len(cond) > 200 {
+		return strings.ToValidUTF8(cond[:200], "") + "..."
+	}
+	return cond
 }
 
 // operand is part of an expression. Its truth can be known when its value is not.
@@ -277,10 +301,10 @@ func (e *expression) call(name string) operand {
 			e.broken = true
 		}
 		a := e.or()
-		s, isText := a.value.(string)
-		known = known && a.known && isText
-		args = append(args, strings.ToLower(s))
+		known = known && a.known
+		args = append(args, strings.ToLower(asText(a.value)))
 	}
+	name = strings.ToLower(name)
 	switch name {
 	case "success", "always":
 		return operandOf(true)
@@ -291,9 +315,9 @@ func (e *expression) call(name string) operand {
 		switch name {
 		case "contains":
 			return operandOf(strings.Contains(args[0], args[1]))
-		case "startsWith":
+		case "startswith":
 			return operandOf(strings.HasPrefix(args[0], args[1]))
-		case "endsWith":
+		case "endswith":
 			return operandOf(strings.HasSuffix(args[0], args[1]))
 		}
 	}
@@ -307,7 +331,9 @@ func asksForOutcome(cond string) bool {
 
 // condition says whether a step with this if: runs locally, and what to report.
 func (p picture) condition(cond string) (runs bool, note string) {
-	switch t := p.truth(cond); {
+	t := p.truth(cond)
+	cond = shown(cond)
+	switch {
 	case t == no && (strings.Contains(cond, "failure()") || strings.Contains(cond, "cancelled()")):
 		return false, "left out: it runs only after a failure (if: " + cond + ")"
 	case t == no:

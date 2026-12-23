@@ -257,11 +257,25 @@ func ensureGitignore(root string) (bool, error) {
 	p := filepath.Join(root, ".gitignore")
 	b, _ := os.ReadFile(p)
 	if strings.Contains(string(b), "# local-ci run state") {
-		const runs, backups = "/.local-ci/runs/\n", "/.local-ci/backups/\n"
-		if strings.Contains(string(b), backups) || !strings.Contains(string(b), runs) {
+		const runs, backups = "/.local-ci/runs/", "/.local-ci/backups/"
+		lines, at := strings.SplitAfter(string(b), "\n"), -1
+		for i, l := range lines {
+			switch strings.TrimSpace(l) {
+			case backups:
+				return false, nil
+			case runs:
+				at = i
+			}
+		}
+		if at < 0 {
 			return false, nil
 		}
-		return true, os.WriteFile(p, []byte(strings.Replace(string(b), runs, runs+backups, 1)), 0o644)
+		// Same end of line as its neighbour, which may be the last line without one.
+		own := strings.Replace(lines[at], runs, backups, 1)
+		if !strings.HasSuffix(own, "\n") {
+			own += "\n"
+		}
+		return true, os.WriteFile(p, []byte(strings.Join(slices.Insert(lines, at, own), "")), 0o644)
 	}
 	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/backups/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
 	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {

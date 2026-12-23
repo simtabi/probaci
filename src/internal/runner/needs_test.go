@@ -53,6 +53,23 @@ func TestAJobWhoseNeedFailedIsSkipped(t *testing.T) {
 			t.Errorf("%s: %s, %q", name, j.Status, j.Reason)
 		}
 	}
+	// Every report says so: a check that did not run must not go missing.
+	agent, human := report.Compact(res.Record, 0), &strings.Builder{}
+	report.Human(human, res.Record, func(_, s string) string { return s })
+	xml := filepath.Join(t.TempDir(), "junit.xml")
+	if err := report.JUnit(xml, res.Record); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(xml)
+	if !strings.Contains(strings.Join(agent.Warnings, "\n"), "next: not run: it needs bad") || !strings.Contains(agent.Summary, "2 not run") {
+		t.Errorf("agent report: %q %q", agent.Summary, agent.Warnings)
+	}
+	if !strings.Contains(human.String(), "not run: it needs bad") {
+		t.Errorf("summary:\n%s", human)
+	}
+	if strings.Count(string(b), "<skipped>") != 2 || !strings.Contains(string(b), `<testsuite name="next"`) {
+		t.Errorf("junit:\n%s", b)
+	}
 	if j := job(res.Record, "other"); j.Status != report.StatusPass {
 		t.Errorf("other: %s", j.Status)
 	}

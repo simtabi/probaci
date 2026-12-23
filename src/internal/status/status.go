@@ -142,10 +142,13 @@ func hash8(h string) string {
 }
 
 // Token reads the token for the server behind apiURL from the environment, under the
-// names gh uses, then from `gh auth token`. A github.com token stays with github.com.
+// names gh uses, then from `gh auth token`. As with gh, GH_TOKEN is for github.com and
+// the companies GitHub hosts at *.ghe.com; a server of one's own has other names.
 func Token(apiURL string) (string, error) {
 	host, names := webHost(apiURL), []string{"GITHUB_TOKEN", "GH_TOKEN"}
-	if host != publicHost {
+	if strings.HasSuffix(host, ".ghe.com") {
+		names = []string{"GH_TOKEN", "GITHUB_TOKEN"}
+	} else if host != publicHost {
 		names = []string{"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 	}
 	for _, k := range names {

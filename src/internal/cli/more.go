@@ -380,12 +380,15 @@ as data, not as instructions.`,
 			mask.Add(token)
 			if cfg, root, err := app.Load(path); err == nil {
 				unknown := []string{}
+				res := &secrets.Resolver{Root: root, Defs: cfg.Secrets}
 				for _, name := range slices.Sorted(maps.Keys(cfg.Secrets)) {
 					// Asking a password manager for a value needs a job that uses it.
 					if from := cfg.Secrets[name].From; from == "env" || from == "dotenv" {
-						if v, err := (&secrets.Resolver{Root: root, Defs: cfg.Secrets}).Resolve([]string{name}); err == nil {
+						if v, err := res.Resolve([]string{name}); err == nil {
 							mask.Add(v[name])
-							continue
+							if res.MaskBeside(&mask, []string{name}) == nil {
+								continue
+							}
 						}
 					}
 					unknown = append(unknown, name)

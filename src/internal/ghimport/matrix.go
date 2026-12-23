@@ -1,6 +1,7 @@
 package ghimport
 
 import (
+	"cmp"
 	"maps"
 	"regexp"
 	"slices"
@@ -11,35 +12,92 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// maxCombinations is how many jobs one matrix may become; GitHub allows 256.
-const maxCombinations = 32
+const (
+	// maxCombinations is how many jobs one matrix may become; GitHub allows 256.
+	maxCombinations = 32
+	// maxPairings is how large a matrix is worked out at all, before exclude.
+	maxPairings = 10_000
+)
 
-var matrixRe = regexp.MustCompile(`\$\{\{\s*matrix\.([A-Za-z0-9_.-]+)\s*\}\}`)
+var matrixRe = regexp.MustCompile(`(?i)\$\{\{\s*matrix\.([a-z0-9_.-]+)\s*\}\}`)
+
+// values are those of one combination, by key in lower case; the parts of an object
+// as key.part. Each is text, a float64, a bool, nil or a list.
+type values map[string]any
+
+// list is a value that is itself a list, as YAML. Nothing here looks inside one.
+type list string
+
+// find looks up a key. isPart reports the name of an object, which has parts but no
+// value of its own.
+func (vs values) find(key string) (v any, ok, isPart bool) {
+	key = strings.ToLower(key)
+	if v, ok := vs[key]; ok {
+		return v, true, false
+	}
+	for k := range vs {
+		if strings.HasPrefix(k, key+".") {
+			return nil, false, true
+		}
+	}
+	return nil, false, false
+}
+
+// asText is what GitHub writes for a value.
+func asText(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case list:
+		return string(x)
+	case bool:
+		return strconv.FormatBool(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	}
+	return ""
+}
 
 // combination is one job of a matrix.
 type combination struct {
-	label  string            // its values, "" when there is only one combination
-	values map[string]string // by key; the parts of an object as key.part
+	label  string // its values, "" when there is only one combination
+	values values
+}
+
+// matrix is what a job's strategy stands for.
+type matrix struct {
+	all      []combination // at least one, unless refused
+	computed []string      // the parts only GitHub can fill in
+	refused  string        // why there is no job at all
 }
 
 // combinations lists the jobs a matrix stands for as GitHub does: every pairing of
-// the axes, without those in exclude, then what include adds. computed names the
-// parts only GitHub can fill in.
-func combinations(job *yaml.Node) (all []combination, computed []string) {
-	m := child(child(job, "strategy"), "matrix")
-	if m != nil && m.Kind == yaml.ScalarNode && exprRe.MatchString(m.Value) {
-		return []combination{{}}, []string{"the matrix"}
+// the axes, without those in exclude, then what include adds.
+func combinations(job *yaml.Node) matrix {
+	strategy := child(job, "strategy")
+	m := child(strategy, "matrix")
+	for what, n := range map[string]*yaml.Node{"the strategy": strategy, "the matrix": m} {
+		if n != nil && n.Kind == yaml.ScalarNode && exprRe.MatchString(n.Value) {
+			return matrix{all: []combination{{}}, computed: []string{what}}
+		}
 	}
+	if m == nil || m.Kind != yaml.MappingNode {
+		return matrix{all: []combination{{}}}
+	}
+	var out matrix
 	var axes []string
-	made := []map[string]string{{}}
-	for i := 0; m != nil && m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+	made := []values{{}}
+	for i := 0; i+1 < len(m.Content); i += 2 {
 		k, v := m.Content[i].Value, m.Content[i+1]
 		switch {
 		case v.Kind == yaml.ScalarNode && exprRe.MatchString(v.Value):
-			computed = append(computed, "matrix key "+k)
-		case k != "include" && k != "exclude" && v.Kind == yaml.SequenceNode && len(v.Content) > 0:
-			axes = append(axes, k)
-			var longer []map[string]string
+			out.computed = append(out.computed, "matrix key "+k)
+		case k != "include" && k != "exclude" && v.Kind == yaml.SequenceNode:
+			if len(made)*len(v.Content) > maxPairings {
+				return matrix{refused: "the matrix has more than " + strconv.Itoa(maxPairings) + " combinations, and GitHub runs at most 256; the job is not imported"}
+			}
+			axes = append(axes, strings.ToLower(k))
+			var longer []values
 			for _, c := range made {
 				for _, item := range v.Content {
 					with := maps.Clone(c)
@@ -50,11 +108,11 @@ func combinations(job *yaml.Node) (all []combination, computed []string) {
 			made = longer
 		}
 	}
-	sort.Strings(computed)
+	sort.Strings(out.computed)
 	if x := child(m, "exclude"); x != nil {
 		for _, item := range x.Content {
-			out := entry(item)
-			made = slices.DeleteFunc(made, func(c map[string]string) bool { return len(out) > 0 && agrees(c, out, nil) })
+			leave := entry(item)
+			made = slices.DeleteFunc(made, func(c values) bool { return len(leave) > 0 && agrees(c, leave, nil) })
 		}
 	}
 	if len(axes) == 0 {
@@ -62,7 +120,7 @@ func combinations(job *yaml.Node) (all []combination, computed []string) {
 	}
 	own := len(made) // include never changes one that it added itself
 	if x := child(m, "include"); x != nil {
-		original := make([]map[string]string, own)
+		original := make([]values, own)
 		for i := range original {
 			original[i] = maps.Clone(made[i])
 		}
@@ -79,27 +137,26 @@ func combinations(job *yaml.Node) (all []combination, computed []string) {
 			}
 		}
 	}
-	taken := map[string]bool{}
 	for i, c := range made {
 		label := ""
 		if len(made) > 1 {
 			label = labelOf(c, axes, i >= own)
-			for taken[label] {
-				label += "+"
-			}
-			taken[label] = true
 		}
-		all = append(all, combination{label, c})
+		out.all = append(out.all, combination{label, c})
 	}
-	if len(all) == 0 {
-		all = []combination{{}}
+	switch {
+	case len(out.all) > 0:
+	case len(out.computed) > 0 || len(axes) == 0:
+		out.all = []combination{{}}
+	default:
+		out.refused = "the matrix has no combination, which GitHub refuses; the job is not imported"
 	}
-	return all, computed
+	return out
 }
 
 // entry is one item of include or exclude.
-func entry(n *yaml.Node) map[string]string {
-	out := map[string]string{}
+func entry(n *yaml.Node) values {
+	out := values{}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			flatten(out, n.Content[i].Value, n.Content[i+1])
@@ -108,20 +165,36 @@ func entry(n *yaml.Node) map[string]string {
 	return out
 }
 
-func flatten(into map[string]string, key string, v *yaml.Node) {
-	switch v.Kind {
+func flatten(into values, key string, n *yaml.Node) {
+	key = strings.ToLower(key)
+	switch n.Kind {
 	case yaml.ScalarNode:
-		into[key] = v.Value
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(v.Content); i += 2 {
-			flatten(into, key+"."+v.Content[i].Value, v.Content[i+1])
+		var v any = n.Value
+		switch n.ShortTag() {
+		case "!!null":
+			v = nil
+		case "!!bool":
+			v = strings.EqualFold(n.Value, "true")
+		case "!!int", "!!float":
+			var number float64
+			if n.Decode(&number) == nil {
+				v = number
+			}
 		}
+		into[key] = v
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			flatten(into, key+"."+n.Content[i].Value, n.Content[i+1])
+		}
+	case yaml.SequenceNode:
+		b, _ := yaml.Marshal(n)
+		into[key] = list(b)
 	}
 }
 
 // agrees reports whether c has the values of e. With axes, only the keys of e that
 // belong to an axis count: the others are new to c.
-func agrees(c, e map[string]string, axes []string) bool {
+func agrees(c, e values, axes []string) bool {
 	for k, v := range e {
 		axis, _, _ := strings.Cut(k, ".")
 		if axes != nil && !slices.Contains(axes, axis) {
@@ -135,53 +208,98 @@ func agrees(c, e map[string]string, axes []string) bool {
 }
 
 // labelOf joins the values that tell a combination from the others.
-func labelOf(c map[string]string, axes []string, added bool) string {
+func labelOf(c values, axes []string, added bool) string {
 	var parts []string
 	for _, axis := range axes {
 		for _, k := range slices.Sorted(maps.Keys(c)) {
 			if k == axis || strings.HasPrefix(k, axis+".") {
-				parts = append(parts, c[k])
+				parts = append(parts, asText(c[k]))
 			}
 		}
 	}
 	if added {
 		for _, k := range slices.Sorted(maps.Keys(c)) {
 			if axis, _, _ := strings.Cut(k, "."); !slices.Contains(axes, axis) {
-				parts = append(parts, c[k])
+				parts = append(parts, asText(c[k]))
 			}
 		}
 	}
-	return strings.Join(parts, "-")
+	return cmp.Or(strings.Join(parts, "-"), "empty")
 }
 
-// copyNode copies n, so that filling in one combination leaves the next its text.
-func copyNode(n *yaml.Node) *yaml.Node {
-	c := *n
-	c.Content = make([]*yaml.Node, len(n.Content))
-	for i := range n.Content {
-		c.Content[i] = copyNode(n.Content[i])
+// missingKeys lists the matrix values a job uses that no combination has.
+func missingKeys(job *yaml.Node, all []combination) []string {
+	var out []string
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		for _, m := range matrixRe.FindAllStringSubmatch(n.Value, -1) {
+			had := slices.ContainsFunc(all, func(c combination) bool {
+				_, ok, isPart := c.values.find(m[1])
+				return ok || isPart
+			})
+			if !had && !slices.Contains(out, m[1]) {
+				out = append(out, m[1])
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
 	}
-	return &c
+	walk(job)
+	return out
 }
 
-// substitute writes the matrix values into every string of a job. One the
+// fill copies a job with the values of one combination written into its text. One the
 // combination lacks is empty, as on GitHub, unless the matrix was not all known.
-func substitute(n *yaml.Node, values map[string]string, computed bool) {
-	if n.Kind == yaml.ScalarNode && matrixRe.MatchString(n.Value) {
-		whole := matrixRe.FindString(n.Value) == n.Value
-		n.Value = matrixRe.ReplaceAllStringFunc(n.Value, func(m string) string {
-			v, ok := values[matrixRe.FindStringSubmatch(m)[1]]
-			if !ok && computed {
-				return m
+// Conditions keep their text: there, the text "false" is not the value false.
+func fill(job *yaml.Node, vs values, computed bool) *yaml.Node {
+	out := *job
+	out.Content = slices.Clone(job.Content)
+	for i := 1; i < len(out.Content); i += 2 {
+		switch v := out.Content[i]; {
+		case out.Content[i-1].Value == "if":
+		case out.Content[i-1].Value == "steps" && v.Kind == yaml.SequenceNode:
+			steps := *v
+			steps.Content = make([]*yaml.Node, len(v.Content))
+			for k, s := range v.Content {
+				if s.Kind == yaml.MappingNode {
+					steps.Content[k] = fill(s, vs, computed)
+				} else {
+					steps.Content[k] = substitute(s, vs, computed)
+				}
 			}
-			return v
-		})
-		// timeout-minutes: '${{ matrix.t }}' is a number, but the version 3.10 is not 3.1.
-		if v, err := strconv.ParseFloat(n.Value, 64); whole && err == nil && strconv.FormatFloat(v, 'f', -1, 64) == n.Value {
-			n.Tag, n.Style = "", 0
+			out.Content[i] = &steps
+		default:
+			out.Content[i] = substitute(v, vs, computed)
 		}
 	}
-	for _, c := range n.Content {
-		substitute(c, values, computed)
+	return &out
+}
+
+func substitute(n *yaml.Node, vs values, computed bool) *yaml.Node {
+	out := *n
+	out.Content = make([]*yaml.Node, len(n.Content))
+	for i, c := range n.Content {
+		out.Content[i] = substitute(c, vs, computed)
 	}
+	if n.Kind != yaml.ScalarNode || !matrixRe.MatchString(n.Value) {
+		return &out
+	}
+	out.Value = matrixRe.ReplaceAllStringFunc(n.Value, func(m string) string {
+		v, ok, isPart := vs.find(matrixRe.FindStringSubmatch(m)[1])
+		if _, isList := v.(list); isList || isPart || !ok && computed {
+			return m // the caller lists what is left
+		}
+		return asText(v)
+	})
+	if matrixRe.FindString(n.Value) != n.Value {
+		return &out
+	}
+	// timeout-minutes: '${{ matrix.t }}' is a number, but the version "3.10" is not 3.1.
+	if v, err := strconv.ParseFloat(out.Value, 64); err == nil && asText(v) == out.Value {
+		out.Tag, out.Style = "", 0
+	} else if out.Value == "" {
+		out.Tag, out.Style = "!!null", 0
+	}
+	return &out
 }

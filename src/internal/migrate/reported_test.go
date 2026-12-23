@@ -173,3 +173,13 @@ func TestFlowForgeWorkflowJobs(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A workflow job that happens to be called hadolint is no Dockerfile stage.
+func TestAnImportedJobNamedLikeAStageStays(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": "on: push\njobs:\n  hadolint:\n    strategy: {matrix: {f: [A, B]}}\n    steps: [{run: 'echo ${{ matrix.f }}'}]\n  build:\n    needs: hadolint\n    steps: [{run: echo b}]\n"})
+	cfg, _ := apply(t, dir, "probaci.json", `{"stages": [{"name": "dockerfile-lint", "enabled": false}, {"name": "workflow-run", "enabled": true}]}`)
+	if j := jobNamed(cfg, "gha:ci:build"); j == nil || len(j.Needs) != 2 || jobNamed(cfg, j.Needs[0]) == nil {
+		t.Errorf("%+v", cfg.Jobs)
+	}
+}

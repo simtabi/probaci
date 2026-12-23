@@ -76,6 +76,7 @@ func TestDoctorSaysWhoseRightsTheRuntimeHas(t *testing.T) {
 		{"docker", `["name=seccomp,profile=builtin"]`, "rootful"},
 		{"podman", "true", "rootless"},
 		{"podman", "false", "rootful"},
+		{"podman", "time=\"now\" level=warning msg=\"x\"\ntrue", "rootless"},
 		{"nerdctl", `["name=rootless"]`, "rootless"},
 		{"docker", "", ""}, // no answer: nothing is claimed
 	} {
@@ -102,5 +103,19 @@ func TestDoctorSaysThatMatrixHasNoEffect(t *testing.T) {
 	}
 	if c, ok := byName(doctor.Run(t.TempDir(), &config.Config{}, nil))["matrix"]; ok {
 		t.Errorf("nothing to warn about: %+v", c)
+	}
+}
+
+func TestDoctorSeesALintJobInTheConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{"go.mod": "module x\n\ngo 1.27\n", "x.go": "package x\n"})
+	for _, tc := range []struct {
+		job  config.Job
+		warn bool
+	}{{config.Job{Run: "go vet ./..."}, true}, {config.Job{Run: "golangci-lint run"}, false}, {config.Job{Kind: "lint", Run: "revive ./..."}, false}, {config.Job{Kind: "lint", Dir: "web", Run: "x"}, true}} {
+		_, warned := byName(doctor.Run(dir, &config.Config{Jobs: []config.Job{tc.job}}, nil))["linter:."]
+		if warned != tc.warn {
+			t.Errorf("%+v: warned %v", tc.job, warned)
+		}
 	}
 }
