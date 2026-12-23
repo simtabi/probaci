@@ -209,22 +209,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	if len(cmds) > 0 {
 		e.startServices(rctx, cmds)
-		par := cfg.Runner.Parallel
-		if par < 1 {
-			par = 1
-		}
-		sem := make(chan struct{}, par)
-		var wg sync.WaitGroup
-		for _, j := range cmds {
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(j config.Job) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				run(j, e.job)
-			}(j)
-		}
-		wg.Wait()
+		e.inOrder(cmds, func(j config.Job) { run(j, e.job) })
 		e.stopServices()
 		if cfg.Runner.Workspace == "shared" {
 			// Later jobs may merge or rewrite a report, so what is there now counts.
@@ -300,6 +285,50 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	recorded = true
 	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
+}
+
+// inOrder runs the jobs in config order, as many at once as the config allows, each
+// after those it needs. One whose need did not pass is recorded as skipped.
+func (e *engine) inOrder(jobs []config.Job, run func(config.Job)) {
+	waiting, running, done := slices.Clone(jobs), 0, make(chan struct{})
+	inRun := map[string]bool{} // a need that is not part of this run holds nothing back
+	for _, j := range jobs {
+		inRun[j.Name] = true
+	}
+	for len(waiting) > 0 || running > 0 {
+		next := slices.IndexFunc(waiting, func(j config.Job) bool {
+			return !slices.ContainsFunc(j.Needs, func(n string) bool { return inRun[n] && e.result(n) == nil })
+		})
+		if next < 0 || running >= max(1, e.cfg.Runner.Parallel) {
+			<-done // needs never form a circle, so something is running
+			running--
+			continue
+		}
+		j := waiting[next]
+		waiting = slices.Delete(waiting, next, next+1)
+		failed := slices.IndexFunc(j.Needs, func(n string) bool {
+			r := e.result(n)
+			return inRun[n] && r.Status != report.StatusPass && r.Status != report.StatusFlaky
+		})
+		if failed >= 0 {
+			r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Status: report.StatusSkipped, Runner: "-",
+				Reason: "it needs " + j.Needs[failed] + ", which did not pass"}
+			e.store(r)
+			e.events.finish(r, e.masker.String)
+			continue
+		}
+		running++
+		go func() {
+			run(j)
+			done <- struct{}{}
+		}()
+	}
+}
+
+func (e *engine) result(job string) *report.JobResult {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.results[job]
 }
 
 // Plan lists what Run would do with opt, without running or writing anything.

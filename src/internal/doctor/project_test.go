@@ -94,3 +94,13 @@ func TestDoctorSaysWhoseRightsTheRuntimeHas(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorSaysThatMatrixHasNoEffect(t *testing.T) {
+	cfg := &config.Config{Matrix: []config.MatrixEntry{{Name: "arm"}}}
+	if c := byName(doctor.Run(t.TempDir(), cfg, nil))["matrix"]; c.Status != "warn" || !strings.Contains(c.Detail, "no effect") {
+		t.Errorf("%+v", c)
+	}
+	if c, ok := byName(doctor.Run(t.TempDir(), &config.Config{}, nil))["matrix"]; ok {
+		t.Errorf("nothing to warn about: %+v", c)
+	}
+}

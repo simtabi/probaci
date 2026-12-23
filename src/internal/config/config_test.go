@@ -179,3 +179,24 @@ func TestParseAcceptsPackageDirsInsideTheProject(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsMustNameJobsThatCanComeFirst(t *testing.T) {
+	head := "version: 1\njobs:\n  - {name: check, kind: secrets, tiers: [full], builtin: secret-scan}\n"
+	one := func(name, needs string) string {
+		return "  - {name: " + name + ", kind: custom, tiers: [full], run: x, needs: [" + needs + "]}\n"
+	}
+	for jobs, want := range map[string]string{
+		one("a", "") + one("b", "a"):                  "",
+		one("b", "a") + one("a", ""):                  "",
+		one("a", "gone"):                              "unknown job",
+		one("a", "a"):                                 "lead back to itself",
+		one("a", "c") + one("b", "a") + one("c", "b"): "lead back to itself",
+		one("a", "check"):                             "a builtin",
+		one("a", "") + "  - {name: g, kind: guardrail, tiers: [full], builtin: guardrails, needs: [a]}\n": "takes no needs",
+	} {
+		_, err := config.Parse([]byte(head+jobs), "x")
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", jobs, err, want)
+		}
+	}
+}

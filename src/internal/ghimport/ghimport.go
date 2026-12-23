@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -39,7 +41,20 @@ type Result struct {
 	Services  map[string]config.Service `json:"services,omitempty"`
 	Secrets   []string                  `json:"secrets,omitempty"`
 	Unmapped  []Unmapped                `json:"unmapped"`
-	Matrix    []config.MatrixEntry      `json:"matrix,omitempty"`
+	// Deprecated: always empty since each combination of a matrix became a job. It can
+	// go in v1.0.0.
+	Matrix []config.MatrixEntry `json:"matrix,omitempty"`
+}
+
+// folders are where each platform with GitHub's workflow syntax keeps its files, and
+// what the names of the jobs from there begin with.
+var folders = []struct{ path, prefix string }{
+	{".github/workflows", "gha:"}, {".gitea/workflows", "gitea:"}, {".forgejo/workflows", "forgejo:"},
+}
+
+// Imported reports whether a job has the name of one that Import made.
+func Imported(name string) bool {
+	return slices.ContainsFunc(folders, func(f struct{ path, prefix string }) bool { return strings.HasPrefix(name, f.prefix) })
 }
 
 type workflow struct {
@@ -60,12 +75,14 @@ type defaults struct {
 // triggers, and every job runs to its end whatever fail-fast says.
 var (
 	workflowKeys = []string{"name", "run-name", "on", "env", "defaults", "jobs"}
-	jobKeys      = []string{"name", "runs-on", "uses", "with", "secrets", "if", "env", "strategy", "services", "container", "steps", "defaults", "timeout-minutes"}
+	jobKeys      = []string{"name", "runs-on", "uses", "with", "secrets", "if", "needs", "env", "strategy", "services", "container", "steps", "defaults", "timeout-minutes"}
 	strategyKeys = []string{"matrix", "fail-fast"}
 	serviceKeys  = []string{"image", "env"}
 	stepKeys     = []string{"id", "name", "uses", "run", "with", "env", "if", "working-directory", "shell", "continue-on-error", "timeout-minutes"}
 	// The snapshot is a full checkout of what is being tested, without credentials.
 	checkoutKeys = []string{"fetch-depth", "fetch-tags", "persist-credentials", "clean", "show-progress", "set-safe-directory", "token", "ssh-key"}
+	// Each of these is the commit under test, which is what the job gets.
+	testedRef = regexp.MustCompile(`^\$\{\{\s*github\.(sha|ref|ref_name|head_ref|event\.pull_request\.head\.(sha|ref))\s*\}\}$`)
 )
 
 // otherKeys returns the keys of the mapping n that are not in known, in file order.
@@ -98,10 +115,8 @@ type workflowJob struct {
 	RunsOn   any               `yaml:"runs-on"`
 	Uses     string            `yaml:"uses"`
 	If       string            `yaml:"if"`
+	Needs    any               `yaml:"needs"` // one name, or a list
 	Env      map[string]string `yaml:"env"`
-	Strategy struct {
-		Matrix yaml.Node `yaml:"matrix"`
-	} `yaml:"strategy"`
 	Services map[string]struct {
 		Image string            `yaml:"image"`
 		Env   map[string]string `yaml:"env"`
@@ -113,6 +128,7 @@ type workflowJob struct {
 }
 
 type step struct {
+	ID               string            `yaml:"id"`
 	Name             string            `yaml:"name"`
 	Uses             string            `yaml:"uses"`
 	Run              string            `yaml:"run"`
@@ -149,6 +165,24 @@ var known = map[string]string{
 	"erlef/setup-beam":                       "elixir",
 	"dart-lang/setup-dart":                   "dart",
 }
+
+// versioned names the input of a setup action that says which version to install, and
+// the image that has it.
+var versioned = map[string]struct{ input, image string }{
+	"actions/setup-node":     {"node-version", "node:%s-slim"},
+	"actions/setup-go":       {"go-version", "golang:%s"},
+	"actions/setup-python":   {"python-version", "python:%s-slim"},
+	"actions/setup-java":     {"java-version", "eclipse-temurin:%s-jdk"},
+	"actions/setup-dotnet":   {"dotnet-version", "mcr.microsoft.com/dotnet/sdk:%s"},
+	"shivammathur/setup-php": {"php-version", "php:%s-cli"},
+	"ruby/setup-ruby":        {"ruby-version", "ruby:%s-slim"},
+}
+
+var (
+	plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
+	envOnly      = regexp.MustCompile(`^\$\{\{\s*env\.([A-Za-z0-9_]+)\s*\}\}$`)
+	notInName    = regexp.MustCompile(`[^A-Za-z0-9._:/@-]+`) // what the config does not allow in a job's name
+)
 
 // Actions with a direct command equivalent.
 var asCommand = map[string]string{
@@ -189,34 +223,25 @@ func ignoredInJob(job *yaml.Node) []string {
 
 const replaced = " uses ${{ }} expressions; they were replaced with empty strings"
 
-// condition says whether a step with this if: runs locally, and what to report.
-// Locally a job stops at its first failure, so a step for failures never runs.
-func condition(cond string) (runs bool, note string) {
-	c := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(cond), "${{"), "}}"))
-	c = strings.ReplaceAll(strings.ReplaceAll(c, "!cancelled()", "always()"), "!failure()", "success()")
-	switch {
-	case c == "" || c == "success()":
-		return true, ""
-	case (strings.Contains(c, "failure()") || strings.Contains(c, "cancelled()")) && !strings.Contains(c, "||"):
-		return false, "left out: it runs only after a failure (if: " + cond + ")"
-	case c == "always()":
-		return true, "if: always(): locally the step is skipped when an earlier one fails"
-	}
-	return true, "if: " + cond + " is not evaluated; the step always runs locally"
-}
-
-// Import reads every workflow under root/.github/workflows.
+// Import reads every workflow of GitHub, Gitea and Forgejo under root.
 func Import(root string) (*Result, error) {
-	files, _ := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.y*ml"))
-	sort.Strings(files)
 	res := &Result{Services: map[string]config.Service{}}
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
+	for _, folder := range folders {
+		files, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(folder.path), "*.y*ml"))
+		sort.Strings(files)
+		for _, f := range files {
+			raw, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
+			label := folder.path + "/" + filepath.Base(f)
+			w := &workflowImport{res: res, path: label, label: label, prefix: folder.prefix, made: map[string][]string{}, leftOut: map[string]bool{}}
+			if folder.prefix == "gha:" {
+				w.label = filepath.Base(f)
+			}
+			res.Workflows = append(res.Workflows, w.label)
+			w.read(raw)
 		}
-		res.Workflows = append(res.Workflows, filepath.Base(f))
-		res.importWorkflow(filepath.Base(f), raw)
 	}
 	sort.Strings(res.Secrets)
 	if len(res.Services) == 0 {
@@ -225,96 +250,266 @@ func Import(root string) (*Result, error) {
 	return res, nil
 }
 
-func (res *Result) importWorkflow(base string, raw []byte) {
-	var wf workflow
-	if err := yaml.Unmarshal(raw, &wf); err != nil {
-		res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Reason: "unparseable YAML: " + err.Error()})
+// workflowImport is one workflow file on its way to local-ci jobs.
+type workflowImport struct {
+	res     *Result
+	path    string // from the root of the project
+	label   string // what notes call it
+	prefix  string // of its jobs' names
+	picture picture
+	from    workflow
+	made    map[string][]string // names of the imported jobs, by workflow job
+	leftOut map[string]bool     // jobs whose condition is false here
+	decoded bool                // one job at least could be read
+}
+
+func (w *workflowImport) lost(job, step, reason string) {
+	u := Unmapped{Workflow: w.label, Job: job, Step: step, Reason: reason}
+	if !slices.Contains(w.res.Unmapped, u) { // the combinations of a matrix repeat it
+		w.res.Unmapped = append(w.res.Unmapped, u)
+	}
+}
+
+func (w *workflowImport) read(raw []byte) {
+	if err := yaml.Unmarshal(raw, &w.from); err != nil {
+		w.lost("", "", "unparseable YAML: "+err.Error())
 		return
 	}
 	var top yaml.Node
 	if yaml.Unmarshal(raw, &top) == nil && len(top.Content) > 0 {
 		for _, k := range otherKeys(top.Content[0], workflowKeys) {
-			res.Unmapped = append(res.Unmapped, Unmapped{Workflow: base, Reason: k + unused})
+			w.lost("", "", k+unused)
 		}
+		w.picture.event = localEvent(child(top.Content[0], "on"))
 	}
-	decoded := false
-	for _, id := range slices.Sorted(maps.Keys(wf.Jobs)) {
-		node := wf.Jobs[id]
-		j := &jobImport{res: res, workflow: base, id: id, name: strings.TrimSuffix(strings.TrimSuffix(base, ".yml"), ".yaml") + ":" + id}
-		decoded = j.read(&wf, &node) || decoded
+	visited := map[string]bool{}
+	var visit func(id string)
+	visit = func(id string) { // needed jobs first
+		node, ok := w.from.Jobs[id]
+		if !ok || visited[id] {
+			return
+		}
+		visited[id] = true
+		needs := texts(child(&node, "needs"))
+		for _, n := range needs {
+			visit(n)
+		}
+		w.job(id, &node, needs)
 	}
-	if decoded {
+	for _, id := range slices.Sorted(maps.Keys(w.from.Jobs)) {
+		visit(id)
+	}
+	if w.decoded {
 		for _, m := range secretRe.FindAllStringSubmatch(string(raw), -1) {
 			if m[1] != "GITHUB_TOKEN" {
-				res.Secrets = appendUnique(res.Secrets, m[1])
+				w.res.Secrets = appendUnique(w.res.Secrets, m[1])
 			}
 		}
 	}
 }
 
-// jobImport is one workflow job on its way to a local-ci job.
+// localEvent is the event a local run stands for: a pull request where the workflow
+// runs for them, else the push or the only event it has.
+func localEvent(on *yaml.Node) string {
+	events := texts(on)
+	if on != nil && on.Kind == yaml.MappingNode {
+		for i := 0; i < len(on.Content); i += 2 {
+			events = append(events, on.Content[i].Value)
+		}
+	}
+	for _, e := range []string{"pull_request", "pull_request_target", "push"} {
+		if slices.Contains(events, e) {
+			return e
+		}
+	}
+	if len(events) == 1 {
+		return events[0]
+	}
+	return ""
+}
+
+// texts returns a scalar, or the scalars of a list.
+func texts(n *yaml.Node) []string {
+	if n == nil {
+		return nil
+	}
+	if n.Kind == yaml.ScalarNode {
+		return []string{n.Value}
+	}
+	var out []string
+	if n.Kind == yaml.SequenceNode {
+		for _, c := range n.Content {
+			out = append(out, texts(c)...)
+		}
+	}
+	return out
+}
+
+// job imports each combination of one workflow job.
+func (w *workflowImport) job(id string, node *yaml.Node, needs []string) {
+	w.picture.needs = needs
+	cond := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(value(node, "if")), "${{"), "}}"))
+	holds := w.picture.truth(cond)
+	switch {
+	case holds == no:
+		w.leftOut[id] = true
+		_, note := w.picture.condition(cond)
+		w.lost(id, "", note)
+		return
+	case holds == maybe:
+		w.lost(id, "", "job-level if: "+cond+" is not evaluated; the job always runs locally")
+	case asksForOutcome(cond) && len(needs) > 0:
+		w.lost(id, "", "if: "+cond+": it runs whatever its needs do, so locally it does not wait for them")
+	}
+	var names []string
+	for _, n := range needs {
+		switch {
+		case asksForOutcome(cond):
+		case w.leftOut[n]:
+			w.leftOut[id] = true
+			w.lost(id, "", "left out: it needs "+n+", which is left out")
+			return
+		case len(w.made[n]) == 0:
+			w.lost(id, "", "needs "+n+", which was not imported")
+		default:
+			names = append(names, w.made[n]...)
+		}
+	}
+	all, computed := combinations(node)
+	for _, k := range computed {
+		w.lost(id, "", k+" is computed when the workflow runs; its values are empty here")
+	}
+	if len(all) > maxCombinations {
+		w.lost(id, "", fmt.Sprintf("the matrix has %d combinations; the first %d are imported", len(all), maxCombinations))
+		all = all[:maxCombinations]
+	}
+	var made []*jobImport
+	for _, c := range all {
+		n := copyNode(node)
+		substitute(n, c.values, len(computed) > 0)
+		base := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(w.path), ".yml"), ".yaml")
+		j := &jobImport{workflowImport: w, id: id, combination: c, steps: map[string]bool{}}
+		j.job.Name, j.job.Needs = notInName.ReplaceAllString(w.prefix+base+":"+id, "-"), names
+		if c.label != "" {
+			j.job.Name += ":" + strings.ReplaceAll(notInName.ReplaceAllString(c.label, "-"), ":", "-")
+		}
+		if j.read(n) {
+			made = append(made, j)
+		}
+	}
+	linux := slices.ContainsFunc(made, func(j *jobImport) bool { return !j.needsVM() })
+	for _, j := range made {
+		if j.needsVM() {
+			j.lost("", j.about()+"runs-on "+fmt.Sprint(j.from.RunsOn)+": needs a VM; add one under vms: and set vm: on this job")
+			if linux {
+				continue // the other combinations check the same on Linux
+			}
+		}
+		if same := w.sameJob(j); same != "" {
+			j.lost("", j.about()+"here it is the same as "+same+", so it is not repeated")
+			continue
+		}
+		w.res.Jobs = append(w.res.Jobs, j.job)
+		w.made[id] = append(w.made[id], j.job.Name)
+	}
+}
+
+// value returns the scalar at key, or "".
+func value(n *yaml.Node, key string) string {
+	if v := child(n, key); v != nil && v.Kind == yaml.ScalarNode {
+		return v.Value
+	}
+	return ""
+}
+
+// sameJob names a job already made from the same workflow job that does the same.
+func (w *workflowImport) sameJob(j *jobImport) string {
+	for _, other := range w.res.Jobs {
+		if slices.Contains(w.made[j.id], other.Name) {
+			mine := j.job
+			mine.Name = other.Name
+			if reflect.DeepEqual(mine, other) {
+				return other.Name
+			}
+		}
+	}
+	return ""
+}
+
+// jobImport is one combination of a workflow job on its way to a local-ci job.
 type jobImport struct {
-	res      *Result
-	workflow string // file name
-	id       string
-	name     string // workflow:id
-	from     workflowJob
-	job      config.Job
-	axes     map[string]any // of its matrix
-	exports  []string       // variables that hold a secret, set in the script where the shell has it
-	cmds     []string
-	used     []string // text whose secrets the job needs
+	*workflowImport
+	id          string
+	combination combination
+	from        workflowJob
+	job         config.Job
+	steps       map[string]bool // ids of the steps so far that must have passed
+	exports     []string        // variables that hold a secret, set in the script where the shell has it
+	cmds        []string
+	used        []string // text whose secrets the job needs
 }
 
-func (j *jobImport) lost(step, reason string) {
-	j.res.Unmapped = append(j.res.Unmapped, Unmapped{Workflow: j.workflow, Job: j.id, Step: step, Reason: reason})
+func (j *jobImport) lost(step, reason string) { j.workflowImport.lost(j.id, step, reason) }
+
+// about begins a note on one combination.
+func (j *jobImport) about() string {
+	if j.combination.label == "" {
+		return ""
+	}
+	return "matrix " + j.combination.label + ": "
 }
 
-// read translates the job in node. It reports whether the job could be decoded.
-func (j *jobImport) read(wf *workflow, node *yaml.Node) bool {
-	matrix, computed := firstMatrix(node)
-	substitute(node, matrix)
+func (j *jobImport) needsVM() bool {
+	on := fmt.Sprint(j.from.RunsOn)
+	return strings.Contains(on, "macos") || strings.Contains(on, "windows")
+}
+
+// read translates the job in node. It reports whether there is a job to import.
+func (j *jobImport) read(node *yaml.Node) bool {
 	if err := node.Decode(&j.from); err != nil {
 		j.lost("", "cannot be read: "+err.Error())
 		return false
 	}
-	run := &j.from.Defaults.Run
-	run.WorkingDirectory = cmp.Or(run.WorkingDirectory, wf.Defaults.Run.WorkingDirectory)
-	run.Shell = cmp.Or(run.Shell, wf.Defaults.Run.Shell)
+	j.decoded = true
+	run, outer := &j.from.Defaults.Run, j.workflowImport.from.Defaults.Run
+	run.WorkingDirectory = cmp.Or(run.WorkingDirectory, outer.WorkingDirectory)
+	run.Shell = cmp.Or(run.Shell, outer.Shell)
 	for _, k := range ignoredInJob(node) {
 		j.lost("", k+unused)
 	}
-	_ = j.from.Strategy.Matrix.Decode(&j.axes) // a computed matrix is reported below
-	for _, k := range computed {
-		j.lost("", k+" is computed when the workflow runs; its values are empty here")
-	}
 	if j.from.Uses != "" {
 		j.lost("", "reusable workflow call ("+j.from.Uses+"); import that workflow's file instead")
-		return true
+		return false
 	}
 	if j.from.Container != nil {
 		j.lost("", "job container: set image: on the imported job by hand")
 	}
-	if j.from.If != "" {
-		j.lost("", "job-level if: is not evaluated; the job always runs locally")
-	}
-	j.job = config.Job{Name: "gha:" + j.name, Kind: "custom", Tiers: []string{"full"}, Network: "registry", Dir: run.WorkingDirectory, Env: map[string]string{}}
-	j.env(wf.Env)
-	j.platforms()
+	j.job.Kind, j.job.Tiers, j.job.Network = "custom", []string{"full"}, "registry"
+	j.job.Dir, j.job.Env = run.WorkingDirectory, map[string]string{}
+	j.env(j.workflowImport.from.Env)
 	j.services()
 	for i, s := range j.from.Steps {
 		label := s.Name
 		if label == "" {
 			label = fmt.Sprintf("step %d", i+1)
 		}
+		p := j.picture
+		p.matrix, p.steps = j.combination.values, j.steps
+		runs, note := p.condition(s.If)
+		if note != "" {
+			j.lost(label, note)
+		}
+		if !runs {
+			continue
+		}
 		if s.Uses != "" {
 			j.action(label, s)
 		} else if s.Run != "" {
 			j.command(label, s)
 		}
+		j.steps[s.ID] = s.ID != "" && s.ContinueOnError == ""
 	}
-	j.finish(wf)
-	return true
+	return j.finish()
 }
 
 // env sets the variables of the workflow and the job.
@@ -337,24 +532,6 @@ func (j *jobImport) env(outer map[string]string) {
 	}
 }
 
-// platforms reports what the job's runner and matrix need that a local run lacks.
-func (j *jobImport) platforms() {
-	runsOn := fmt.Sprint(j.from.RunsOn)
-	if all, ok := j.axes["os"]; ok {
-		runsOn += " " + fmt.Sprint(all)
-	}
-	if strings.Contains(runsOn, "macos") || strings.Contains(runsOn, "windows") {
-		j.lost("", "runs-on "+runsOn+": needs a VM; add one under vms: and set vm: on this job")
-	}
-	for _, k := range slices.Sorted(maps.Keys(j.axes)) {
-		if k == "os" {
-			j.res.Matrix = append(j.res.Matrix, config.MatrixEntry{Name: "gha-" + strings.ReplaceAll(j.name, ":", "-")})
-		} else if k != "include" && k != "exclude" {
-			j.lost("", "matrix key "+k+": local-ci runs the first value only; add matrix: entries for the rest")
-		}
-	}
-}
-
 func (j *jobImport) services() {
 	for _, name := range slices.Sorted(maps.Keys(j.from.Services)) {
 		s := j.from.Services[name]
@@ -363,7 +540,12 @@ func (j *jobImport) services() {
 				j.lost("", "service "+name+": env "+k+" uses ${{ }} and is kept as text; set a value by hand")
 			}
 		}
-		j.res.Services[name] = config.Service{Image: s.Image, Env: s.Env}
+		made := config.Service{Image: s.Image, Env: s.Env}
+		if had, ok := j.res.Services[name]; ok && !reflect.DeepEqual(had, made) {
+			j.lost("", "service "+name+": another job has one of this name with other settings, and that one is used")
+		} else {
+			j.res.Services[name] = made
+		}
 		j.job.Services = append(j.job.Services, name)
 	}
 }
@@ -383,23 +565,69 @@ func (j *jobImport) action(label string, s step) {
 	}
 	switch action {
 	case "actions/checkout":
-		for _, k := range slices.Sorted(maps.Keys(s.With)) {
-			if !slices.Contains(checkoutKeys, k) {
-				j.lost(label, "checkout "+k+" is not used: the job gets the project as it is here")
-			}
-		}
+		j.checkout(label, s)
 	case "actions/download-artifact":
 		j.lost(label, "files from another job are not there: each job works in its own copy of the project; build them again in this job, or set runner.workspace: shared")
 	}
 	img, ok := known[action]
 	switch {
 	case ok:
-		j.job.Image = cmp.Or(j.job.Image, img)
+		j.job.Image = cmp.Or(j.job.Image, j.version(label, action, s), img)
 	case strings.HasPrefix(action, "./"):
 		j.lost(label, "local composite action "+action+": inline its run steps")
 	default:
 		j.lost(label, "third-party action "+s.Uses+" has no local equivalent")
 	}
+}
+
+// checkout reports the options of actions/checkout that a copy of the project cannot
+// honour, and puts it in the folder the step names as well.
+func (j *jobImport) checkout(label string, s step) {
+	for _, k := range slices.Sorted(maps.Keys(s.With)) {
+		v := fmt.Sprint(s.With[k])
+		switch {
+		case slices.Contains(checkoutKeys, k), k == "path", k == "ref" && testedRef.MatchString(v):
+		default:
+			j.lost(label, "checkout "+k+" "+v+" is not used: the job gets the project as it is here")
+		}
+	}
+	dir, ok := s.With["path"].(string)
+	if _, other := s.With["repository"]; !ok || other {
+		return
+	}
+	dir = path.Clean(dir)
+	if dir == "." || path.IsAbs(dir) || dir == ".." || strings.HasPrefix(dir, "../") || exprRe.MatchString(dir) {
+		if dir != "." {
+			j.lost(label, "checkout path "+dir+" is not used: it is not a folder in the project")
+		}
+		return
+	}
+	to := quote("./" + dir)
+	j.cmds = append(j.cmds, "(cd "+shellValue(toRoot(j.job.Dir))+" && mkdir -p "+to+" && tar -cf - --exclude="+to+" . | tar -xf - -C "+to+")")
+}
+
+// version is the image with the version a setup action names, or "" for the default.
+func (j *jobImport) version(label, action string, s step) string {
+	setup, ok := versioned[action]
+	if !ok || s.With[setup.input] == nil {
+		return ""
+	}
+	v := strings.TrimSpace(fmt.Sprint(s.With[setup.input]))
+	if m := envOnly.FindStringSubmatch(v); m != nil {
+		v = j.job.Env[m[1]]
+	}
+	v = strings.TrimSuffix(strings.TrimSuffix(v, ".x"), ".x")
+	if !plainVersion.MatchString(v) {
+		j.lost(label, setup.input+" "+strings.Join(strings.Fields(v), " ")+" is not one plain version; the default image is used")
+		return ""
+	}
+	repo, _, _ := strings.Cut(setup.image, "%s")
+	for _, end := range []string{"-", "@"} {
+		if strings.HasPrefix(config.DefaultImages[known[action]], repo+v+end) {
+			return "" // the default has it, and is pinned
+		}
+	}
+	return fmt.Sprintf(setup.image, v)
 }
 
 // command adds a step that runs commands.
@@ -409,15 +637,8 @@ func (j *jobImport) command(label string, s step) {
 		j.lost(label, "shell "+s.Shell+" is not supported in Linux containers")
 		return
 	}
-	runs, note := condition(s.If)
-	if note != "" {
-		j.lost(label, note)
-	}
-	if !runs {
-		return
-	}
-	if s.TimeoutMinutes != "" {
-		j.lost(label, "timeout-minutes on a step is not applied; the job's timeout is")
+	if exprRe.MatchString(s.TimeoutMinutes) {
+		j.lost(label, "timeout-minutes uses ${{ }}; only the job's timeout is applied")
 	}
 	if exprRe.MatchString(s.ContinueOnError) {
 		j.lost(label, "continue-on-error uses ${{ }}; a failure of this step fails the job")
@@ -429,19 +650,19 @@ func (j *jobImport) command(label string, s step) {
 	}
 }
 
-// finish writes the script and adds the job to the result.
-func (j *jobImport) finish(wf *workflow) {
+// finish writes the script. It reports false for a job with nothing to run.
+func (j *jobImport) finish() bool {
 	job := &j.job
 	if len(j.cmds) == 0 {
 		j.lost("", "no translatable steps")
-		return
+		return false
 	}
 	job.Image = cmp.Or(job.Image, "base")
 	if j.from.TimeoutMinutes > 0 {
 		job.Timeout = fmt.Sprintf("%dm", j.from.TimeoutMinutes)
 	}
 	job.Run = jobScript(j.exports, j.cmds, job.Dir)
-	for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": j.id, "GITHUB_WORKFLOW": cmp.Or(wf.Name, ".github/workflows/"+j.workflow)} {
+	for name, v := range map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_JOB": j.id, "GITHUB_WORKFLOW": cmp.Or(j.workflowImport.from.Name, j.path)} {
 		if strings.Contains(job.Run, name) {
 			job.Env[name] = v
 		}
@@ -455,7 +676,7 @@ func (j *jobImport) finish(wf *workflow) {
 		}
 	}
 	sort.Strings(job.Secrets)
-	j.res.Jobs = append(j.res.Jobs, *job)
+	return true
 }
 
 func appendUnique(list []string, s string) []string {

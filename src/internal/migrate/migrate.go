@@ -21,6 +21,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/config"
 	"github.com/simtabi/local-ci/src/internal/detect"
+	"github.com/simtabi/local-ci/src/internal/ghimport"
 )
 
 // Files are the configurations Apply reads, in the order they are looked for.
@@ -532,8 +533,8 @@ func (m *migration) flowforge() error {
 	return nil
 }
 
-// imported reports whether a job comes from a GitHub workflow.
-func imported(j config.Job) bool { return strings.HasPrefix(j.Name, "gha:") }
+// imported reports whether a job comes from a workflow.
+func imported(j config.Job) bool { return ghimport.Imported(j.Name) }
 
 func first(s ...string) string {
 	for _, v := range s {

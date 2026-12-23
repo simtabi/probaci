@@ -32,7 +32,7 @@ type DetectInput struct {
 	Path string `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
 }
 
-// DetectOutput is the detect result plus the GitHub workflow import.
+// DetectOutput is the detect result plus the import of its GitHub, Gitea and Forgejo workflows.
 type DetectOutput struct {
 	*detect.Result
 	Workflows *ghimport.Result `json:"github_workflows,omitempty"`
@@ -46,11 +46,8 @@ func Detect(in DetectInput) (*DetectOutput, error) {
 		return nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
 	out := &DetectOutput{Result: res}
-	if res.HasGitHubCI {
-		gi, err := ghimport.Import(res.Root)
-		if err == nil {
-			out.Workflows = gi
-		}
+	if gi, err := ghimport.Import(res.Root); err == nil && len(gi.Workflows) > 0 {
+		out.Workflows = gi
 	}
 	return out, nil
 }
@@ -164,17 +161,18 @@ func Run(ctx context.Context, in RunInput, events func(runner.Event)) (*report.A
 
 // PlannedJob is a job as a run would treat it.
 type PlannedJob struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Skip    string `json:"skip,omitempty"` // why it would not run
-	Dir     string `json:"dir,omitempty"`
-	Install string `json:"install,omitempty"`
-	Run     string `json:"run,omitempty"`
-	Builtin string `json:"builtin,omitempty"`
-	Image   string `json:"image,omitempty"`
-	VM      string `json:"vm,omitempty"`
-	Network string `json:"network,omitempty"`
-	Timeout string `json:"timeout,omitempty"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Skip    string   `json:"skip,omitempty"` // why it would not run
+	Dir     string   `json:"dir,omitempty"`
+	Needs   []string `json:"needs,omitempty"`
+	Install string   `json:"install,omitempty"`
+	Run     string   `json:"run,omitempty"`
+	Builtin string   `json:"builtin,omitempty"`
+	Image   string   `json:"image,omitempty"`
+	VM      string   `json:"vm,omitempty"`
+	Network string   `json:"network,omitempty"`
+	Timeout string   `json:"timeout,omitempty"`
 }
 
 // PlanResult is what `run --dry-run` prints.
@@ -197,7 +195,7 @@ func Plan(in RunInput) (*PlanResult, error) {
 	res := &PlanResult{DryRun: true, Tier: opt.Request.Tier, Jobs: []PlannedJob{}}
 	for _, it := range items {
 		j := it.Job
-		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
+		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Needs: j.Needs, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
 		if j.Builtin == "" {
 			p.Timeout = opt.Config.JobTimeout(j).String()
 			if j.VM == "" && !runner.OnHost(opt.Config) {

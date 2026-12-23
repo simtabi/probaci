@@ -42,7 +42,14 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 
 ## Existing CI import: translate, not act
 
-When `.github/workflows` exists, `internal/ghimport` translates each job into a local-ci job (`gha:<workflow>:<job>`, full tier): each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, matrix expressions take the first value, setup actions choose the image, service containers become services, `${{ secrets.X }}` becomes a declared secret read from the environment. Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, `${{ }}` expressions, extra matrix axes, and macOS/Windows `runs-on` (which need a VM).
+`internal/ghimport` translates each job in `.github/workflows`, `.gitea/workflows` and `.forgejo/workflows` into a local-ci job in the full tier, named `gha:<workflow>:<job>`, `gitea:...` or `forgejo:...`:
+
+- Each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, and with its `timeout-minutes` where the image has `timeout`.
+- Each combination of a matrix, after `exclude` and `include`, becomes a job, up to 32. Combinations that do the same here are imported once. Those for macOS or Windows are left out when others run on Linux.
+- Setup actions choose the image, with the version they name. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
+- `needs` becomes `needs`. An `if:` that is false for a pull request leaves its step or job out.
+
+Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, other `${{ }}` expressions, and macOS or Windows `runs-on`, which need a VM.
 
 The research for this ([research](research.md#act)) found act v0.2.96 current and maintained, but without OIDC, `timeout-minutes`, `concurrency`, `continue-on-error`, environments or cross-run artifacts, with no VM for macOS or Windows, and needing the host Docker socket. Delegating to act would also put the job outside local-ci's isolation, secret masking, guardrails and reports. So local-ci translates, lists what it could not, and leaves act as something a user may still call from a job of their own.
 

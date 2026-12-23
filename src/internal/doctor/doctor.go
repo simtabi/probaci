@@ -187,6 +187,9 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				pinned("job-image:"+j.Name, ref)
 			}
 		}
+		if len(cfg.Matrix) > 0 {
+			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
+		}
 		for _, k := range slices.Sorted(maps.Keys(cfg.Services)) {
 			pinned("service-image:"+k, cfg.Services[k].Image)
 		}

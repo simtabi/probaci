@@ -401,7 +401,7 @@ func humanPlan(w io.Writer, r *app.PlanResult) {
 		}
 		n++
 		fmt.Fprintf(w, "run   %s", report.Plain(j.Name))
-		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
+		for _, kv := range [][2]string{{"builtin", j.Builtin}, {"in", j.Dir}, {"after", strings.Join(j.Needs, ", ")}, {"image", j.Image}, {"vm", j.VM}, {"network", j.Network}, {"timeout", j.Timeout}} {
 			if kv[1] != "" {
 				fmt.Fprintf(w, "  %s %s", kv[0], report.Plain(kv[1]))
 			}

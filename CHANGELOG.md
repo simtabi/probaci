@@ -36,6 +36,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Web UI: runs in progress are in the lists, also those from a terminal; each running job shows its time;
   the configuration page shows the server's address and the run folder. `serve --addr` takes a port, and
   says when the default port was taken.
+- **Jobs can name what they need.** `needs: [build]` starts a job after `build` has passed, and skips it
+  when `build` does not pass.
+- **Workflows are imported more faithfully.** Every combination of a matrix becomes a job, `needs` is kept,
+  a setup action's version chooses the image, and an `if:` that is false for a pull request leaves its step
+  or job out. `timeout-minutes` of a step and `path` of `actions/checkout` are applied.
+- Workflows of Gitea and Forgejo are imported too.
+- `doctor` warns about `matrix:` in the configuration, which nothing has ever used.
 - `tui` uses ASCII marks where the locale is not UTF-8, and nothing is coloured with `TERM=dumb`.
 
 ### Changed

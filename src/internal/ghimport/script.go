@@ -1,15 +1,22 @@
 package ghimport
 
 import (
+	"fmt"
+	"math"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // GitHub runs each step in a shell of its own: bash if there is one, else sh.
 const pickShell = `step=$(command -v bash || command -v sh)`
+
+// A step with timeout-minutes runs under timeout where the image has it. Without it
+// the job's own timeout is the limit.
+const findTimeout = `limit=$(command -v timeout || true)`
 
 // Steps hand values to later steps through files GitHub names in the environment.
 // These lines create the files, and the two functions read them after a step.
@@ -44,6 +51,9 @@ read_path() {
 func jobScript(exports, cmds []string, dir string) string {
 	lines := append([]string{"set -e", pickShell}, exports...)
 	body := strings.Join(cmds, "\n")
+	if strings.Contains(body, "${limit:+") {
+		lines = append(lines, findTimeout)
+	}
 	if !strings.Contains(body, "GITHUB_") && !strings.Contains(body, "RUNNER_") {
 		return strings.Join(append(lines, cmds...), "\n")
 	}
@@ -169,7 +179,16 @@ func stepScript(s step, jobDir string, lost func(what string)) string {
 	if s.Shell == "bash" {
 		flags = "-eo pipefail"
 	}
-	b.WriteString(`"$step" ` + flags + " -c " + quote(run) + ")")
+	minutes, err := strconv.ParseFloat(s.TimeoutMinutes, 64)
+	limited := err == nil && minutes > 0
+	if limited {
+		fmt.Fprintf(&b, `${limit:+"$limit" %d} `, max(1, int(math.Round(minutes*60))))
+	}
+	b.WriteString(`"$step" ` + flags + " -c " + quote(run))
+	if limited {
+		b.WriteString(` || { code=$?; [ "$code" != 124 ] || echo "the step was stopped by timeout-minutes: ` + s.TimeoutMinutes + `"; exit "$code"; }`)
+	}
+	b.WriteString(")")
 	if s.ContinueOnError == "true" {
 		b.WriteString(` || echo "the step failed; continue-on-error is set"`)
 	}

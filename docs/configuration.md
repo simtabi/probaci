@@ -18,7 +18,7 @@
 | `coverage` | none | threshold for the `coverage` builtin |
 | `ai` | offline | paid-API protection |
 | `vms` | none | VM targets |
-| `matrix` | none | full-tier platform entries |
+| `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
 | `remote` | see below | the trimmed GitHub workflow |
 
 ## `runner`
@@ -46,6 +46,7 @@
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
 | `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
 | `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
+| `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
