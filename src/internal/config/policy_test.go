@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 const digest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -38,11 +38,11 @@ func TestAnUnpinnedImageIsRefusedWhenThePolicySaysSo(t *testing.T) {
 func TestOnlyDockerHubsImagesComeFromTheMirror(t *testing.T) {
 	c := &config.Config{Runner: config.Runner{Mirror: "mirror.example/hub"}}
 	for ref, want := range map[string]string{
-		"golang:1" + digest:        "mirror.example/hub/golang:1" + digest,
-		"library/golang":           "mirror.example/hub/library/golang",
-		"ghcr.io/a/b:1":            "ghcr.io/a/b:1",
-		"registry:5000/a":          "registry:5000/a",
-		"localhost/local-ci:tools": "localhost/local-ci:tools",
+		"golang:1" + digest:       "mirror.example/hub/golang:1" + digest,
+		"library/golang":          "mirror.example/hub/library/golang",
+		"ghcr.io/a/b:1":           "ghcr.io/a/b:1",
+		"registry:5000/a":         "registry:5000/a",
+		"localhost/probaci:tools": "localhost/probaci:tools",
 	} {
 		if got := c.Mirrored(ref); got != want {
 			t.Errorf("%s: got %s, want %s", ref, got, want)

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const weakenBase = `version: 1
@@ -159,7 +159,7 @@ func TestDeletingAThresholdIsReported(t *testing.T) {
 }
 
 func TestLooserImageRulesAreReportedAndStricterOnesAreNot(t *testing.T) {
-	const strict = "version: 1\nproject: demo\nrunner: {unpinned_images: refuse, image_signer: {identity: a, issuer: b}}\njobs:\n  - {name: t, kind: test, tiers: [full], run: 'true', image: 'localhost/local-ci:tools'}\n"
+	const strict = "version: 1\nproject: demo\nrunner: {unpinned_images: refuse, image_signer: {identity: a, issuer: b}}\njobs:\n  - {name: t, kind: test, tiers: [full], run: 'true', image: 'localhost/probaci:tools'}\n"
 	o := parsed(t, strict)
 	for name, to := range map[string]string{
 		"warn again": "{unpinned_images: warn, image_signer: {identity: a, issuer: b}}",

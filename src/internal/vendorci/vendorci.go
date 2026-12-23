@@ -1,5 +1,5 @@
 // Package vendorci runs the program a CI vendor ships for its own files: its linter,
-// or the runner that imitates its service. local-ci has neither built in, and what
+// or the runner that imitates its service. probaci has neither built in, and what
 // they do is outside its sandbox and its records.
 package vendorci
 
@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
 // Program is a vendor's command. A file is one argument at the end, or the input.

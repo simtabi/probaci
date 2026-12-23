@@ -52,10 +52,10 @@ func tree(t *testing.T, files ...string) string {
 // The layout `make build && make snapshot` writes.
 var good = []string{
 	"targets.txt", "checksums.txt", ".DS_Store", "macos/.DS_Store",
-	"macos/local-ci", "macos/local-ci_macos_arm64", "macos/local-ci_macos_amd64", "macos/local-ci_macos_universal",
-	"linux/local-ci_linux_amd64", "linux/local-ci_linux_arm64",
-	"windows/local-ci_windows_amd64.exe", "windows/local-ci_windows_arm64.exe",
-	"archives/checksums.txt", "archives/local-ci_linux_amd64.tar.gz", "archives/local-ci_windows_amd64.zip",
+	"macos/probaci", "macos/probaci_macos_arm64", "macos/probaci_macos_amd64", "macos/probaci_macos_universal",
+	"linux/probaci_linux_amd64", "linux/probaci_linux_arm64",
+	"windows/probaci_windows_amd64.exe", "windows/probaci_windows_arm64.exe",
+	"archives/checksums.txt", "archives/probaci_linux_amd64.tar.gz", "archives/probaci_windows_amd64.zip",
 }
 
 func TestTheLayoutPasses(t *testing.T) {
@@ -74,7 +74,7 @@ func TestTheLayoutPasses(t *testing.T) {
 
 // make build alone: the host build, no cross binaries, no checksums.txt.
 func TestHostBuildNeedsNoChecksums(t *testing.T) {
-	root := tree(t, "targets.txt", "linux/local-ci")
+	root := tree(t, "targets.txt", "linux/probaci")
 	if err := os.Remove(filepath.Join(root, "checksums.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -86,16 +86,16 @@ func TestHostBuildNeedsNoChecksums(t *testing.T) {
 // Every shape the old layouts left behind, and the ones the rule names.
 func TestEveryOtherShapeFails(t *testing.T) {
 	cases := map[string]string{
-		"build/dist/ (the old GoReleaser dist)":    "dist/local-ci_linux_amd64",
-		"a binary at the root of build/":           "local-ci",
-		"a folder inside an OS folder":             "macos/local-ci-macos_darwin_all/local-ci",
+		"build/dist/ (the old GoReleaser dist)":    "dist/probaci_linux_amd64",
+		"a binary at the root of build/":           "probaci",
+		"a folder inside an OS folder":             "macos/probaci-macos_darwin_all/probaci",
 		"a folder inside archives/":                "archives/sboms/x.json",
-		"a darwin folder":                          "darwin/local-ci_macos_arm64",
+		"a darwin folder":                          "darwin/probaci_macos_arm64",
 		"GoReleaser metadata at the root":          "artifacts.json",
 		"an empty folder nobody named":             "tmp/",
 		"a stray file in an OS folder":             "linux/notes.txt",
 		"another program's binary in an OS folder": "windows/other_windows_amd64.exe",
-		"a binary named for another OS":            "linux/local-ci_windows_amd64.exe",
+		"a binary named for another OS":            "linux/probaci_windows_amd64.exe",
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -114,17 +114,17 @@ func TestEveryOtherShapeFails(t *testing.T) {
 func TestChecksumsMustMatchTheBinaries(t *testing.T) {
 	cases := map[string]func(t *testing.T, root string){
 		"one stale line": func(t *testing.T, root string) {
-			if err := os.WriteFile(filepath.Join(root, "linux", "local-ci_linux_amd64"), []byte("rebuilt"), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "linux", "probaci_linux_amd64"), []byte("rebuilt"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"a binary nobody listed": func(t *testing.T, root string) {
-			if err := os.WriteFile(filepath.Join(root, "linux", "local-ci_linux_riscv64"), []byte("new"), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "linux", "probaci_linux_riscv64"), []byte("new"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"a line for a binary that is gone": func(t *testing.T, root string) {
-			if err := os.Remove(filepath.Join(root, "linux", "local-ci_linux_arm64")); err != nil {
+			if err := os.Remove(filepath.Join(root, "linux", "probaci_linux_arm64")); err != nil {
 				t.Fatal(err)
 			}
 		},

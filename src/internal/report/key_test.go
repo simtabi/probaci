@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Records signed with different keys would refuse each other at status post.

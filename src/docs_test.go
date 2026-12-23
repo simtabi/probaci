@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/gitx"
 )
 
 // A page can be on this disk and never have been added: docs/agents.md was, because a

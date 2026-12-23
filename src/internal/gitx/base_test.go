@@ -3,8 +3,8 @@ package gitx_test
 import (
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // init writes this name as guardrails.base_branch; a wrong one stops every pre-push run.

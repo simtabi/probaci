@@ -1,7 +1,7 @@
 # macOS guest on Apple Silicon with Parallels' IPSW builder, for xcodebuild and
 # Swift/iOS jobs. Apple's licence permits up to two additional macOS instances per
 # Apple-branded host for development and testing, so this template only builds
-# on a Mac and local-ci's doctor warns when a macOS VM is configured.
+# on a Mac and probaci's doctor warns when a macOS VM is configured.
 #
 # UNVERIFIED: the parallels-ipsw field names below follow the plugin's v1.2.8
 # docs/builders/ipsw.mdx as read on 2026-11-04 but have not been run here; check
@@ -31,7 +31,7 @@ source "parallels-ipsw" "macos" {
   ssh_password     = var.build_password
   ssh_timeout      = "2h"
   shutdown_command = "echo '${var.build_password}' | sudo -S shutdown -h now"
-  vm_name          = "local-ci-macos"
+  vm_name          = "probaci-macos"
 }
 
 build {

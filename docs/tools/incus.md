@@ -1,12 +1,12 @@
 # Incus engine VMs
 
-`local-ci vm incus` finds a VMPal Linux VM to serve as a remote Incus and Docker engine, installs and turns on what it lacks, and checks that this machine reaches it over SSH and through a Docker context.
+`probaci vm incus` finds a VMPal Linux VM to serve as a remote Incus and Docker engine, installs and turns on what it lacks, and checks that this machine reaches it over SSH and through a Docker context.
 
 ## Commands
 
 ```sh
-local-ci vm incus find [--vm <name|id>] [--user <account>] [--start] [--json]
-local-ci vm incus setup [--alias incus] [--vm <name|id>] [--user <account>] [--key <path>] [--start] [--dry-run] [--json]
+probaci vm incus find [--vm <name|id>] [--user <account>] [--start] [--json]
+probaci vm incus setup [--alias incus] [--vm <name|id>] [--user <account>] [--key <path>] [--start] [--dry-run] [--json]
 ```
 
 | Flag | Default | Meaning |
@@ -69,10 +69,10 @@ A guest that already has everything gets no steps, so running `setup` twice chan
 Measured 2026-11-25 on a VMPal Ubuntu 26.04 guest that already ran Docker and Incus:
 
 ```text
-$ local-ci vm incus find
+$ probaci vm incus find
 gha-runner-adelsaiq            score 7: Incus initialised, Docker installed, SSH running
 best: gha-runner-adelsaiq
-$ local-ci vm incus setup --alias incus
+$ probaci vm incus setup --alias incus
 vm: gha-runner-adelsaiq (Ubuntu 26.04.1 LTS, user runner)
 guest: nothing to change
 ssh incus: ok
@@ -85,7 +85,7 @@ incus over ssh: 7.0.2
 - VMPal is the only hypervisor: it is the one whose CLI runs commands as root in the guest without SSH. Parallels (`prlctl exec`) could be added the same way.
 - Packages install only on Debian and Ubuntu guests.
 - `vmpal exec` refuses connections from inside a process sandbox (exit 125, "not accepting connections"); run the command from an ordinary terminal.
-- The engine is for Docker and Incus work over SSH. local-ci's own container jobs bind-mount the run's snapshot from this machine, so they still need a local runtime.
+- The engine is for Docker and Incus work over SSH. probaci's own container jobs bind-mount the run's snapshot from this machine, so they still need a local runtime.
 
 ---
 

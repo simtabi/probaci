@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/migrate"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/migrate"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 var project = map[string]string{

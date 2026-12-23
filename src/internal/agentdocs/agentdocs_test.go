@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/agentdocs"
+	"github.com/simtabi/probaci/src/internal/agentdocs"
 )
 
 func TestUpsertPreservesOutsideContent(t *testing.T) {
@@ -23,7 +23,7 @@ func TestUpsertPreservesOutsideContent(t *testing.T) {
 	_ = os.WriteFile(p, append(b, []byte(after)...), 0o644)
 	// Simulate an outdated block, then update it.
 	b, _ = os.ReadFile(p)
-	stale := strings.Replace(string(b), "Local CI (local-ci)", "Old title", 1)
+	stale := strings.Replace(string(b), "Local CI (probaci)", "Old title", 1)
 	_ = os.WriteFile(p, []byte(stale), 0o644)
 	if ch, _ := agentdocs.Upsert(p); !ch {
 		t.Fatal("stale block not updated")
@@ -73,7 +73,7 @@ func TestHookConfigs(t *testing.T) {
 
 func TestAnEditedMarkerIsNotTakenForNone(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "AGENTS.md")
-	before := "# Project\n\n<!-- local-ci:begin x -->\nrules\n"
+	before := "# Project\n\n<!-- probaci:begin x -->\nrules\n"
 	if err := os.WriteFile(p, []byte(before), 0o644); err != nil {
 		t.Fatal(err)
 	}

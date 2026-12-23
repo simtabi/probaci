@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/status"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // testKey signs the records these tests build.
@@ -57,7 +57,7 @@ func TestEligibility(t *testing.T) {
 func TestPayloadAndSend(t *testing.T) {
 	testutil.RequireListen(t)
 	r := passing(strings.Repeat("a", 40))
-	p := status.Build(r, "local-ci/pre-push")
+	p := status.Build(r, "probaci/pre-push")
 	if p.State != "success" || len(p.Description) > 140 || !strings.Contains(p.Description, "cfg cccccccc") {
 		t.Fatalf("payload: %+v", p)
 	}
@@ -71,7 +71,7 @@ func TestPayloadAndSend(t *testing.T) {
 	}))
 	defer srv.Close()
 	code, err := status.Client{BaseURL: srv.URL, Token: "t0k"}.Send(context.Background(), "acme/app", "abc123", p)
-	if err != nil || code != 201 || path != "/repos/acme/app/statuses/abc123" || auth != "Bearer t0k" || got["context"] != "local-ci/pre-push" {
+	if err != nil || code != 201 || path != "/repos/acme/app/statuses/abc123" || auth != "Bearer t0k" || got["context"] != "probaci/pre-push" {
 		t.Fatalf("send: %d %v %s %s %v", code, err, path, auth, got)
 	}
 }
@@ -125,8 +125,8 @@ func TestAnEnterpriseServerGetsItsOwnToken(t *testing.T) {
 }
 
 func TestWorkflowAndCost(t *testing.T) {
-	wf := status.Workflow("local-ci/pre-push", "go test -short ./...")
-	for _, want := range []string{"pull_request:", "timeout-minutes: 10", "cancel-in-progress: true", "local-ci/pre-push", "go test -short ./...", "actions/checkout@v7", "draft != true"} {
+	wf := status.Workflow("probaci/pre-push", "go test -short ./...")
+	for _, want := range []string{"pull_request:", "timeout-minutes: 10", "cancel-in-progress: true", "probaci/pre-push", "go test -short ./...", "actions/checkout@v7", "draft != true"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("workflow lacks %q", want)
 		}
@@ -141,7 +141,7 @@ func TestWorkflowAndCost(t *testing.T) {
 }
 
 func TestSendRefusesARepoOrShaThatIsNotOne(t *testing.T) {
-	p := status.Build(passing(strings.Repeat("a", 40)), "local-ci/pre-push")
+	p := status.Build(passing(strings.Repeat("a", 40)), "probaci/pre-push")
 	c := status.Client{BaseURL: "http://127.0.0.1:9"} // refused before any request, so no token
 	for _, tc := range [][2]string{
 		{"acme/app?x=1", "abc123"},
@@ -166,7 +166,7 @@ func TestSendAcceptsADotRepository(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer srv.Close()
-	p := status.Build(passing(strings.Repeat("a", 40)), "local-ci/pre-push")
+	p := status.Build(passing(strings.Repeat("a", 40)), "probaci/pre-push")
 	if _, err := (status.Client{BaseURL: srv.URL}).Send(context.Background(), "acme/.github", "abc123", p); err != nil || path != "/repos/acme/.github/statuses/abc123" {
 		t.Fatalf("acme/.github is a real repository name: %v %s", err, path)
 	}

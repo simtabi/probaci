@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestHealthNeedsItsOwnToken(t *testing.T) {
@@ -17,7 +17,7 @@ func TestHealthNeedsItsOwnToken(t *testing.T) {
 	for token, want := range map[string]int{"": 401, s.gate.token: 401, s.HealthToken(): 200} {
 		r := httptest.NewRequest("GET", HealthPath, nil)
 		r.Header.Set(HealthHeader, token)
-		if w := s.send(r); w.Code != want || (want == 200) != (w.Body.String() == "local-ci\n") {
+		if w := s.send(r); w.Code != want || (want == 200) != (w.Body.String() == "probaci\n") {
 			t.Errorf("answered %d %q, want %d", w.Code, w.Body, want)
 		}
 	}

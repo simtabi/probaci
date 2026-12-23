@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // A step or a schedule of a workflow is a list item with a slash or a star in it, and

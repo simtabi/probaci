@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Policy decides per host.
@@ -193,7 +193,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host, _, _ = net.SplitHostPort(r.Host)
 	}
 	if !known {
-		http.Error(w, "local-ci egress: unknown job token", http.StatusProxyAuthRequired)
+		http.Error(w, "probaci egress: unknown job token", http.StatusProxyAuthRequired)
 		return
 	}
 	target := r.URL.Host
@@ -209,10 +209,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		ev.Reason = "not on the registry allowlist"
 		if paid {
-			ev.Reason = "paid API host; tests must use recordings, mocks or the local model (local-ci explain egress)"
+			ev.Reason = "paid API host; tests must use recordings, mocks or the local model (probaci explain egress)"
 		}
 		p.record(ev)
-		http.Error(w, "local-ci egress blocked: "+host+": "+ev.Reason, http.StatusForbidden)
+		http.Error(w, "probaci egress blocked: "+host+": "+ev.Reason, http.StatusForbidden)
 		return
 	}
 	p.record(ev)

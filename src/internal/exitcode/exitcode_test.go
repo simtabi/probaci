@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
 // The numbers are public API; this pins them.

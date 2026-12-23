@@ -14,15 +14,15 @@
     <section class="card" aria-labelledby="recent">
       <div class="card-header"><h2 class="card-title" id="recent">Recent runs</h2><div class="card-actions"><a href="/runs" class="btn btn-sm">All runs</a></div></div>
       {{if .Recent}}{{template "runlist" .Recent}}{{else}}
-      <div class="empty"><div class="empty-icon">{{icon "history"}}</div><p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Start one here, or run <code>local-ci run</code> in the project.</p></div>{{end}}
+      <div class="empty"><div class="empty-icon">{{icon "history"}}</div><p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Start one here, or run <code>probaci run</code> in the project.</p></div>{{end}}
     </section>
   </div>
   <div class="col-lg-4">
     <section class="card" aria-labelledby="start">
       <div class="card-header"><h2 class="card-title" id="start">Start a run</h2></div>
       <div class="card-body">
-        {{if $.ReadOnly}}<p class="text-secondary mb-0">This server is read-only. Run <code>local-ci run</code> in the project instead.</p>
-        {{else if not .Jobs}}<p class="text-secondary mb-0">Nothing can run until the configuration is right. <code>local-ci init</code> writes one where there is none.</p>
+        {{if $.ReadOnly}}<p class="text-secondary mb-0">This server is read-only. Run <code>probaci run</code> in the project instead.</p>
+        {{else if not .Jobs}}<p class="text-secondary mb-0">Nothing can run until the configuration is right. <code>probaci init</code> writes one where there is none.</p>
         {{else}}
         <form method="post" action="/runs">
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="project" value="{{.Index}}">

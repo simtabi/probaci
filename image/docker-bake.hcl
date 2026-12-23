@@ -1,6 +1,6 @@
 # docker buildx bake -f image/docker-bake.hcl            # build all variants (multi-arch; make tools-image builds the local tools image)
 # docker buildx bake -f image/docker-bake.hcl --push     # publish (frozen: releases publish no image)
-variable "REGISTRY" { default = "ghcr.io/simtabi/local-ci" }
+variable "REGISTRY" { default = "ghcr.io/simtabi/probaci" }
 variable "VERSION"  { default = "dev" }
 
 group "default" { targets = ["tools", "go", "node", "python", "php"] }

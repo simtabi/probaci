@@ -17,7 +17,7 @@ const (
 	csrfField = "csrf"
 	// HealthPath answers a script that sends the token in HealthHeader.
 	HealthPath   = "/healthz"
-	HealthHeader = "X-Local-CI-Token"
+	HealthHeader = "X-Probaci-Token"
 	// sessionLife ends a session however busy it is; `serve` prints a new link.
 	sessionLife = 12 * time.Hour
 	// maxBody is far more than any form here sends.
@@ -101,13 +101,13 @@ func (s *Server) protect(next http.Handler) http.Handler {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_, _ = w.Write([]byte("local-ci\n"))
+			_, _ = w.Write([]byte("probaci\n"))
 			return
 		}
 		if token := r.URL.Query().Get("token"); token != "" && r.Method == http.MethodGet {
 			id, ok := s.gate.signIn(token, s.now())
 			if !ok {
-				s.fail(w, r, http.StatusUnauthorized, "This link does not work", "A sign-in link works once. Stop local-ci serve and start it again for a new one.")
+				s.fail(w, r, http.StatusUnauthorized, "This link does not work", "A sign-in link works once. Stop probaci serve and start it again for a new one.")
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLife.Seconds())})
@@ -142,7 +142,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
-	s.fail(w, r, http.StatusUnauthorized, "Sign in with the link", "Open the link local-ci serve printed when it started. It signs in one browser, once, for 12 hours.")
+	s.fail(w, r, http.StatusUnauthorized, "Sign in with the link", "Open the link probaci serve printed when it started. It signs in one browser, once, for 12 hours.")
 }
 
 // sameOrigin reports whether a change comes from one of this server's pages. The

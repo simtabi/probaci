@@ -6,13 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // A project may live in a subdirectory of its repository. Every path gitx
 // returns is relative to the project, because the callers join it to the
-// project root and compare it with names from .local-ci.yml.
+// project root and compare it with names from .probaci.yml.
 func TestPathsAreRelativeToTheProject(t *testing.T) {
 	testutil.Isolate(t)
 	repo := testutil.Repo(t, map[string]string{"app/x.go": "package x\n", "other/y.go": "package y\n"})
@@ -84,12 +84,12 @@ func TestDirty(t *testing.T) {
 	if gitx.Dirty(repo) || gitx.Dirty(app) {
 		t.Fatal("a fresh commit is clean")
 	}
-	// local-ci's own run state does not make a project dirty, in either layout.
-	testutil.Write(t, repo, map[string]string{".local-ci/last": "x", "app/.local-ci/runs/r/record.json": "{}"})
+	// probaci's own run state does not make a project dirty, in either layout.
+	testutil.Write(t, repo, map[string]string{".probaci/last": "x", "app/.probaci/runs/r/record.json": "{}"})
 	if gitx.Dirty(app) {
 		t.Error("run state of a subdirectory project reads as dirty")
 	}
-	if err := os.RemoveAll(filepath.Join(app, ".local-ci")); err != nil {
+	if err := os.RemoveAll(filepath.Join(app, ".probaci")); err != nil {
 		t.Fatal(err)
 	}
 	if gitx.Dirty(repo) {

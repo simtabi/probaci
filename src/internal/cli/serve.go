@@ -13,10 +13,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/output"
-	"github.com/simtabi/local-ci/src/internal/web"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/output"
+	"github.com/simtabi/probaci/src/internal/web"
 )
 
 func cmdServe(g *globals) *cobra.Command {
@@ -30,7 +30,7 @@ func cmdServe(g *globals) *cobra.Command {
 		Short:   "Open the web UI: start runs, watch them, and read earlier ones",
 		Long: `Open the web UI on this machine: start a run, watch it, and read earlier runs,
 the configuration and the environment checks. It uses the same configuration and
-the same records as "local-ci run", and needs nothing from the network.
+the same records as "probaci run", and needs nothing from the network.
 
 It listens on 127.0.0.1 only, on port 7844 or the next free one. The address it
 prints signs in one browser, once. To use it on another machine, tunnel:
@@ -42,13 +42,13 @@ opens the printed address first can start this project's jobs, and what they see
 send crosses the network unencrypted, so prefer the tunnel or put a proxy with TLS in
 front and name it with --allow-host.
 
-GET /healthz answers "local-ci" to a request that has the health_token of the --json
-document in the header X-Local-CI-Token, and 401 to any other.
+GET /healthz answers "probaci" to a request that has the health_token of the --json
+document in the header X-Probaci-Token, and 401 to any other.
 
 A browser opens by itself when a person starts this in a terminal; --no-open or
-LOCAL_CI_NO_BROWSER=1 turns that off. With --json it prints the address as one
+PROBACI_NO_BROWSER=1 turns that off. With --json it prints the address as one
 JSON document and then serves.`,
-		Example: "  local-ci serve\n  local-ci serve ../api ../web --read-only",
+		Example: "  probaci serve\n  probaci serve ../api ../web --read-only",
 		RunE: func(c *cobra.Command, args []string) error {
 			chosen := c.Flags().Changed("port")
 			if host, p, err := net.SplitHostPort(addr); err == nil {
@@ -96,7 +96,7 @@ JSON document and then serves.`,
 				if at := ln.Addr().(*net.TCPAddr).Port; port != 0 && at != port {
 					fmt.Fprintf(out, "port %d is in use, so this is on port %d\n", port, at)
 				}
-				fmt.Fprintf(out, "local-ci is at %s\nThe address signs in one browser, once. Press Ctrl-C to stop.\n", srv.URL())
+				fmt.Fprintf(out, "probaci is at %s\nThe address signs in one browser, once. Press Ctrl-C to stop.\n", srv.URL())
 				if !noOpen && browserAllowed(os.Getenv, output.IsTerminal(os.Stdout), runtime.GOOS) {
 					if err := openBrowser(srv.URL()); err != nil {
 						fmt.Fprintln(c.ErrOrStderr(), "no browser could be opened; open the address yourself")
@@ -142,7 +142,7 @@ func projectRoots(args []string) ([]string, error) {
 
 // browserAllowed says whether a person is there to look at a browser.
 func browserAllowed(getenv func(string) string, tty bool, goos string) bool {
-	if !tty || getenv("CI") != "" || getenv("LOCAL_CI_NO_BROWSER") != "" {
+	if !tty || getenv("CI") != "" || getenv("PROBACI_NO_BROWSER") != "" {
 		return false
 	}
 	if goos == "darwin" || goos == "windows" {

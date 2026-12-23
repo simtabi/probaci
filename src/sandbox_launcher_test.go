@@ -16,7 +16,7 @@ func TestSandboxLauncherStartsAndCleansUp(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // a bash script for macOS and Linux
 	}
-	script, err := filepath.Abs("../bin/local-ci-sandbox")
+	script, err := filepath.Abs("../bin/probaci-sandbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestSandboxLauncherStartsAndCleansUp(t *testing.T) {
 		ran++
 		for name, env := range map[string][]string{
 			"defaults":      nil,
-			"extra host":    {"LOCAL_CI_ALLOW=api.example.test"},
+			"extra host":    {"PROBACI_ALLOW=api.example.test"},
 			"session fails": {"SESSION_EXIT=7"},
 		} {
 			dir := t.TempDir()
@@ -38,7 +38,7 @@ func TestSandboxLauncherStartsAndCleansUp(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(bash, script, dir, "--", "agent", "--flag")
-			cmd.Env = append(append(os.Environ(), "LOCAL_CI_RUNTIME="+rt, "LOCAL_CI_ALLOW=", "LOCAL_CI_DOCKER_SOCKET=0"), env...)
+			cmd.Env = append(append(os.Environ(), "PROBACI_RUNTIME="+rt, "PROBACI_ALLOW=", "PROBACI_DOCKER_SOCKET=0"), env...)
 			out, err := cmd.CombinedOutput()
 			code := 0
 			var ee *exec.ExitError
@@ -56,7 +56,7 @@ func TestSandboxLauncherStartsAndCleansUp(t *testing.T) {
 			if code != want {
 				t.Errorf("%s, %s: exit %d, want %d\n%s%s", bash, name, code, want, out, got)
 			}
-			for _, w := range []string{"network create --internal lci-sbx-", "egress-proxy --listen", "--read-only", "agent --flag", "rm -f lci-sbx-", "network rm lci-sbx-"} {
+			for _, w := range []string{"network create --internal probaci-sbx-", "egress-proxy --listen", "--read-only", "agent --flag", "rm -f probaci-sbx-", "network rm probaci-sbx-"} {
 				if !strings.Contains(got, w) {
 					t.Errorf("%s, %s: no %q in\n%s%s", bash, name, w, out, got)
 				}

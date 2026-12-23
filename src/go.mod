@@ -1,8 +1,11 @@
-module github.com/simtabi/local-ci/src
+module github.com/simtabi/probaci/src
 
 go 1.27.0
 
 toolchain go1.27.5
+
+// v0.1.0 was an earlier tool of the same name; module proxies still serve it.
+retract v0.1.0
 
 require (
 	charm.land/bubbletea/v2 v2.3.0

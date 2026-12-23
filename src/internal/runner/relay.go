@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/relay"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/relay"
 )
 
 // relayStart bounds how long a relay container may take to listen.
@@ -26,12 +26,12 @@ func attachCLI(ctx context.Context, stdin io.Reader, stdout io.Writer, name stri
 
 // startRelay gives a job a way to the AI replay server and to nothing else. It
 // starts a container on the job's own network, `none` included, that listens on its
-// loopback and passes requests to local-ci through its stdin and stdout; the job
+// loopback and passes requests to probaci through its stdin and stdout; the job
 // then shares that container's network namespace. No route is added, so what the job
 // could not reach before it still cannot.
 func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop func(), err error) {
 	if code, err := run(ctx, io.Discard, c.Bin, "image", "inspect", config.ToolsImage); err != nil || code != 0 {
-		return nil, fmt.Errorf("that needs the local-ci tools image %s, built once with: %s", config.ToolsImage, config.ToolsImageBuild)
+		return nil, fmt.Errorf("that needs the probaci tools image %s, built once with: %s", config.ToolsImage, config.ToolsImageBuild)
 	}
 	_, port, err := net.SplitHostPort(s.Replay)
 	if err != nil {
@@ -42,13 +42,13 @@ func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop f
 		attach = attachCLI
 	}
 	name := ContainerName(s.RunID, s.Job) + "-replay"
-	args := append([]string{"run", "--rm", "-i", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
+	args := append([]string{"run", "--rm", "-i", "--name", name, "--label", "probaci.job=" + s.Job}, Labels(s.RunID)...)
 	args = append(args, c.user()...)
 	args = append(args,
 		"--network", strings.TrimPrefix(s.Network, "internal:"),
 		"--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--read-only",
 		"--pids-limit", "64", "--cpus", "0.5", "--memory", "256m",
-		"--pull", "never", config.ToolsImage, "local-ci", "replay-relay", "--listen", net.JoinHostPort("127.0.0.1", port))
+		"--pull", "never", config.ToolsImage, "probaci", "replay-relay", "--listen", net.JoinHostPort("127.0.0.1", port))
 
 	rctx, cancel := context.WithCancel(ctx)
 	inR, inW := io.Pipe()   // answers, to the container's stdin
@@ -88,7 +88,7 @@ func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop f
 		s.join = name
 		return stop, nil
 	case err = <-exited:
-		err = errors.Join(errors.New("the relay container stopped; the tools image may be older than this local-ci, so build it again: "+config.ToolsImageBuild), err)
+		err = errors.Join(errors.New("the relay container stopped; the tools image may be older than this probaci, so build it again: "+config.ToolsImageBuild), err)
 	case <-timer.C:
 		err = fmt.Errorf("the relay container was not listening after %s", relayStart)
 	case <-ctx.Done():

@@ -16,19 +16,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
-	"github.com/simtabi/local-ci/src/internal/vm"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/vm"
 )
 
 // runWith runs the pre-commit tier of a project made of files.
 func runWith(t *testing.T, ex Executor, files map[string]string) (*Result, error) {
 	t.Helper()
 	testutil.Isolate(t)
-	files[".gitignore"] = ".local-ci/runs/\n.local-ci/last\n.local-ci/passing/\n.local-ci/locks/\n"
+	files[".gitignore"] = ".probaci/runs/\n.probaci/last\n.probaci/passing/\n.probaci/locks/\n"
 	dir := testutil.Repo(t, files)
 	cfg, err := config.Load(filepath.Join(dir, config.FileName))
 	if err != nil {
@@ -297,10 +297,10 @@ func TestAJobWithServicesCanAlsoReachTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.with("network connect --alias db", "-reg")) != 1 || len(f.with("run --rm", "local-ci.job=a", "-reg", "HTTPS_PROXY=")) != 1 {
+	if len(f.with("network connect --alias db", "-reg")) != 1 || len(f.with("run --rm", "probaci.job=a", "-reg", "HTTPS_PROXY=")) != 1 {
 		t.Errorf("a needs both: %q", f.calls)
 	}
-	if b := f.with("run --rm", "local-ci.job=b"); len(b) != 1 || strings.Contains(b[0], "-reg") || strings.Contains(b[0], "HTTPS_PROXY=") {
+	if b := f.with("run --rm", "probaci.job=b"); len(b) != 1 || strings.Contains(b[0], "-reg") || strings.Contains(b[0], "HTTPS_PROXY=") {
 		t.Errorf("b must stay on the internal network: %q", b)
 	}
 	if len(f.with("network rm")) != 2 {
@@ -362,7 +362,7 @@ func TestARunThatCannotStartLeavesNothingBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Run(context.Background(), Options{Root: dir, Config: cfg, Request: plan.Request{Tier: "pre-commit"}})
-	left, _ := os.ReadDir(filepath.Join(dir, ".local-ci", "runs"))
+	left, _ := os.ReadDir(filepath.Join(dir, ".probaci", "runs"))
 	if err == nil || len(left) != 0 {
 		t.Errorf("%v, %d run folders", err, len(left))
 	}
@@ -425,7 +425,7 @@ func TestGoldenNumbers(t *testing.T) {
 
 func TestCoverageHoldsForEveryPackage(t *testing.T) {
 	cover := func(n string) string {
-		return "mkdir -p $LOCAL_CI_OUT; printf 'mode: set\\\\nx.go:1.1,2.2 1 " + n + "\\\\n' > $LOCAL_CI_OUT/coverage.out"
+		return "mkdir -p $PROBACI_OUT; printf 'mode: set\\\\nx.go:1.1,2.2 1 " + n + "\\\\n' > $PROBACI_OUT/coverage.out"
 	}
 	r, err := runWith(t, nil, map[string]string{config.FileName: head + "coverage: {min: 80, report: coverage.out, format: go}\njobs:\n  - {name: a, kind: test, tiers: [pre-commit], run: \"" + cover("1") + "\"}\n  - {name: b, kind: test, tiers: [pre-commit], run: \"" + cover("0") + "\"}\n  - {name: c, kind: coverage, tiers: [pre-commit], builtin: coverage}\n"})
 	if err != nil {
@@ -442,7 +442,7 @@ func TestLicencesComeFromTheSBOMJobOnly(t *testing.T) {
 	r, err := runWith(t, nil, map[string]string{
 		"LICENSE":           "MIT\n",
 		"package-lock.json": `{"packages":{"node_modules/a/node_modules/@s/b":{"version":"1.0.0","license":"AGPL-3.0"}}}`,
-		config.FileName:     head + "jobs:\n  - {name: a, kind: test, tiers: [pre-commit], run: \"echo '{}' > $LOCAL_CI_OUT/sbom.cdx.json\"}\n  - {name: s, kind: sbom, tiers: [pre-commit], builtin: sbom}\n  - {name: l, kind: license, tiers: [pre-commit], builtin: license}\n",
+		config.FileName:     head + "jobs:\n  - {name: a, kind: test, tiers: [pre-commit], run: \"echo '{}' > $PROBACI_OUT/sbom.cdx.json\"}\n  - {name: s, kind: sbom, tiers: [pre-commit], builtin: sbom}\n  - {name: l, kind: license, tiers: [pre-commit], builtin: license}\n",
 	})
 	if err != nil {
 		t.Fatal(err)

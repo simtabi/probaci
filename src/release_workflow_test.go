@@ -129,8 +129,8 @@ func TestNoPageOffersGoInstall(t *testing.T) {
 	if len(pages) < 15 {
 		t.Fatalf("%d pages, so the search is broken", len(pages))
 	}
-	offer := regexp.MustCompile(`go (install|get) [^|` + "`" + `\n]*simtabi/local-ci`)
-	if !offer.MatchString("go install github.com/simtabi/local-ci/src/cmd/local-ci@latest") {
+	offer := regexp.MustCompile(`go (install|get) [^|` + "`" + `\n]*simtabi/probaci`)
+	if !offer.MatchString("go install github.com/simtabi/probaci/src/cmd/probaci@latest") {
 		t.Fatal("the pattern misses the command it is for")
 	}
 	for _, p := range pages {

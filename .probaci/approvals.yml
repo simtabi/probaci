@@ -1,0 +1,62 @@
+approvals:
+  - path: .probaci.yml
+    rule: config-weakened
+    sha256: cbd4bbc3c2db1dd73fbd1e76cd8be81c74dc3b991482b0b086edfea639029dfe
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/.golangci.yml
+    rule: ignore-widened
+    sha256: a22936772b13976d49ba92607c95c905d508bb53d7f96102a7129a5395919266
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/internal/secrets/scan.go
+    rule: lint-disable-added
+    sha256: bbb681a2d76164ad94eb5e0720acd4af6c4df6498d3fff0691aa423c7862d496
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/internal/secrets/secrets_test.go
+    rule: lint-disable-added
+    sha256: 75161bbf308a9a2914757526cacc38a6687198e585d9cca1ac77ed4265db2e64
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/pkg/localci/localci_test.go
+    rule: test-file-deleted
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/python/test_local_ci.py
+    rule: test-file-deleted
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/testdata/fixtures/cheating/base/.local-ci.yml
+    rule: config-weakened
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/testdata/fixtures/cheating/cheat/.local-ci.yml
+    rule: config-weakened
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/testdata/fixtures/go-app/.local-ci.yml
+    rule: config-weakened
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/testdata/fixtures/llm-app/.local-ci.yml
+    rule: config-weakened
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: src/testdata/fixtures/llm-app/.local-ci/recordings/openai/f93a4d2ff3dfba65fcef06b1.json
+    rule: config-weakened
+    sha256: deleted
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara
+  - path: ''
+    rule: tests-not-executed
+    sha256: ''
+    base: 143194d806e47af38888123c35f2686d0a213402
+    reason: "renamed from local-ci to probaci; the check itself is the same"
+    by: Imani Manyara

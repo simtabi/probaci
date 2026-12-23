@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // The golden check used to resolve its outputs directory by name alone, through
@@ -101,7 +101,7 @@ func TestGoldenStillReportsAGenuinelyMissingOutput(t *testing.T) {
 }
 
 func TestGoldenFindsOutputWrittenToTheJobOutputDir(t *testing.T) {
-	// A job that writes to $LOCAL_CI_OUT puts its files under
+	// A job that writes to $PROBACI_OUT puts its files under
 	// jobs/<slug>/out, and that must still be found -- the fix narrows the
 	// search to directories that hold an expected file, it does not drop it.
 	e := goldenFixture(t, false)

@@ -3,7 +3,7 @@ package report_test
 import (
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 func TestPlainLeavesOnlyTheText(t *testing.T) {

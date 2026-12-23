@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 const (

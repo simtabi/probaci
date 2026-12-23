@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // RemoteRun is a hosted workflow run that did not succeed.
@@ -200,11 +200,16 @@ func (c Client) fetch(ctx context.Context, method, repo, path string, body io.Re
 	if !repoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
 		return nil, 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
 	}
+	return c.Call(ctx, method, "/repos/"+repo+path, body, limit)
+}
+
+// Call calls the API at path and returns the answer, or the end of one longer than limit.
+func (c Client) Call(ctx context.Context, method, path string, body io.Reader, limit int) ([]byte, int, error) {
 	base := c.BaseURL
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+"/repos/"+repo+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, body)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/vm"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/vm"
 )
 
 // fakeVM stands in for prlctl and ssh: lifecycle calls succeed, the copy-in and
@@ -70,7 +70,7 @@ func TestVMExecCopiesTheGuestsOutputsBack(t *testing.T) {
 func TestVMExecReportsAFailedCopyBack(t *testing.T) {
 	f := &fakeVM{outTar: []byte("not a gzip stream")}
 	_, err := VMExec{Run: f.run(), Locks: os.TempDir()}.Exec(context.Background(), vmSpec(t, "", "pkg"))
-	if err == nil || !IsEnvironment(err) || !strings.Contains(err.Error(), "copy /tmp/local-ci/out back") {
+	if err == nil || !IsEnvironment(err) || !strings.Contains(err.Error(), "copy /tmp/probaci/out back") {
 		t.Fatalf("a broken copy-back must be an environment error, got %v", err)
 	}
 }
@@ -82,7 +82,7 @@ func TestVMExecQuotesWorkdirAndSubdirForTheRemoteShell(t *testing.T) {
 	}
 	want := []string{
 		`rm -rf '/tmp/ci dir;x' && mkdir -p '/tmp/ci dir;x/out' && tar -xzf - -C '/tmp/ci dir;x'`,
-		`eval "$(cat)" && cd '/tmp/ci dir;x/my pkg' && export LOCAL_CI_OUT='/tmp/ci dir;x/out' CI=true && {` + "\nmake test\n} 2>&1",
+		`eval "$(cat)" && cd '/tmp/ci dir;x/my pkg' && export PROBACI_OUT='/tmp/ci dir;x/out' CI=true && {` + "\nmake test\n} 2>&1",
 		`tar -czf - -C '/tmp/ci dir;x/out' .`,
 	}
 	if strings.Join(f.remote, "\n") != strings.Join(want, "\n") {
@@ -95,7 +95,7 @@ func TestVMExecKeepsATildeWorkdirInTheGuestsHome(t *testing.T) {
 	if _, err := (VMExec{Run: f.run(), Locks: os.TempDir()}).Exec(context.Background(), vmSpec(t, "~/ci", "")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(f.remote[0], `rm -rf "$HOME"/'ci' && mkdir -p "$HOME"/'ci/out'`) || !strings.HasPrefix(f.remote[1], `eval "$(cat)" && cd "$HOME"/'ci' && export LOCAL_CI_OUT="$HOME"/'ci/out'`) {
+	if !strings.HasPrefix(f.remote[0], `rm -rf "$HOME"/'ci' && mkdir -p "$HOME"/'ci/out'`) || !strings.HasPrefix(f.remote[1], `eval "$(cat)" && cd "$HOME"/'ci' && export PROBACI_OUT="$HOME"/'ci/out'`) {
 		t.Fatalf("remote commands: %q", f.remote)
 	}
 }

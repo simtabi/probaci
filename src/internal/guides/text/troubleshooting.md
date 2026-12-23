@@ -1,29 +1,29 @@
 # Troubleshooting
 
-Start with `local-ci doctor`; every failing check has a fix line.
+Start with `probaci doctor`; every failing check has a fix line.
 
 | Symptom | Cause and fix |
 |---|---|
-| Exit 3, `no .local-ci.yml found` | run `local-ci init` in the project root |
-| Exit 3, `schema: /jobs/2/tiers/0: ...` | the field named in the message is invalid; `local-ci schema config` prints the schema |
-| Exit 4, `no container runtime found` | install a runtime, start it, or set `runner.isolation: host` inside the local-ci image |
+| Exit 3, `no .probaci.yml found` | run `probaci init` in the project root |
+| Exit 3, `schema: /jobs/2/tiers/0: ...` | the field named in the message is invalid; `probaci schema config` prints the schema |
+| Exit 4, `no container runtime found` | install a runtime, start it, or set `runner.isolation: host` inside the probaci image |
 | Exit 4, `could not start the container` | the image could not be pulled or the daemon refused a flag; the job log has the runtime's message |
 | Exit 4, `tool not found` | the job's `tool:` or command is missing from its image; set `image:` to a variant that has it |
 | Exit 4, `network unreachable` | a job allowed network could not reach it: proxy, DNS or certificates; on macOS inside some sandboxes Go programs cannot verify TLS certificates |
 | Exit 4, `not checked: no commit shared with the base branch` | fetch the base branch with its history, or set `guardrails.base_branch` to the branch changes merge into |
 | `push refused` | the pre-push hook allows only the checked-out commit with no uncommitted changes; check that commit out, and commit or stash the rest |
-| `was not signed by this machine's key` | run the tier on this machine, then `local-ci status post` |
-| Exit 5 | a guardrail tripped; `local-ci failures` names the rule, `local-ci explain <rule>` says what to do |
+| `was not signed by this machine's key` | run the tier on this machine, then `probaci status post` |
+| Exit 5 | a guardrail tripped; `probaci failures` names the rule, `probaci explain <rule>` says what to do |
 | Exit 5 `approval-invalid` | commit the approvals file yourself (not as an agent identity) |
 | Exit 6 | a job hit `timeout` or the tier hit its budget; find the hang before raising either (a human edit) |
 | `missing-recording` | a test called a model API with no recording; mock it, or have a person record it |
 | A job passes locally but not in the container | the host has a tool or env var the image lacks; containers get only declared variables |
 | `--changed-only` ran nothing | the base branch has no merge base (shallow clone or no `origin/main`): `git fetch origin main` |
 | Lock held by another run | another run is installing into the shared cache; it waits up to 15 minutes, and a lock older than 2 hours is broken |
-| Disk filling up | `local-ci clean --dry-run`, then `local-ci clean --containers` |
+| Disk filling up | `probaci clean --dry-run`, then `probaci clean --containers` |
 | Tests needing a local port are skipped | the environment forbids binding local ports (some sandboxes); the egress proxy and AI replay server need it |
 
-Run artifacts for any run are in `.local-ci/runs/<id>/`: `record.json`, `report.json`, `junit.xml`, `results.sarif`, `summary.txt` and `jobs/<job>/log.txt`.
+Run artifacts for any run are in `.probaci/runs/<id>/`: `record.json`, `report.json`, `junit.xml`, `results.sarif`, `summary.txt` and `jobs/<job>/log.txt`.
 
 ---
 

@@ -12,13 +12,13 @@ type extra struct {
 	host string // it reaches, besides the package registries
 }
 
-// Semgrep's own rules may not be shipped with local-ci, so that job fetches them on
+// Semgrep's own rules may not be shipped with probaci, so that job fetches them on
 // each run. Its "auto" rules need telemetry, which stays off; p/default does not.
 var extras = map[string]extra{
 	"semgrep-registry": {host: "semgrep.dev", job: Job{
 		Name: "sast-registry", Kind: "sast", Tool: "semgrep", Image: "semgrep", Tiers: []string{"full"},
-		Run:   `semgrep scan --error --metrics off --disable-version-check --no-git-ignore --config p/default --sarif --sarif-output "$LOCAL_CI_OUT/semgrep.sarif" .`,
-		SARIF: "$LOCAL_CI_OUT/semgrep.sarif",
+		Run:   `semgrep scan --error --metrics off --disable-version-check --no-git-ignore --config p/default --sarif --sarif-output "$PROBACI_OUT/semgrep.sarif" .`,
+		SARIF: "$PROBACI_OUT/semgrep.sarif",
 	}},
 	"fs-scan": {job: Job{
 		Name: "fs-scan", Kind: "image-scan", Tool: "trivy", Image: "tools", Tiers: []string{"pre-push", "full"},

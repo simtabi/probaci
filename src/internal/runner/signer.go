@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 // image is the reference a job's container is started from.

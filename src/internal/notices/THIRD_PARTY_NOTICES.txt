@@ -1,4 +1,4 @@
-local-ci contains the software listed here. Each part keeps its own licence.
+probaci contains the software listed here. Each part keeps its own licence.
 
 ==============================================================================
 The Go standard library (LICENSE)

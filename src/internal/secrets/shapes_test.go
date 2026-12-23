@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Shapes probaci masked. The values are built here so no file holds one.
+// Shapes probaci 0.1 masked. The values are built here so no file holds one.
 func TestCredentialShapesAreMaskedWithoutBeingDeclared(t *testing.T) {
 	fill := strings.Repeat("aB3", 14)
 	for name, v := range map[string]string{

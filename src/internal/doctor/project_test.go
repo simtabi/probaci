@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/doctor"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func byName(r doctor.Report) map[string]doctor.Check {
@@ -52,7 +52,7 @@ func TestDoctorNoticesPiledUpRuns(t *testing.T) {
 	dir := t.TempDir()
 	add := func(from, to int) {
 		for i := from; i < to; i++ {
-			if err := os.MkdirAll(filepath.Join(dir, ".local-ci", "runs", "20260101T0000"+string(rune('0'+i/10))+string(rune('0'+i%10))+"Z-abcdef"), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Join(dir, ".probaci", "runs", "20260101T0000"+string(rune('0'+i/10))+string(rune('0'+i%10))+"Z-abcdef"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -62,7 +62,7 @@ func TestDoctorNoticesPiledUpRuns(t *testing.T) {
 		t.Errorf("50 runs are fine: %+v", c)
 	}
 	add(50, 51)
-	if c := byName(doctor.Run(dir, nil, nil))["runs"]; c.Status != "warn" || !strings.Contains(c.Detail, "51 runs") || !strings.Contains(c.Fix, "local-ci clean") {
+	if c := byName(doctor.Run(dir, nil, nil))["runs"]; c.Status != "warn" || !strings.Contains(c.Detail, "51 runs") || !strings.Contains(c.Fix, "probaci clean") {
 		t.Errorf("%+v", c)
 	}
 }
@@ -153,9 +153,9 @@ func TestDoctorLooksForCosignWhenImagesMustBeSigned(t *testing.T) {
 
 func TestDoctorSaysWhatHasNoEffectAndWhatIsNotVerified(t *testing.T) {
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": "approvals: []\n"})
+	testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": "approvals: []\n"})
 	cfg := &config.Config{}
-	cfg.Guardrails.ApprovalsFile = ".local-ci/approvals.yml"
+	cfg.Guardrails.ApprovalsFile = ".probaci/approvals.yml"
 	if c := byName(doctor.Run(dir, cfg, nil))["approvals"]; c.Status != "warn" || !strings.Contains(c.Detail, "name") || !strings.Contains(c.Fix, "require_signed_approvals") {
 		t.Errorf("%+v", c)
 	}

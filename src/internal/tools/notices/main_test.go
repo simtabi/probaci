@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/notices"
+	"github.com/simtabi/probaci/src/internal/notices"
 )
 
 // The binary and the archives ship this file, so it must cover what is linked now.

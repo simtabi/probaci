@@ -5,10 +5,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/tui"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/tui"
 )
 
 func cmdTUI(g *globals) *cobra.Command {
@@ -17,7 +17,7 @@ func cmdTUI(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "tui [path...]",
 		Short: "Run a tier and follow it full screen in the terminal",
-		Long: `tui runs a tier as "local-ci run" does and shows its jobs and their output while
+		Long: `tui runs a tier as "probaci run" does and shows its jobs and their output while
 they go. Arrow keys choose a job, PgUp and PgDn scroll, q cancels the run, or
 leaves once it is over. The result is then printed as run prints it, with the
 same exit code and record.
@@ -25,11 +25,11 @@ same exit code and record.
 With several paths every project runs with its own config and keeps its own
 record, and each job is shown with its project's name before it.
 
-It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
-		Example: "  local-ci tui\n  local-ci tui --tier pre-commit\n  local-ci tui ../api ../web --parallel-repos 2",
+It needs a person at a terminal. Scripts and agents use "probaci run --json".`,
+		Example: "  probaci tui\n  probaci tui --tier pre-commit\n  probaci tui ../api ../web --parallel-repos 2",
 		RunE: func(c *cobra.Command, args []string) error {
 			if g.json || !tui.Available() {
-				return exitcode.New(exitcode.Usage, "tui needs a terminal and has no --json; use local-ci run")
+				return exitcode.New(exitcode.Usage, "tui needs a terminal and has no --json; use probaci run")
 			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")

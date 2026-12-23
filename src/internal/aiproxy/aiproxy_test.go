@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/aiproxy"
+	"github.com/simtabi/probaci/src/internal/aiproxy"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const body = `{"model":"gpt-test","messages":[{"role":"user","content":"hi"}]}`

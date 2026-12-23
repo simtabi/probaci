@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // w puts a marker together, so that this file does not hold one.
@@ -84,7 +84,7 @@ func TestEveryThresholdOnALineAndOfAFileCounts(t *testing.T) {
 
 func TestAnAllowedSecretIsReportedInAnyFile(t *testing.T) {
 	testutil.Isolate(t)
-	marker := w("local-ci:", "allow-secret")
+	marker := w("probaci:", "allow-secret")
 	key := "AKIA" + strings.ToUpper(testutil.Hex(t, 8))
 	for _, f := range []string{"notes.txt", "docs/a.md", "testdata/x.env", "src/testdata/x.env"} {
 		if got := violations(t, map[string]string{f: "a\n"}, map[string]string{f: "a\n# " + marker + "\n" + key + "\n"}); got[guard.RuleLintDisable] != 1 {
@@ -130,7 +130,7 @@ func TestACommittedRunJudgesTheCommit(t *testing.T) {
 func TestAnAllowedSecretInTheConfigIsReported(t *testing.T) {
 	testutil.Isolate(t)
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n"})
-	testutil.Write(t, dir, map[string]string{config.FileName: "version: 1\njobs:\n  - {name: b, kind: custom, tiers: [pre-push], run: 'true AKIA" + strings.ToUpper(testutil.Hex(t, 8)) + "'} # " + w("local-ci:", "allow-secret") + "\n"})
+	testutil.Write(t, dir, map[string]string{config.FileName: "version: 1\njobs:\n  - {name: b, kind: custom, tiers: [pre-push], run: 'true AKIA" + strings.ToUpper(testutil.Hex(t, 8)) + "'} # " + w("probaci:", "allow-secret") + "\n"})
 	if got := check(t, dir); got[guard.RuleLintDisable] != 1 {
 		t.Errorf("%v", got)
 	}
@@ -139,7 +139,7 @@ func TestAnAllowedSecretInTheConfigIsReported(t *testing.T) {
 // A setting in .git/config, which no diff shows, can join the parts of a diff.
 func TestLineNumbersDoNotDependOnGitSettings(t *testing.T) {
 	testutil.Isolate(t)
-	marker := w("local-ci:", "allow-secret")
+	marker := w("probaci:", "allow-secret")
 	text := "1\n2\n3\n4\n# " + marker + "\n"
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", "a.txt": text + "fake\n"})
 	testutil.Git(t, dir, "config", "diff.interHunkContext", "99")

@@ -1,5 +1,5 @@
 # Windows 11 on ARM guest (Apple Silicon hosts). Build:
-#   local-ci vm build windows11-arm --only parallels-iso.win
+#   probaci vm build windows11-arm --only parallels-iso.win
 # Microsoft distributes Windows 11 ARM64 ISOs from its download page; set iso_url
 # and iso_checksum to the file you downloaded. Activation: an unactivated guest
 # works for CI but shows a watermark and limits personalisation; use a licence
@@ -33,7 +33,7 @@ source "parallels-iso" "win" {
   ssh_timeout            = "2h"
   parallels_tools_flavor = "win-arm"
   shutdown_command       = "shutdown /s /t 10 /f"
-  vm_name                = "local-ci-windows11-arm"
+  vm_name                = "probaci-windows11-arm"
 }
 
 build {

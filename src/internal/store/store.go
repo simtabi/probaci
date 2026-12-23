@@ -1,10 +1,10 @@
 // Package store owns run directories, run records and locks.
 //
-// Layout, under <project>/.local-ci/ (gitignored by `init`):
+// Layout, under <project>/.probaci/ (gitignored by `init`):
 //
 //	runs/<run-id>/record.json      the run record
 //	runs/<run-id>/report.json      the compact agent report
-//	runs/<run-id>/jobs/<job>/      per-job log, reports and $LOCAL_CI_OUT
+//	runs/<run-id>/jobs/<job>/      per-job log, reports and $PROBACI_OUT
 //	runs/<run-id>/work/            the snapshot the run executed against
 //	last -> runs/<run-id>          written atomically when a run finishes
 //	locks/                         advisory locks for shared caches
@@ -30,7 +30,7 @@ import (
 )
 
 // Dir is the state directory name inside a project.
-const Dir = ".local-ci"
+const Dir = ".probaci"
 
 // Store is one project's state.
 type Store struct {
@@ -41,7 +41,7 @@ type Store struct {
 func New(root string) *Store { return &Store{Root: root} }
 
 // Elsewhere is a folder that holds the runs of every project instead of each project's
-// own .local-ci/, or "". It is this person's setting, read once when local-ci starts.
+// own .probaci/, or "". It is this person's setting, read once when probaci starts.
 var Elsewhere string
 
 func (s *Store) base() string {
@@ -186,7 +186,7 @@ func (s *Store) SetLast(id string) error {
 func (s *Store) Last() (string, error) {
 	b, err := os.ReadFile(filepath.Join(s.base(), "last"))
 	if err != nil {
-		return "", errors.New("no previous run in this worktree (run `local-ci run` first)")
+		return "", errors.New("no previous run in this worktree (run `probaci run` first)")
 	}
 	return strings.TrimSpace(string(b)), nil
 }

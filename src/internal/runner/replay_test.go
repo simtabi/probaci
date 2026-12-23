@@ -13,12 +13,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/relay"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/relay"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // A stand-in runtime makes the request an SDK in the container would make, through
@@ -90,7 +90,7 @@ func TestAJobWithNoNetworkReachesOnlyTheReplayServer(t *testing.T) {
 		image              bool
 	}{
 		{"no network", "network: none, ", "none", true},
-		{"services", "services: [db], ", "lci-", true},
+		{"services", "services: [db], ", "probaci-", true},
 		{"no tools image", "network: none, ", "none", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

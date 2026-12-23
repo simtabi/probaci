@@ -7,12 +7,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/egress"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/egress"
+	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
-// cmdEgressProxy is the sandbox's only route out: bin/local-ci-sandbox runs it in
+// cmdEgressProxy is the sandbox's only route out: bin/probaci-sandbox runs it in
 // a sidecar attached to both an internal network (the agent's) and the outside.
 func cmdEgressProxy(g *globals) *cobra.Command {
 	var listen string
@@ -29,7 +29,7 @@ func cmdEgressProxy(g *globals) *cobra.Command {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
 			p.Default = &egress.Policy{Allow: list}
-			fmt.Fprintf(os.Stderr, "local-ci egress proxy on %s; allowing %d hosts: %s\n", p.Addr(), len(list), strings.Join(allow, ", "))
+			fmt.Fprintf(os.Stderr, "probaci egress proxy on %s; allowing %d hosts: %s\n", p.Addr(), len(list), strings.Join(allow, ", "))
 			<-c.Context().Done()
 			for _, e := range p.Events("") {
 				if !e.Allowed {

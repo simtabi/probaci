@@ -1,6 +1,6 @@
 # Limitations
 
-What local-ci cannot do yet, and what it would take.
+What probaci cannot do yet, and what it would take.
 
 | Limitation | What it would take |
 |---|---|
@@ -13,13 +13,13 @@ What local-ci cannot do yet, and what it would take.
 | Local-model mode forwards OpenAI-compatible APIs only | request/response translation for the Anthropic and Gemini APIs |
 | The import of GitHub, Gitea and Forgejo workflows fills in `matrix` values and secrets; other `${{ }}` expressions outside `if:` become empty. It ignores `outputs`, `environment`, `permissions` and `concurrency`, a `ref` of `actions/checkout` other than the tested commit, its `repository` and `submodules`, a `path` the project has already, inputs of setup actions other than the version, and options of a job's `container`, and does not inline local composite actions or reusable workflows; each is listed | evaluating expressions everywhere, reading other commits from local git, and recursive import |
 | Imported `if:` conditions are decided once, at `init`, as for a pull request that is not a draft, or for a push where the workflow has no pull requests. A condition that needs more, such as a step's outputs, is listed and its step or job always runs | asking again at each run |
-| Workflow files of CI platforms other than GitHub, Gitea and Forgejo are checked for YAML syntax only, and a Jenkinsfile not at all | `local-ci vendor lint` runs the platform's own linter where you installed it; CircleCI's, Travis's and Jenkins's need their servers |
+| Workflow files of CI platforms other than GitHub, Gitea and Forgejo are checked for YAML syntax only, and a Jenkinsfile not at all | `probaci vendor lint` runs the platform's own linter where you installed it; CircleCI's, Travis's and Jenkins's need their servers |
 | Tools that an image lacks are fetched or built the first time and kept in the project's cache. golangci-lint can take longer than the 30 s budget of pre-commit, and cargo-audit took 8 minutes in a container on 2026-12-23, close to the 10 minutes of pre-push. On the host runner cargo-audit is installed into `~/.cargo` | images that hold them; until then, run the job once by its name with `--job` |
 | pnpm and yarn are fetched from npm in the version `packageManager` names, or in a fixed one. Other package managers an image lacks, such as uv and Poetry, need an image of your own under `images` | images with each of them |
 | `commitlint` does not run a configuration written in JavaScript or TypeScript, and lists the rules it does not know | running commitlint itself, which needs Node |
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | gVisor, Kata, a named AppArmor profile, `tmp_noexec`, `socket: true` and the `socket` image are covered by tests of the arguments given to the runtime. None has started a container yet | running each on a Linux host that has it |
-| `install.ps1`, the Windows VM script and the vendor programs of `local-ci vendor` were never run here; the tests use stand-ins for the programs | a Windows machine, and an account with each vendor |
+| `install.ps1`, the Windows VM script and the vendor programs of `probaci vendor` were never run here; the tests use stand-ins for the programs | a Windows machine, and an account with each vendor |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
 | Guardrails do not follow the scripts a job calls: weakening `check.sh` is not reported when the job still runs `./check.sh` | hashing the files a command names, or listing them under `guardrails.protected` with a rule for edits |
@@ -33,7 +33,7 @@ What local-ci cannot do yet, and what it would take.
 | On the host runner a job runs as you, so one that goes looking for it can reach another job's copy of the project, or the original. Containers and VMs see only their own | running the jobs in containers |
 | Installed tools that hold absolute paths, such as a Python virtualenv on the host runner, still point at the original snapshot. A Python project installed in editable mode (`pip install -e .`, `uv sync`) is imported from there, so its coverage can come out empty | the container runner, where every copy has the same path, or `runner.workspace: shared` |
 | `status post` and the remote workflow are GitHub-only; `remote logs` reads GitHub and GitLab, but not the child pipelines a GitLab pipeline starts | GitLab commit statuses and Bitbucket build statuses behind the same interface |
-| The tools image is built on each machine (`make tools-image`) from a local-ci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
+| The tools image is built on each machine (`make tools-image`) from a probaci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
 | Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
 | Git submodules are not part of a run; it says so when a project has them | copying each submodule at its recorded commit |

@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/vm"
+	"github.com/simtabi/probaci/src/internal/vm"
 )
 
 // VM is one VMPal virtual machine, as `vmpal list --json` reports it.
@@ -149,7 +149,7 @@ func (r Runner) admin(ctx context.Context, v VM, script string, env map[string]s
 }
 
 // probeScript prints one key=value line per fact. It changes nothing.
-const probeScript = `u="$LOCALCI_USER"
+const probeScript = `u="$PROBACI_USER"
 b() { if "$@" >/dev/null 2>&1; then echo 1; else echo 0; fi; }
 ingroup() { id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -qx "$1"; }
 [ -r /etc/os-release ] && . /etc/os-release
@@ -164,14 +164,14 @@ echo "ssh_active=$(b sh -c 'systemctl is-active --quiet ssh || systemctl is-acti
 echo "in_docker=$(b ingroup docker)"
 echo "in_incus_admin=$(b ingroup incus-admin)"
 home=$(getent passwd "$u" | cut -d: -f6)
-if [ -n "$LOCALCI_PUBKEY" ]; then echo "key=$(b grep -qxF "$LOCALCI_PUBKEY" "$home/.ssh/authorized_keys")"; else echo "key=0"; fi
+if [ -n "$PROBACI_PUBKEY" ]; then echo "key=$(b grep -qxF "$PROBACI_PUBKEY" "$home/.ssh/authorized_keys")"; else echo "key=0"; fi
 for f in /etc/ssh/ssh_host_*_key.pub; do [ -r "$f" ] && echo "hostkey=$(ssh-keygen -lf "$f" | awk '{print $2}')"; done
 true`
 
 // Probe reads what the guest has. pubkey may be empty.
 func (r Runner) Probe(ctx context.Context, v VM, user, pubkey string) (*Probe, error) {
 	var out bytes.Buffer
-	if err := r.admin(ctx, v, probeScript, map[string]string{"LOCALCI_USER": user, "LOCALCI_PUBKEY": pubkey}, &out); err != nil {
+	if err := r.admin(ctx, v, probeScript, map[string]string{"PROBACI_USER": user, "PROBACI_PUBKEY": pubkey}, &out); err != nil {
 		return nil, fmt.Errorf("probe %s: %w", v.Name, err)
 	}
 	return ParseProbe(user, out.String()), nil
@@ -366,9 +366,9 @@ func Plan(p *Probe, pubkey string) ([]Step, error) {
 		steps = append(steps, Step{
 			Name: "authorize the SSH key for " + p.User,
 			Why:  "the key this machine's SSH host uses is not in the guest's authorized_keys",
-			Script: `u="$LOCALCI_USER"; h=$(getent passwd "$u" | cut -d: -f6); g=$(id -gn "$u"); ` +
+			Script: `u="$PROBACI_USER"; h=$(getent passwd "$u" | cut -d: -f6); g=$(id -gn "$u"); ` +
 				`install -d -m 700 -o "$u" -g "$g" "$h/.ssh" && f="$h/.ssh/authorized_keys" && ` +
-				`{ if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo; fi; printf '%s\n' "$LOCALCI_PUBKEY"; } >> "$f" && ` + // the last key may have no newline
+				`{ if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo; fi; printf '%s\n' "$PROBACI_PUBKEY"; } >> "$f" && ` + // the last key may have no newline
 				`chown "$u:$g" "$f" && chmod 600 "$f"`,
 		})
 	}
@@ -377,7 +377,7 @@ func Plan(p *Probe, pubkey string) ([]Step, error) {
 
 // Apply runs the steps in order and stops at the first that fails.
 func (r Runner) Apply(ctx context.Context, v VM, user, pubkey string, steps []Step) error {
-	env := map[string]string{"LOCALCI_USER": user, "LOCALCI_PUBKEY": pubkey}
+	env := map[string]string{"PROBACI_USER": user, "PROBACI_PUBKEY": pubkey}
 	for _, s := range steps {
 		var out bytes.Buffer
 		if err := r.admin(ctx, v, s.Script, env, &out); err != nil {
@@ -508,7 +508,7 @@ func (r Runner) CheckHost(ctx context.Context, alias string, defined bool, haveD
 	out.Reset()
 	if err := r.run()(ctx, "", nil, &out, "docker", "context", "inspect", alias, "--format", "{{.Endpoints.docker.Host}}"); err != nil {
 		if h.SSH == "ok" {
-			if err := r.run()(ctx, "", nil, nil, "docker", "context", "create", alias, "--description", "Incus VM engine (local-ci vm incus setup)", "--docker", "host="+want); err == nil {
+			if err := r.run()(ctx, "", nil, nil, "docker", "context", "create", alias, "--description", "Incus VM engine (probaci vm incus setup)", "--docker", "host="+want); err == nil {
 				h.Context = "created"
 			}
 		}

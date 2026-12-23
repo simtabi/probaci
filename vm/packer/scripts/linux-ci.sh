@@ -1,5 +1,5 @@
 #!/bin/sh
-# Provision only what local-ci's VM runner needs: git, curl, tar, a CI user with
+# Provision only what probaci's VM runner needs: git, curl, tar, a CI user with
 # the host's public key, and nothing listening but sshd. Then clean caches so
 # the snapshot is small.
 set -eu

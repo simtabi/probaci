@@ -5,7 +5,7 @@
 autoinstall:
   version: 1
   source: {id: ubuntu-server-minimal}
-  identity: {hostname: local-ci, username: ci, password: "${password_hash}"}
+  identity: {hostname: probaci, username: ci, password: "${password_hash}"}
   ssh: {install-server: true, allow-pw: true, authorized-keys: ["${ci_public_key}"]}
   storage: {layout: {name: direct}}
   late-commands:

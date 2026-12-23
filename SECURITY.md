@@ -20,12 +20,12 @@ No version is tagged yet. Until `v0.1.0`, fixes land on `main` only.
 
 ## Scope notes for this project
 
-local-ci runs other people's code and is trusted by reviewers to say whether it passed. These
+probaci runs other people's code and is trusted by reviewers to say whether it passed. These
 invariants are security-load-bearing; please report any way around them:
 
 - **Guardrails.** Any change that weakens checks (skipped or deleted tests, lowered thresholds,
   suppressions, widened ignores, config edits) and still exits 0, or any way to change tiers,
-  guardrails or spending limits other than editing the protected `.local-ci.yml`.
+  guardrails or spending limits other than editing the protected `.probaci.yml`.
 - **Approvals.** Any way for an agent identity to produce an approval that applies.
 - **Secrets.** A declared secret reaching a log, run record, compact report, image or snapshot.
 - **Isolation.** A container job reaching the host runtime socket, a path outside its snapshot, or

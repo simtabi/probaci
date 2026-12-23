@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
-	"github.com/simtabi/local-ci/src/internal/vcs"
+	"github.com/simtabi/probaci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/vcs"
 )
 
 func sh(t *testing.T, dir, script string) {

@@ -8,13 +8,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
-const approvalsFile = ".local-ci/approvals.yml"
+const approvalsFile = ".probaci/approvals.yml"
 
 func approvalFor(dir, rule, file string) string {
 	return fmt.Sprintf("approvals:\n  - path: %s\n    rule: %q\n    sha256: %s\n    reason: planned\n    by: Test Human\n", file, rule, guard.FileHash(dir, file))

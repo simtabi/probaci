@@ -23,7 +23,7 @@ type rule struct {
 
 // Built-in rules for the secret-scan builtin. This scanner exists so the
 // pre-commit tier works with no external tool; when gitleaks is installed,
-// `local-ci run` also runs it (see runner/builtins.go) and both must pass.
+// `probaci run` also runs it (see runner/builtins.go) and both must pass.
 var scanRules = []rule{
 	{"aws-access-key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{"github-token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}`)},
@@ -38,7 +38,7 @@ var scanRules = []rule{
 }
 
 // allowMarker on the line above (or the same line) exempts a deliberate fixture.
-const allowMarker = "local-ci:allow-secret"
+const allowMarker = "probaci:allow-secret"
 
 // AllowMarker is allowMarker for the guardrails, which report it.
 const AllowMarker = allowMarker
@@ -96,7 +96,7 @@ func Scan(root string, files []string) ([]Finding, int, []string) {
 }
 
 func skipFile(f string) bool {
-	return strings.HasPrefix(f, ".local-ci/runs/")
+	return strings.HasPrefix(f, ".probaci/runs/")
 }
 
 // hasSecret judges each matched value, not the line: a real key often sits next to

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Unattended Windows setup for local-ci CI guests. The "ci" account's password
+<!-- Unattended Windows setup for probaci CI guests. The "ci" account's password
      is written in at build time from PKR_VAR_build_password (docs/vms.md); the
      placeholder below is never a real credential. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">

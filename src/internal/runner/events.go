@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/diag"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
 )
 
 // Event types. A run sends one plan, then for each job a start, its output line by

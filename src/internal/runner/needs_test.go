@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const needsHead = "version: 1\nrunner: {isolation: host, parallel: 3}\nguardrails: {base_branch: main}\njobs:\n"
@@ -18,7 +18,7 @@ const needsHead = "version: 1\nrunner: {isolation: host, parallel: 3}\nguardrail
 func needsRepo(t *testing.T, jobs string) string {
 	t.Helper()
 	testutil.Isolate(t)
-	return testutil.Repo(t, map[string]string{".local-ci.yml": needsHead + jobs})
+	return testutil.Repo(t, map[string]string{".probaci.yml": needsHead + jobs})
 }
 
 func TestAJobStartsAfterWhatItNeeds(t *testing.T) {

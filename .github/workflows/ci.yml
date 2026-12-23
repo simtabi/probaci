@@ -1,7 +1,7 @@
 name: CI
 
-# local-ci runs its own CI with itself: this workflow builds the binary and runs
-# the pre-push tier from .local-ci.yml, exactly as a developer or agent does
+# probaci runs its own CI with itself: this workflow builds the binary and runs
+# the pre-push tier from .probaci.yml, exactly as a developer or agent does
 # locally. The remote job is the same gate, not a second definition of it.
 on:
   pull_request:
@@ -40,11 +40,11 @@ jobs:
         with:
           version: v2.16.0
           working-directory: src
-      - name: local-ci pre-push, run by local-ci
+      - name: probaci pre-push, run by probaci
         run: |
           make build
           code=0
-          ./build/linux/local-ci run --tier pre-push --json --quiet > "${RUNNER_TEMP}/report.json" || code=$?
+          ./build/linux/probaci run --tier pre-push --json --quiet > "${RUNNER_TEMP}/report.json" || code=$?
           cat "${RUNNER_TEMP}/report.json"
           exit "${code}"
       - name: Security rules (gosec)
@@ -52,5 +52,5 @@ jobs:
       - name: Cross-compile every release target
         run: |
           for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/arm64 windows/amd64; do
-            GOOS=${t%/*} GOARCH=${t#*/} go -C src build -o /dev/null ./cmd/local-ci
+            GOOS=${t%/*} GOARCH=${t#*/} go -C src build -o /dev/null ./cmd/probaci
           done

@@ -5,17 +5,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const (
 	runJob   = "  - {name: t, kind: lint, tiers: [pre-commit, pre-push], run: 'true'}\n"
 	rulesJob = "  - {name: rules, kind: guardrail, tiers: [pre-commit, pre-push], builtin: guardrails}\n"
-	ignored  = ".local-ci/runs/\n.local-ci/passing/\n.local-ci/last\n"
+	ignored  = ".probaci/runs/\n.probaci/passing/\n.probaci/last\n"
 	marked   = "package a\n// t." + "Skip()\n"
 )
 
@@ -158,7 +158,7 @@ func TestAChangeCannotRelaxTheRulesItIsJudgedBy(t *testing.T) {
 	for _, f := range []string{config.FileName, "a_test.go"} {
 		entries += "  - {path: " + f + ", rule: '*', sha256: " + guard.FileHash(dir, f) + ", reason: r, by: d}\n"
 	}
-	testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": entries})
+	testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": entries})
 	testutil.Git(t, dir, "add", "-A")
 	testutil.GitAs(t, dir, "Agent", "agent@example.test", "commit", "-q", "-m", "x")
 	res := run(t, dir, "pre-push", nil)

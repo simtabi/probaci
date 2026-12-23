@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/commitlint"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/commitlint"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func load(t *testing.T, file, body string) *commitlint.Config {

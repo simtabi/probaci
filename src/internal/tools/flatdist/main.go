@@ -32,7 +32,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/tools/buildlayout"
+	"github.com/simtabi/probaci/src/internal/tools/buildlayout"
 )
 
 func main() {
@@ -73,7 +73,7 @@ type artifact struct {
 var keptAsArchive = map[string]bool{"Archive": true, "Linux Package": true, "Source": true}
 
 // flatten copies what GoReleaser left in dist into out, and returns how many
-// binaries and archives it kept. The host build (build/{os}/local-ci) is left
+// binaries and archives it kept. The host build (build/{os}/probaci) is left
 // where it is; earlier cross binaries are replaced.
 func flatten(root, dist, out string, withArchives bool) (int, int, error) {
 	distAbs := filepath.Join(root, dist)
@@ -137,7 +137,7 @@ func flatten(root, dist, out string, withArchives bool) (int, int, error) {
 	}
 
 	// build/checksums.txt names each binary by its path inside build/
-	// (macos/local-ci_macos_arm64), so `cd build && shasum -a 256 -c
+	// (macos/probaci_macos_arm64), so `cd build && shasum -a 256 -c
 	// checksums.txt` verifies as-is. The release's checksums.txt, which CI
 	// uploads and install scripts and self-update read, keeps bare names;
 	// GoReleaser writes that one, not this tool.

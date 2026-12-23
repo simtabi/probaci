@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // A push goes through on the run the reviewed file asks for, not on one that .env, a
@@ -22,8 +22,8 @@ func TestThePushHookTakesOnlyTheReviewedRun(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	conf := func(run string) map[string]string {
 		return map[string]string{
-			".local-ci.yml": "version: 1\nrunner: {isolation: host, timeout: 1s}\njobs:\n  - {name: a, kind: custom, tiers: [pre-push], run: '" + run + "'}\n",
-			".gitignore":    ".local-ci/\n.env\n",
+			".probaci.yml": "version: 1\nrunner: {isolation: host, timeout: 1s}\njobs:\n  - {name: a, kind: custom, tiers: [pre-push], run: '" + run + "'}\n",
+			".gitignore":   ".probaci/\n.env\n",
 		}
 	}
 	slow, good, remote := testutil.Repo(t, conf("sleep 2")), testutil.Repo(t, conf("true")), t.TempDir()
@@ -33,14 +33,14 @@ func TestThePushHookTakesOnlyTheReviewedRun(t *testing.T) {
 		return string(out), err == nil
 	}
 	for _, dir := range []string{slow, good} {
-		if out, code := lci(t, dir, "hooks", "install", "--manager", "git", "--json"); code != 0 {
+		if out, code := pbc(t, dir, "hooks", "install", "--manager", "git", "--json"); code != 0 {
 			t.Fatal(out)
 		}
 	}
 	if out, ok := push(slow); ok {
 		t.Fatalf("the job takes too long, and the push went through\n%s", out)
 	}
-	if err := os.WriteFile(filepath.Join(slow, ".env"), []byte("LOCAL_CI_TIMEOUT=60s\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(slow, ".env"), []byte("PROBACI_TIMEOUT=60s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, ok := push(slow); ok || !strings.Contains(out, "timeout 60s") {
@@ -49,7 +49,7 @@ func TestThePushHookTakesOnlyTheReviewedRun(t *testing.T) {
 	if err := os.Remove(filepath.Join(slow, ".env")); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LOCAL_CI_PROJECTS", good)
+	t.Setenv("PROBACI_PROJECTS", good)
 	if out, ok := push(slow); ok {
 		t.Errorf("another project was tested in its place\n%s", out)
 	}
@@ -70,7 +70,7 @@ func TestCleanUsesTheRuntimeOfThisMachine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	old, fresh := filepath.Join(tmp, "local-ci.AbC123"), filepath.Join(tmp, "local-ci.XyZ789")
+	old, fresh := filepath.Join(tmp, "probaci.AbC123"), filepath.Join(tmp, "probaci.XyZ789")
 	for _, d := range []string{old, fresh} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -82,8 +82,8 @@ func TestCleanUsesTheRuntimeOfThisMachine(t *testing.T) {
 	}
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("PATH", progs+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("LOCAL_CI_RUNTIME", "podman")
-	if out, code := lci(t, dir, "clean", "--containers", "--json"); code != 0 {
+	t.Setenv("PROBACI_RUNTIME", "podman")
+	if out, code := pbc(t, dir, "clean", "--containers", "--json"); code != 0 {
 		t.Fatal(out)
 	}
 	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "podman") || strings.Contains(string(b), "docker") {

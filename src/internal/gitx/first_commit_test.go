@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // Before the first commit every file is new. Staged ones were left out, so the

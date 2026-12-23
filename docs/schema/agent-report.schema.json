@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/agent-report.schema.json",
-  "title": "local-ci compact agent report",
-  "description": "Output of `local-ci run --json`, `local-ci failures --json` and the MCP run/failures tools. Capped by --max-report-bytes; nothing is lost, the record path has everything.",
+  "$id": "https://raw.githubusercontent.com/simtabi/probaci/main/docs/schema/agent-report.schema.json",
+  "title": "probaci compact agent report",
+  "description": "Output of `probaci run --json`, `probaci failures --json` and the MCP run/failures tools. Capped by --max-report-bytes; nothing is lost, the record path has everything.",
   "type": "object",
   "required": ["status", "exit_code", "exit_name", "run_id", "tier", "summary", "failures", "record"],
   "$defs": {

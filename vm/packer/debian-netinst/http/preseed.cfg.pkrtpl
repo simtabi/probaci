@@ -1,7 +1,7 @@
 # Debian netinst preseed: standard system + SSH server only, one "ci" user.
 d-i debian-installer/locale string en_US.UTF-8
 d-i keyboard-configuration/xkb-keymap select us
-d-i netcfg/get_hostname string local-ci
+d-i netcfg/get_hostname string probaci
 d-i netcfg/get_domain string local
 d-i mirror/country string manual
 d-i mirror/http/hostname string deb.debian.org

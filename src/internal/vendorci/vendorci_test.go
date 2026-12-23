@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/testutil"
-	"github.com/simtabi/local-ci/src/internal/vendorci"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/vendorci"
 )
 
 // programs puts stand-ins on PATH that print their arguments and input.

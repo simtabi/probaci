@@ -1,6 +1,6 @@
-# Slim Linux CI guest for local-ci VM jobs: OpenSSH, git, curl and a "ci" user,
-# nothing else. Build:  local-ci vm build ubuntu-minimal --only parallels-iso.linux
-#                   or  local-ci vm build ubuntu-minimal --only vmware-iso.linux
+# Slim Linux CI guest for probaci VM jobs: OpenSSH, git, curl and a "ci" user,
+# nothing else. Build:  probaci vm build ubuntu-minimal --only parallels-iso.linux
+#                   or  probaci vm build ubuntu-minimal --only vmware-iso.linux
 # The ISO URL and checksum are variables: set the current point release and its
 # SHA-256 from the distribution's own SHA256SUMS. Then snapshot the VM as "clean".
 packer {
@@ -14,7 +14,7 @@ variable "iso_url"      { default = "https://cdimage.ubuntu.com/releases/24.04/r
 variable "iso_checksum" { type = string } # "sha256:<hex>" from the distribution's SHA256SUMS
 variable "ci_public_key" {
   type        = string
-  description = "SSH public key local-ci connects with (the private key stays on the host)"
+  description = "SSH public key probaci connects with (the private key stays on the host)"
 }
 variable "build_password" {
   type      = string
@@ -48,7 +48,7 @@ source "parallels-iso" "linux" {
   ssh_timeout            = "45m"
   parallels_tools_flavor = "lin-arm"
   shutdown_command       = local.shutdown
-  vm_name                = "local-ci-ubuntu-minimal"
+  vm_name                = "probaci-ubuntu-minimal"
 }
 
 source "vmware-iso" "linux" {
@@ -66,7 +66,7 @@ source "vmware-iso" "linux" {
   ssh_password     = var.build_password
   ssh_timeout      = "45m"
   shutdown_command = local.shutdown
-  vm_name          = "local-ci-ubuntu-minimal"
+  vm_name          = "probaci-ubuntu-minimal"
 }
 
 build {

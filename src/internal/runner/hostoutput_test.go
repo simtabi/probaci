@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/runner"
 )
 
 // slowWriter takes its time over every chunk, as masking does on a busy machine.

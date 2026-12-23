@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // The container half of clean is in runner, which also uses it before a run.
@@ -17,7 +17,7 @@ func pruneContainers(ctx context.Context, run runtimeCLI, dry bool) (int, []stri
 }
 
 // pruneCaches removes the dependency caches under root and returns their size. The
-// folder may be one the user chose, so only local-ci's own subfolder of it goes.
+// folder may be one the user chose, so only probaci's own subfolder of it goes.
 func pruneCaches(root string, dry bool) (freed int64, notes []string) {
 	base := filepath.Join(root, runner.ProjectCaches)
 	entries, err := os.ReadDir(base)

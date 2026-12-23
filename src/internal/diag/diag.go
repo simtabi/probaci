@@ -1,4 +1,4 @@
-// Package diag is local-ci's log about itself: which command ran, which jobs it
+// Package diag is probaci's log about itself: which command ran, which jobs it
 // started and how they ended. It holds no output of a job and no value of a flag.
 // One file a day, readable by its owner only, is kept for 14 days.
 package diag
@@ -31,14 +31,14 @@ func Log() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-// Dir is where the logs are: $LOCAL_CI_LOG_DIR, else this user's state folder.
+// Dir is where the logs are: $PROBACI_LOG_DIR, else this user's state folder.
 func Dir() string {
-	if d := os.Getenv("LOCAL_CI_LOG_DIR"); d != "" {
+	if d := os.Getenv("PROBACI_LOG_DIR"); d != "" {
 		return d
 	}
 	if runtime.GOOS == "windows" {
 		if d := os.Getenv("LocalAppData"); d != "" {
-			return filepath.Join(d, "local-ci", "logs")
+			return filepath.Join(d, "probaci", "logs")
 		}
 		return ""
 	}
@@ -46,7 +46,7 @@ func Dir() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "local-ci", "logs")
+	return filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local", "state")), "probaci", "logs")
 }
 
 // Open starts the log for now's day and removes those older than Keep. No log is no

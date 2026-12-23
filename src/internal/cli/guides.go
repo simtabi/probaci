@@ -10,20 +10,20 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/diag"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/guides"
-	"github.com/simtabi/local-ci/src/internal/output"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/guides"
+	"github.com/simtabi/probaci/src/internal/output"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 func cmdDocs(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:       "docs [topic]",
 		Short:     "Print the documentation, which is in the program",
-		Example:   "  local-ci docs\n  local-ci docs guardrails",
+		Example:   "  probaci docs\n  probaci docs guardrails",
 		ValidArgs: guides.Topics(),
 		Args:      cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -56,12 +56,12 @@ func cmdLogs(g *globals) *cobra.Command {
 	var lines int
 	c := &cobra.Command{
 		Use:   "logs [path]",
-		Short: "Say where the last run's logs are, or print local-ci's log about itself",
-		Long: `logs lists the log of each job in the last run. With --self it prints local-ci's own
+		Short: "Say where the last run's logs are, or print probaci's log about itself",
+		Long: `logs lists the log of each job in the last run. With --self it prints probaci's own
 log: which commands ran, which jobs they started and how those ended. That one has no
 output of a job, is readable by you only and is kept for 14 days. -v on any command
 adds how each job was started.`,
-		Example: "  local-ci logs\n  local-ci logs --self --lines 50",
+		Example: "  probaci logs\n  probaci logs --self --lines 50",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if self {
@@ -86,7 +86,7 @@ adds how each job was started.`,
 			})
 		},
 	}
-	c.Flags().BoolVar(&self, "self", false, "local-ci's log about itself")
+	c.Flags().BoolVar(&self, "self", false, "probaci's log about itself")
 	c.Flags().IntVar(&lines, "lines", 200, "with --self, how many of the last lines")
 	return c
 }
@@ -126,7 +126,7 @@ func banner(ascii bool) string {
 
 // showBanner says whether a person is looking who did not turn it off.
 func showBanner(getenv func(string) string, tty bool, want *bool) bool {
-	if want != nil && !*want || getenv("LOCAL_CI_NO_BANNER") != "" || getenv("CI") != "" {
+	if want != nil && !*want || getenv("PROBACI_NO_BANNER") != "" || getenv("CI") != "" {
 		return false
 	}
 	return tty && getenv("TERM") != "dumb"

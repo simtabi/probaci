@@ -1,6 +1,6 @@
 # Windows Server Core guest, x86-64 only: Microsoft ships no ARM64 Server ISO, so
 # this builds on Intel/AMD hosts (VMware Workstation on Windows/Linux, or an Intel
-# Mac). Build:  local-ci vm build windows-server-core --only vmware-iso.win
+# Mac). Build:  probaci vm build windows-server-core --only vmware-iso.win
 # The evaluation ISO runs 180 days unactivated; use a licence you own beyond that.
 packer {
   required_plugins {
@@ -30,7 +30,7 @@ source "vmware-iso" "win" {
   ssh_password           = var.build_password
   ssh_timeout            = "2h"
   shutdown_command       = "shutdown /s /t 10 /f"
-  vm_name                = "local-ci-windows-server-core"
+  vm_name                = "probaci-windows-server-core"
 }
 
 build {

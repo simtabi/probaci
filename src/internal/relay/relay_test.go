@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/relay"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/relay"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestRequestsReachOnlyTheTarget(t *testing.T) {

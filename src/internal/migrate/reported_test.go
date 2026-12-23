@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func hasJob(cfg *config.Config, match func(config.Job) bool) bool {
@@ -56,7 +56,7 @@ func TestMemoryInEveryFormDockerTakes(t *testing.T) {
 	}
 }
 
-// probaci's list was the whole pipeline: a stage it left out did not run.
+// probaci 0.1's list was the whole pipeline: a stage it left out did not run.
 func TestStagesLeftOutOfTheListAreOff(t *testing.T) {
 	cfg, notes := convert(t, "probaci.json", `{"stages": [{"name": "lint", "enabled": true}]}`)
 	for _, j := range cfg.Jobs {
@@ -126,7 +126,7 @@ func TestNoSettingGoesWithoutAWord(t *testing.T) {
 	}
 	cfg, _ = convert(t, "probaci.json", `{"platforms": {"github": {"enabled": false}}}`)
 	if !hasJob(cfg, func(j config.Job) bool { return j.Name == "workflow-lint-github" }) {
-		t.Error("probaci never read platforms, so the check must stay")
+		t.Error("probaci 0.1 never read platforms, so the check must stay")
 	}
 }
 
@@ -178,7 +178,7 @@ func TestFlowForgeWorkflowJobs(t *testing.T) {
 	}
 	out := t.TempDir()
 	cmd := exec.Command("sh", "-c", a.Run)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), "LOCAL_CI_OUT="+out)
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), "PROBACI_OUT="+out)
 	if log, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v %s", err, log)
 	}

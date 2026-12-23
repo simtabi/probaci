@@ -3,8 +3,8 @@
 //
 //	build/
 //	  targets.txt               the tracked release matrix
-//	  checksums.txt             SHA-256 over every cross binary, as macos/local-ci_macos_arm64
-//	  macos/ linux/ windows/    the binaries, flat: local-ci_<os>_<arch>[.exe] and the host build local-ci[.exe]
+//	  checksums.txt             SHA-256 over every cross binary, as macos/probaci_macos_arm64
+//	  macos/ linux/ windows/    the binaries, flat: probaci_<os>_<arch>[.exe] and the host build probaci[.exe]
 //	  archives/                 only after `make snapshot`, flat
 //
 // No build/dist/, no binary at the root of build/, and no folder inside an OS
@@ -26,7 +26,7 @@ import (
 )
 
 // Binary is the one program this repository builds.
-const Binary = "local-ci"
+const Binary = "probaci"
 
 // ArchivesDir is the folder `make snapshot` adds.
 const ArchivesDir = "archives"
@@ -60,7 +60,7 @@ func IsOSDir(name string) bool { return osDirs[name] }
 // Check returns every way dir breaks the layout, and the number of entries it
 // inspected, so a caller can tell an empty build/ from a clean one. A missing
 // dir is an error. It also holds build/checksums.txt to the cross binaries:
-// one line per local-ci_* file in the OS folders, named by its path inside
+// one line per probaci_* file in the OS folders, named by its path inside
 // build/, each hash matching, so `cd build && shasum -a 256 -c checksums.txt`
 // passes.
 func Check(dir string) (int, []string, error) {
@@ -105,7 +105,7 @@ func Check(dir string) (int, []string, error) {
 
 // checkFlat holds one folder of build/ to files only. An OS folder holds this
 // program's binaries for that OS and nothing else; archives/ may hold any file.
-// It returns the entries it inspected and every local-ci_* file it found, as
+// It returns the entries it inspected and every probaci_* file it found, as
 // paths inside build/, for build/checksums.txt to cover.
 func checkFlat(dir, label string) (int, []string, []string, error) {
 	entries, err := os.ReadDir(filepath.Join(dir, label))

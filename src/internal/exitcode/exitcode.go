@@ -14,12 +14,12 @@ const (
 	Pass        Code = 0  // every selected check passed
 	CheckFailed Code = 1  // at least one check failed
 	Usage       Code = 2  // bad flags or arguments
-	ConfigError Code = 3  // .local-ci.yml missing, unreadable or invalid
+	ConfigError Code = 3  // .probaci.yml missing, unreadable or invalid
 	Environment Code = 4  // a runtime, tool, VM or disk problem outside the project
 	Guardrail   Code = 5  // checks were weakened, protected files changed, or paid egress happened
 	Timeout     Code = 6  // a job or the whole run exceeded its time budget
 	Cancelled   Code = 7  // the run was interrupted (signal or MCP cancellation)
-	Internal    Code = 70 // a bug in local-ci itself
+	Internal    Code = 70 // a bug in probaci itself
 )
 
 // Name is the stable machine name printed in --json output.
@@ -58,13 +58,13 @@ func (c Code) Describe() string {
 	case Pass:
 		return "every selected check passed"
 	case CheckFailed:
-		return "at least one check failed; run `local-ci failures`"
+		return "at least one check failed; run `probaci failures`"
 	case Usage:
 		return "invalid command-line usage"
 	case ConfigError:
-		return ".local-ci.yml is missing or invalid; run `local-ci init` or fix the reported field"
+		return ".probaci.yml is missing or invalid; run `probaci init` or fix the reported field"
 	case Environment:
-		return "the environment is not ready (container runtime, tool, VM, disk); run `local-ci doctor`"
+		return "the environment is not ready (container runtime, tool, VM, disk); run `probaci doctor`"
 	case Guardrail:
 		return "a guardrail tripped: checks were weakened or protected files changed without approval"
 	case Timeout:
@@ -72,7 +72,7 @@ func (c Code) Describe() string {
 	case Cancelled:
 		return "the run was cancelled"
 	case Internal:
-		return "local-ci hit an internal error; please report it"
+		return "probaci hit an internal error; please report it"
 	}
 	return "unknown"
 }

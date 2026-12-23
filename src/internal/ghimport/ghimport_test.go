@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/ghimport"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/ghimport"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestImport(t *testing.T) {

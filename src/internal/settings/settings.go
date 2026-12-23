@@ -1,9 +1,9 @@
 // Package settings reads what belongs to this machine or this person and not to a
 // project: which container runtime to use, how much of the machine a job gets, how
-// the terminal looks. A project's .local-ci.yml still decides what is checked.
+// the terminal looks. A project's .probaci.yml still decides what is checked.
 //
-// Later wins: the system's file, the person's file, the project's .local-ci.yml, the
-// LOCAL_CI_* lines of the project's .env, the environment, then a flag. A setting that
+// Later wins: the system's file, the person's file, the project's .probaci.yml, the
+// PROBACI_* lines of the project's .env, the environment, then a flag. A setting that
 // changes how strictly something is checked can only come from the last three, and a run
 // that uses one is partial: it says so and can never be posted.
 package settings
@@ -25,10 +25,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
 )
 
 // File is the name of the settings file in the system's and in the person's folder.
@@ -42,7 +42,7 @@ type Settings struct {
 	CPUs       string `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 	Memory     string `yaml:"memory,omitempty" json:"memory,omitempty"`
 	Parallel   int    `yaml:"parallel,omitempty" json:"parallel,omitempty"`
-	StateDir   string `yaml:"state_dir,omitempty" json:"state_dir,omitempty"` // where runs are kept instead of .local-ci/
+	StateDir   string `yaml:"state_dir,omitempty" json:"state_dir,omitempty"` // where runs are kept instead of .probaci/
 	VCS        string `yaml:"vcs,omitempty" json:"vcs,omitempty"`             // the one version-control system to look for
 	Banner     *bool  `yaml:"banner,omitempty" json:"banner,omitempty"`
 	TUI        TUI    `yaml:"tui,omitempty" json:"tui"`
@@ -70,7 +70,7 @@ type Overrides struct {
 func UserFile() (string, error) {
 	dir := report.KeyDir()
 	if dir == "" {
-		return "", exitcode.New(exitcode.Environment, "this user has no configuration folder; set LOCAL_CI_CONFIG_DIR")
+		return "", exitcode.New(exitcode.Environment, "this user has no configuration folder; set PROBACI_CONFIG_DIR")
 	}
 	return filepath.Join(dir, File), nil
 }
@@ -79,11 +79,11 @@ func UserFile() (string, error) {
 var systemDir = func() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return "/Library/Application Support/local-ci"
+		return "/Library/Application Support/probaci"
 	case "windows":
-		return filepath.Join(cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`), "local-ci")
+		return filepath.Join(cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`), "probaci")
 	}
-	return "/etc/local-ci"
+	return "/etc/probaci"
 }
 
 // Load reads the system's file, then the person's over it. A missing file is no error.
@@ -154,17 +154,17 @@ func (s *Settings) check() error {
 	case s.TUI.RefreshHz < 0 || s.TUI.RefreshHz > 60:
 		return fmt.Errorf("tui.refresh_hz is %d; it can be 1 to 60", s.TUI.RefreshHz)
 	case s.StateDir != "" && !filepath.IsAbs(expand(s.StateDir)):
-		return fmt.Errorf("state_dir %q must be a full path; a project's own runs are in its .local-ci folder", s.StateDir)
+		return fmt.Errorf("state_dir %q must be a full path; a project's own runs are in its .probaci folder", s.StateDir)
 	}
 	return nil
 }
 
 func (o Overrides) check() error {
 	if err := errors.Join(
-		one("LOCAL_CI_PROFILE", o.Profile, "standard", "hardened"),
-		one("LOCAL_CI_NETWORK", o.Network, "none", "registry", "open"),
-		one("LOCAL_CI_VERIFY_IMAGES", o.VerifyImages, "on", "off"),
-		one("LOCAL_CI_PULL", o.Pull, "missing", "always", "never"),
+		one("PROBACI_PROFILE", o.Profile, "standard", "hardened"),
+		one("PROBACI_NETWORK", o.Network, "none", "registry", "open"),
+		one("PROBACI_VERIFY_IMAGES", o.VerifyImages, "on", "off"),
+		one("PROBACI_PULL", o.Pull, "missing", "always", "never"),
 	); err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func (o Overrides) check() error {
 	}
 	if o.Timeout != "" {
 		if d, err := time.ParseDuration(o.Timeout); err != nil || d <= 0 {
-			return fmt.Errorf("LOCAL_CI_TIMEOUT %q is not a duration like 90s or 10m", o.Timeout)
+			return fmt.Errorf("PROBACI_TIMEOUT %q is not a duration like 90s or 10m", o.Timeout)
 		}
 	}
 	return nil
@@ -191,13 +191,13 @@ func expand(p string) string {
 // lookup reads one variable, from the environment or else from the project's .env.
 type lookup func(name string) string
 
-// environment is the lookup for the project at root. Of its .env only the LOCAL_CI_*
+// environment is the lookup for the project at root. Of its .env only the PROBACI_*
 // lines are read; the rest belongs to the application.
 func environment(root string) (lookup, error) {
 	file := map[string]string{}
 	if root != "" {
 		err := secrets.EachDotenv(filepath.Join(root, ".env"), func(k, v string) bool {
-			if strings.HasPrefix(k, "LOCAL_CI_") {
+			if strings.HasPrefix(k, "PROBACI_") {
 				file[k] = strings.Trim(v, `"'`)
 			}
 			return true
@@ -216,26 +216,26 @@ func environment(root string) (lookup, error) {
 
 // StateDir is where runs are kept instead of in the project, or "". The project's own
 // .env has no say in it: a cloned repository does not choose where files are written.
-func StateDir(s *Settings) string { return expand(cmp.Or(os.Getenv("LOCAL_CI_STATE_DIR"), s.StateDir)) }
+func StateDir(s *Settings) string { return expand(cmp.Or(os.Getenv("PROBACI_STATE_DIR"), s.StateDir)) }
 
 // fromEnvironment reads the variables. The first result is this machine's settings,
 // the second what changes the reviewed configuration.
 func fromEnvironment(get lookup) (Settings, Overrides, error) {
-	s := Settings{Runtime: get("LOCAL_CI_RUNTIME"), CPUs: get("LOCAL_CI_CPUS"), Memory: get("LOCAL_CI_MEMORY")}
+	s := Settings{Runtime: get("PROBACI_RUNTIME"), CPUs: get("PROBACI_CPUS"), Memory: get("PROBACI_MEMORY")}
 	o := Overrides{
-		Profile: get("LOCAL_CI_PROFILE"), Network: get("LOCAL_CI_NETWORK"), Timeout: get("LOCAL_CI_TIMEOUT"),
-		VerifyImages: get("LOCAL_CI_VERIFY_IMAGES"), OCIRuntime: get("LOCAL_CI_OCI_RUNTIME"), Pull: get("LOCAL_CI_PULL"),
+		Profile: get("PROBACI_PROFILE"), Network: get("PROBACI_NETWORK"), Timeout: get("PROBACI_TIMEOUT"),
+		VerifyImages: get("PROBACI_VERIFY_IMAGES"), OCIRuntime: get("PROBACI_OCI_RUNTIME"), Pull: get("PROBACI_PULL"),
 	}
 	var err error
-	if v := get("LOCAL_CI_PARALLEL"); v != "" {
+	if v := get("PROBACI_PARALLEL"); v != "" {
 		if s.Parallel, err = strconv.Atoi(v); err != nil || s.Parallel < 1 {
-			return s, o, fmt.Errorf("LOCAL_CI_PARALLEL %q is not a number from 1 to 64", v)
+			return s, o, fmt.Errorf("PROBACI_PARALLEL %q is not a number from 1 to 64", v)
 		}
 	}
 	for _, b := range []struct {
 		name string
 		to   *bool
-	}{{"LOCAL_CI_NO_CONTAINER", &o.NoContainer}, {"LOCAL_CI_ALLOW_NETWORK", &o.AllowNetwork}} {
+	}{{"PROBACI_NO_CONTAINER", &o.NoContainer}, {"PROBACI_ALLOW_NETWORK", &o.AllowNetwork}} {
 		if v := get(b.name); v != "" {
 			if *b.to, err = strconv.ParseBool(v); err != nil {
 				return s, o, fmt.Errorf("%s %q is neither true nor false", b.name, v)
@@ -318,7 +318,7 @@ func Apply(c *config.Config, root string, flags Overrides) (relaxed []string, er
 		r.Signer, r.Unpinned = nil, "warn"
 		relaxed = append(relaxed, "images are not verified")
 	case over.VerifyImages == "on" && r.Signer == nil:
-		return nil, exitcode.New(exitcode.ConfigError, "LOCAL_CI_VERIFY_IMAGES is on, but %s does not say who signs the images; set runner.image_signer", config.FileName)
+		return nil, exitcode.New(exitcode.ConfigError, "PROBACI_VERIFY_IMAGES is on, but %s does not say who signs the images; set runner.image_signer", config.FileName)
 	case over.VerifyImages == "on" && r.Signer.Advice:
 		signer := *r.Signer
 		signer.Advice = false

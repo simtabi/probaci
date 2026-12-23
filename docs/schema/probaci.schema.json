@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json",
-  "title": "local-ci configuration (.local-ci.yml)",
+  "$id": "https://raw.githubusercontent.com/simtabi/probaci/main/docs/schema/probaci.schema.json",
+  "title": "probaci configuration (.probaci.yml)",
   "description": "Version 1. Tiers, guardrails and spending limits can only be changed here; this file is itself protected.",
   "type": "object",
   "additionalProperties": false,
@@ -19,7 +19,7 @@
         "kind": {"enum": ["format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "sast", "custom"]},
         "tiers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/tier"}, "uniqueItems": true},
         "dir": {"type": "string", "description": "Package directory relative to the project root."},
-        "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $LOCAL_CI_OUT."},
+        "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $PROBACI_OUT."},
         "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint"]},
         "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},

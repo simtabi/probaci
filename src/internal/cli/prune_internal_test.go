@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 func TestCleanLeavesOtherPeoplesAndRunningContainers(t *testing.T) {
@@ -24,7 +24,7 @@ func TestCleanLeavesOtherPeoplesAndRunningContainers(t *testing.T) {
 	run := func(_ context.Context, args ...string) (string, error) {
 		line := strings.Join(args, " ")
 		calls = append(calls, line)
-		mine := strings.Contains(line, "label=local-ci.owner="+runner.Owner())
+		mine := strings.Contains(line, "label=probaci.owner="+runner.Owner())
 		switch {
 		case args[0] == "ps" && mine:
 			return "c1\nc2\n", nil

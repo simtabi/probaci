@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestDryRunOverSeveralProjects(t *testing.T) {
-	a := testutil.Repo(t, map[string]string{".local-ci.yml": job("touch ran")})
-	b := testutil.Repo(t, map[string]string{".local-ci.yml": job("touch ran")})
-	out, code := lci(t, t.TempDir(), "run", a, b, "--dry-run", "--json")
+	a := testutil.Repo(t, map[string]string{".probaci.yml": job("touch ran")})
+	b := testutil.Repo(t, map[string]string{".probaci.yml": job("touch ran")})
+	out, code := pbc(t, t.TempDir(), "run", a, b, "--dry-run", "--json")
 	doc := oneJSON(t, out)
 	list, _ := doc["projects"].([]any)
 	if code != 0 || doc["dry_run"] != true || len(list) != 2 {
@@ -27,12 +27,12 @@ func TestDryRunOverSeveralProjects(t *testing.T) {
 		}
 	}
 	for _, d := range []string{a, b} {
-		if _, err := os.Stat(filepath.Join(d, ".local-ci")); err == nil {
+		if _, err := os.Stat(filepath.Join(d, ".probaci")); err == nil {
 			t.Errorf("%s: something was written", d)
 		}
 	}
 	// One that cannot be planned does not hide the others, and is not a success.
-	out, code = lci(t, t.TempDir(), "run", a, t.TempDir(), "--dry-run")
+	out, code = pbc(t, t.TempDir(), "run", a, t.TempDir(), "--dry-run")
 	if code != 3 || !strings.Contains(out, "would run") || !strings.Contains(out, "config_invalid") {
 		t.Errorf("exit %d %s", code, out)
 	}
@@ -41,7 +41,7 @@ func TestDryRunOverSeveralProjects(t *testing.T) {
 func TestARunSaysThatItTestsUncommittedChanges(t *testing.T) {
 	testutil.Isolate(t)
 	const note = "uncommitted changes"
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("true"), "a": "1"})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("true"), "a": "1"})
 	run := func(args ...string) string {
 		cmd := exec.Command(bin, append([]string{"run"}, args...)...)
 		cmd.Dir = dir
@@ -63,21 +63,21 @@ func TestARunSaysThatItTestsUncommittedChanges(t *testing.T) {
 }
 
 func TestVersionCommandAndFlagAgree(t *testing.T) {
-	out, code := lci(t, t.TempDir(), "version", "--json")
+	out, code := pbc(t, t.TempDir(), "version", "--json")
 	doc := oneJSON(t, out)
 	if code != 0 || doc["version"] == "" || doc["os"] == "" || doc["arch"] == "" || doc["go"] == "" {
 		t.Fatalf("exit %d %s", code, out)
 	}
-	text, _ := lci(t, t.TempDir(), "version")
-	flag, _ := lci(t, t.TempDir(), "--version")
+	text, _ := pbc(t, t.TempDir(), "version")
+	flag, _ := pbc(t, t.TempDir(), "--version")
 	if !strings.Contains(text, doc["version"].(string)) || !strings.Contains(flag, doc["version"].(string)) {
 		t.Errorf("%q, %q", text, flag)
 	}
 }
 
 func TestUIIsServe(t *testing.T) {
-	out, code := lci(t, t.TempDir(), "ui", "--help")
-	if code != 0 || !strings.Contains(out, "local-ci serve") {
+	out, code := pbc(t, t.TempDir(), "ui", "--help")
+	if code != 0 || !strings.Contains(out, "probaci serve") {
 		t.Errorf("exit %d %s", code, out)
 	}
 }

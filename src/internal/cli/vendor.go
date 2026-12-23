@@ -9,10 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/vendorci"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/vendorci"
 )
 
 func cmdVendor(g *globals) *cobra.Command {
@@ -20,10 +20,10 @@ func cmdVendor(g *globals) *cobra.Command {
 		Use:   "vendor",
 		Short: "Run a CI vendor's own linter or local runner, where it is installed",
 		Long: `vendor starts the program a CI vendor ships for its own files: gitlab-ci-local,
-circleci, drone, woodpecker-cli, act, jenkins-cli or travis. You install those; local-ci
+circleci, drone, woodpecker-cli, act, jenkins-cli or travis. You install those; probaci
 does not download them.
 
-They run as you, outside local-ci's sandbox, with your environment and network, and
+They run as you, outside probaci's sandbox, with your environment and network, and
 start containers of their own. The result is not a run: nothing is recorded, and
 neither the pre-push hook nor a commit status counts it.`,
 	}
@@ -31,7 +31,7 @@ neither the pre-push hook nor a commit status counts it.`,
 		var only string
 		sub := &cobra.Command{
 			Use: use + " [path] [-- arguments for the program]", Short: short,
-			Example: "  local-ci vendor " + use + "\n  local-ci vendor " + use + " --platform gitlab --json",
+			Example: "  probaci vendor " + use + "\n  probaci vendor " + use + " --platform gitlab --json",
 			RunE: func(c *cobra.Command, args []string) error {
 				own := args
 				var extra []string

@@ -1,22 +1,22 @@
-# local-ci - dev front door. Run from the repository root:  make <target>
+# probaci - dev front door. Run from the repository root:  make <target>
 #
 # The Go module is src/ (go.mod lives there), so every go command runs as
 # `go -C src`. Build output lands in build/, one folder per OS and nothing
-# else: the host build is build/<os>/local-ci (macos, not darwin), and
+# else: the host build is build/<os>/probaci (macos, not darwin), and
 # `make check-build` fails on anything else (src/internal/tools/buildlayout).
 MODULE  := src
 HOST_GOOS := $(shell go env GOOS)
 HOST_OS := $(if $(filter darwin,$(HOST_GOOS)),macos,$(HOST_GOOS))
 EXE     := $(if $(filter windows,$(HOST_GOOS)),.exe,)
-BIN     := build/$(HOST_OS)/local-ci$(EXE)
-PKG     := ./cmd/local-ci
+BIN     := build/$(HOST_OS)/probaci$(EXE)
+PKG     := ./cmd/probaci
 CHECK_BUILD := go -C $(MODULE) run ./internal/tools/checkbuild -dir ../build
 
 export GOPRIVATE ?= github.com/simtabi/*
 export GONOSUMDB ?= github.com/simtabi/*
 
 VERSION := $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/simtabi/local-ci/src/internal/version.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/simtabi/probaci/src/internal/version.Version=$(VERSION)
 
 .PHONY: build test vet fmt fmt-check lint schemas guides ci self image tools-image socket-image gosec cross snapshot check-build notices container-check
 
@@ -42,11 +42,11 @@ fmt-check:
 lint:
 	cd $(MODULE) && golangci-lint run
 
-# Security rules on local-ci's own code (also in CI). Left out everywhere: unchecked errors,
+# Security rules on probaci's own code (also in CI). Left out everywhere: unchecked errors,
 # which errcheck has, and running commands and using files at paths a person gives, which
 # is what the program is for. Left out of one file each, after reading what was found:
 #   images.go    the "credentials" are names of variables
-#   render.go    marks local-ci's own embedded icons as HTML
+#   render.go    marks probaci's own embedded icons as HTML
 #   security.go  the cookie cannot be Secure, because the server has no TLS
 #   pages.go     sends a run's record as a JSON download, which no browser renders
 #   aiproxy.go   forwards to the provider whose address the configuration names
@@ -56,7 +56,7 @@ gosec:
 	cd $(MODULE) && go run $(GOSEC) -quiet -exclude=G104,G204,G301,G302,G304,G306,G703 \
 	  --exclude-rules='internal/config/images\.go:G101;internal/web/render\.go:G203;internal/web/security\.go:G124;internal/web/pages\.go:G705;internal/aiproxy/aiproxy\.go:G704;internal/(cli/prune|runner/[a-z_]+|testutil/testutil)\.go:G122' ./...
 
-# `local-ci docs` prints docs/ from copies in the program; a test compares them.
+# `probaci docs` prints docs/ from copies in the program; a test compares them.
 guides:
 	rm -rf src/internal/guides/text
 	mkdir -p src/internal/guides/text/tools
@@ -66,7 +66,7 @@ guides:
 # The published schemas in docs/schema are copies of the embedded ones; a test
 # fails when they drift, and this target refreshes them.
 schemas:
-	cp $(MODULE)/internal/config/schema/local-ci.schema.json docs/schema/
+	cp $(MODULE)/internal/config/schema/probaci.schema.json docs/schema/
 	cp $(MODULE)/internal/report/schema/*.json docs/schema/
 
 # The licences of what the binary links, embedded in it and shipped in the archives.
@@ -81,30 +81,30 @@ container-check: build tools-image
 
 ci: fmt-check vet test
 
-# local-ci runs its own CI with itself.
+# probaci runs its own CI with itself.
 self: build
 	./$(BIN) run --tier pre-push
 
 image:
 	docker buildx bake -f image/docker-bake.hcl
 
-# The tools image local-ci's container jobs, `local-ci init`'s Dockerfile and
-# bin/local-ci-sandbox use: built on this machine for its own platform and
+# The tools image probaci's container jobs, `probaci init`'s Dockerfile and
+# bin/probaci-sandbox use: built on this machine for its own platform and
 # loaded into the local image store, never pulled (config.ToolsImage).
 # CONTAINER=podman builds it with Podman.
 CONTAINER ?= docker
 tools-image:
-	$(CONTAINER) build --target tools --build-arg VERSION=$(VERSION) -t localhost/local-ci:tools -f image/Dockerfile .
+	$(CONTAINER) build --target tools --build-arg VERSION=$(VERSION) -t localhost/probaci:tools -f image/Dockerfile .
 
 # The same with the docker command inside, for a container that is given the host's
 # runtime socket (docs/sandbox.md).
 socket-image:
-	$(CONTAINER) build --target socket --build-arg VERSION=$(VERSION) -t localhost/local-ci:socket -f image/Dockerfile .
+	$(CONTAINER) build --target socket --build-arg VERSION=$(VERSION) -t localhost/probaci:socket -f image/Dockerfile .
 
 # GoReleaser snapshots, nothing published. GoReleaser writes into its scratch
 # dist, .cache/goreleaser; flatdist copies only what ships out of it and
 # removes the rest:
-#   cross    -> build/<os>/local-ci_<os>_<arch>[.exe] (plus the macOS universal
+#   cross    -> build/<os>/probaci_<os>_<arch>[.exe] (plus the macOS universal
 #               binary) and build/checksums.txt over them, as <os>/<file>, so
 #               verify with: cd build && shasum -a 256 -c checksums.txt
 #   snapshot -> the same, plus build/archives/: the .tar.gz/.zip archives and

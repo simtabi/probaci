@@ -1,5 +1,5 @@
-// Package migrate turns the configuration of the tools local-ci replaced
-// (probaci, its shell predecessor and FlowForge) into a .local-ci.yml. What has
+// Package migrate turns the configuration of the tools probaci replaced
+// (probaci 0.1, its shell predecessor and FlowForge) into a .probaci.yml. What has
 // no equivalent is listed, never dropped in silence.
 package migrate
 
@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/ghimport"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/ghimport"
 )
 
 // Files are the configurations Apply reads, in the order they are looked for.
@@ -77,7 +77,7 @@ func Apply(file string, det *detect.Result, cfg *config.Config) ([]Unmapped, err
 	}
 	m.others(filepath.Dir(file), filepath.Base(file))
 	for key := range m.old { // whatever nothing above asked for
-		m.note(key, "local-ci has no such setting")
+		m.note(key, "probaci has no such setting")
 	}
 	sort.Slice(m.notes, func(i, j int) bool { return m.notes[i].Key < m.notes[j].Key })
 	return m.notes, nil
@@ -95,7 +95,7 @@ type migration struct {
 func (m *migration) others(dir, read string) {
 	for _, f := range Files {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil && f != read {
-			m.note(f, "only "+read+" was read; run `local-ci config migrate "+f+" --force` to use this one instead")
+			m.note(f, "only "+read+" was read; run `probaci config migrate "+f+" --force` to use this one instead")
 		}
 	}
 }
@@ -215,8 +215,8 @@ const noDotenv = "declare each name under secrets: with from: dotenv and list it
 func (m *migration) probaci() error {
 	m.refuse("version", "1", "only version 1 is known; check the result with care")
 	m.commands("project.")
-	m.refuse("project.languages", "", "local-ci always detects the languages; edit the jobs instead")
-	m.refuse("members", "", "each project has its own .local-ci.yml; pass their paths to `local-ci run`")
+	m.refuse("project.languages", "", "probaci always detects the languages; edit the jobs instead")
+	m.refuse("members", "", "each project has its own .probaci.yml; pass their paths to `probaci run`")
 
 	if m.take("docker.enabled") == "false" {
 		m.cfg.Runner.Isolation = "host"
@@ -227,10 +227,10 @@ func (m *migration) probaci() error {
 		m.cfg.Runner.Runtime = b
 	case "rootless":
 		m.cfg.Runner.Runtime = "docker"
-		m.note("docker.backend", "local-ci uses whatever daemon the docker command reaches; point the docker context at the rootless one")
+		m.note("docker.backend", "probaci uses whatever daemon the docker command reaches; point the docker context at the rootless one")
 	case "", "auto":
 	default:
-		m.note("docker.backend", "local-ci knows docker, podman and nerdctl; set runner.runtime")
+		m.note("docker.backend", "probaci knows docker, podman and nerdctl; set runner.runtime")
 	}
 	m.cfg.Runner.CPUs = first(m.take("docker.resources.cpus"), m.cfg.Runner.CPUs)
 	m.memory("docker.resources.memory")
@@ -250,27 +250,27 @@ func (m *migration) probaci() error {
 	m.images()
 	m.valuesFile("secrets_file", ".probaci/secrets")
 	m.valuesFile("env_file", ".env")
-	m.refuse("tui.theme", "auto", "it is your own setting now, not the project's: tui.theme in the file `local-ci config edit` opens")
+	m.refuse("tui.theme", "auto", "it is your own setting now, not the project's: tui.theme in the file `probaci config edit` opens")
 
 	for _, key := range m.keys("platforms.") {
 		name, field, _ := strings.Cut(strings.TrimPrefix(key, "platforms."), ".")
 		switch v := m.take(key); {
 		case !slices.Contains([]string{"github", "gitlab", "bitbucket", "gitea", "azure"}, name):
-			m.note(key, "local-ci has no such setting")
+			m.note(key, "probaci has no such setting")
 		case field == "enabled":
-			if v == "false" { // probaci never read this, and checked the platform's files
+			if v == "false" { // probaci 0.1 never read this, and checked the platform's files
 				m.note(key, "the platform's CI files are still checked; remove the workflow-lint-"+name+" job to stop that")
 			}
 		case field == "base_url":
 			if v != "" {
-				m.note(key, "local-ci takes the server from the git remote")
+				m.note(key, "probaci takes the server from the git remote")
 			}
 		case field == "token_env":
 			if v != "" && (name != "gitlab" || v != "GITLAB_TOKEN") {
-				m.note(key, "local-ci reads GitHub with GITHUB_TOKEN or gh, and GitLab with GITLAB_TOKEN")
+				m.note(key, "probaci reads GitHub with GITHUB_TOKEN or gh, and GitLab with GITLAB_TOKEN")
 			}
 		default:
-			m.note(key, "local-ci has no such setting")
+			m.note(key, "probaci has no such setting")
 		}
 	}
 	for _, key := range m.keys("tools.") {
@@ -285,7 +285,7 @@ func (m *migration) probaci() error {
 func (m *migration) valuesFile(key, usual string) {
 	name := first(m.take(key), usual)
 	if _, err := os.Stat(filepath.Join(m.dir, name)); name != usual || err == nil {
-		m.note(key, noDotenv+"; local-ci does not know the values in "+name+", so it does not mask them by itself")
+		m.note(key, noDotenv+"; probaci does not know the values in "+name+", so it does not mask them by itself")
 	}
 }
 
@@ -310,7 +310,7 @@ func (m *migration) memory(key string) {
 	kib := int64(size)
 	switch {
 	case kib == 0: // no limit
-		m.note(key, "local-ci always sets a limit; set runner.memory")
+		m.note(key, "probaci always sets a limit; set runner.memory")
 	case kib%(1<<20) == 0:
 		m.cfg.Runner.Memory = fmt.Sprintf("%dg", kib>>20)
 	case kib%(1<<10) == 0:
@@ -320,7 +320,7 @@ func (m *migration) memory(key string) {
 	}
 }
 
-// pids carries over the process limit, where local-ci can hold a job to it.
+// pids carries over the process limit, where probaci can hold a job to it.
 func (m *migration) pids(key string) {
 	old := m.take(key)
 	if old == "" || old == "0" {
@@ -328,7 +328,7 @@ func (m *migration) pids(key string) {
 	}
 	n, err := strconv.Atoi(old)
 	if err != nil || n < 16 || n > 65536 {
-		m.note(key, "local-ci takes a limit from 16 to 65536; set runner.pids")
+		m.note(key, "probaci takes a limit from 16 to 65536; set runner.pids")
 		return
 	}
 	m.cfg.Runner.PIDs = n
@@ -407,7 +407,7 @@ func (m *migration) stages() error {
 			case k == "options":
 				m.note("stages."+name+".options", "write the options into the job's run: command")
 			default:
-				m.note("stages."+name+"."+k, "local-ci has no such setting")
+				m.note("stages."+name+"."+k, "probaci has no such setting")
 			}
 		}
 		on, isBool := st["enabled"].(bool)
@@ -461,12 +461,12 @@ func (m *migration) stage(name string, on bool) {
 		names := m.languageJobs(name)
 		own := func(j config.Job) bool { return names[j.Name] || j.Name == name }
 		drop(own)
-		needs(own, "local-ci found nothing it can "+name+" by itself; add a job with your command")
+		needs(own, "probaci found nothing it can "+name+" by itself; add a job with your command")
 	case "clean-clone":
 		if !on {
-			m.note("stages.clean-clone", "it was off, and it was the stage that ran the tests; local-ci runs them, so remove the test job if you do not want that")
+			m.note("stages.clean-clone", "it was off, and it was the stage that ran the tests; probaci runs them, so remove the test job if you do not want that")
 		} else {
-			m.note("stages.clean-clone", "run `local-ci run --committed`, which tests the last commit with every job")
+			m.note("stages.clean-clone", "run `probaci run --committed`, which tests the last commit with every job")
 		}
 	case "sast":
 		sast := func(j config.Job) bool { return j.Kind == detect.KindSAST }
@@ -487,9 +487,9 @@ func (m *migration) stage(name string, on bool) {
 		}
 	case "workflow-run":
 		drop(imported)
-		needs(imported, "no GitHub workflow has a job local-ci can run")
+		needs(imported, "no GitHub workflow has a job probaci can run")
 	default:
-		m.note("stages."+name, "local-ci has no such stage")
+		m.note("stages."+name, "probaci has no such stage")
 	}
 }
 
@@ -571,16 +571,16 @@ func (m *migration) flowforge() error {
 		if closed {
 			j.Network = "none"
 		}
-		j.Run = `export FLOWFORGE_ARTIFACTS="$LOCAL_CI_OUT"` + "\n" + j.Run // for the scripts a step starts too
+		j.Run = `export FLOWFORGE_ARTIFACTS="$PROBACI_OUT"` + "\n" + j.Run // for the scripts a step starts too
 	}
 	if !closed && network+allow != "" && slices.ContainsFunc(m.cfg.Jobs, func(j config.Job) bool { return imported(j) && j.Network != "open" }) {
 		m.note("network", "a workflow's job reaches the package registries only; set network: open on one that needs more")
 	}
 	if !slices.Contains([]string{"", "standard", "hardened"}, profile) {
-		m.note("profile", "local-ci has no such profile; set network: and isolation: yourself")
+		m.note("profile", "probaci has no such profile; set network: and isolation: yourself")
 	}
 	const personal = "it is your own setting now, not the project's: "
-	m.refuse("vcs_type", "github", personal+"vcs in the file `local-ci config edit` opens")
+	m.refuse("vcs_type", "github", personal+"vcs in the file `probaci config edit` opens")
 	switch s := m.take("sandbox"); s {
 	case "", "runc":
 	case "gvisor":
@@ -591,8 +591,8 @@ func (m *migration) flowforge() error {
 		r.OCIRuntime = s
 	}
 	m.pids("pids_limit")
-	m.refuse("state_dir", ".flowforge", personal+"state_dir, or LOCAL_CI_STATE_DIR")
-	m.refuse("workspace", "", "pass the project's path to the command, or set LOCAL_CI_PROJECTS")
+	m.refuse("state_dir", ".flowforge", personal+"state_dir, or PROBACI_STATE_DIR")
+	m.refuse("workspace", "", "pass the project's path to the command, or set PROBACI_PROJECTS")
 	m.refuse("refresh_hz", "10", personal+"tui.refresh_hz")
 	m.refuse("json_output", "false", "pass --json")
 	return nil

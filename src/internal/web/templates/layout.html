@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{{.Title}} · local-ci</title>
+<title>{{.Title}} · probaci</title>
 <script src="{{asset "vendor/tabler/tabler-theme.min.js"}}"></script>
 <link rel="stylesheet" href="{{asset "vendor/tabler/tabler.min.css"}}">
 <link rel="stylesheet" href="{{asset "app.css"}}">
@@ -17,7 +17,7 @@
     <div class="container-xl">
       {{if .CSRF}}<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu" aria-controls="menu" aria-expanded="false" aria-label="Menu"><span class="navbar-toggler-icon"></span></button>{{end}}
       <div class="navbar-brand pe-0 pe-md-3">
-        <a href="/" class="d-inline-flex align-items-center text-reset text-decoration-none"><img src="{{asset "favicon.svg"}}" width="26" height="26" alt=""><span class="ms-2">local-ci</span></a>
+        <a href="/" class="d-inline-flex align-items-center text-reset text-decoration-none"><img src="{{asset "favicon.svg"}}" width="26" height="26" alt=""><span class="ms-2">probaci</span></a>
       </div>
       <div class="navbar-nav flex-row order-md-last align-items-center">
         {{if .Running}}<div class="nav-item d-none d-md-flex me-3"><a class="badge badge-info text-decoration-none" href="/runs/current"><span class="status-dot status-dot-animated bg-blue me-1"></span>Run in progress</a></div>{{end}}
@@ -26,7 +26,7 @@
         <div class="nav-item"><a href="?theme=auto" class="nav-link px-2" title="Use the system's theme" aria-label="Use the system's theme">{{icon "device-desktop"}}</a></div>
         {{if and .CSRF (not .ReadOnly)}}
         <div class="nav-item ms-1">
-          <form method="post" action="/server/stop" data-confirm="The pages stop working until you run local-ci serve again. A run in progress is cancelled." data-confirm-title="Stop the server?" data-confirm-button="Stop server">
+          <form method="post" action="/server/stop" data-confirm="The pages stop working until you run probaci serve again. A run in progress is cancelled." data-confirm-title="Stop the server?" data-confirm-button="Stop server">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <button type="submit" class="btn btn-icon btn-ghost-danger" title="Stop the server" aria-label="Stop the server">{{icon "power"}}</button>
           </form>
@@ -52,8 +52,8 @@
     <footer class="footer footer-transparent d-print-none">
       <div class="container-xl">
         <ul class="list-inline list-inline-dots mb-0 text-secondary">
-          <li class="list-inline-item">local-ci {{.Version}}</li>
-          <li class="list-inline-item"><a class="link-secondary" href="https://github.com/simtabi/local-ci">Source and documentation</a></li>
+          <li class="list-inline-item">probaci {{.Version}}</li>
+          <li class="list-inline-item"><a class="link-secondary" href="https://github.com/simtabi/probaci">Source and documentation</a></li>
           {{if .CSRF}}<li class="list-inline-item"><a class="link-secondary" href="/licenses">Third-party licences</a></li>{{end}}
         </ul>
       </div>

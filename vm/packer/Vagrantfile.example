@@ -1,7 +1,7 @@
 # Vagrant alternative to the Packer images. Provider plugins: vagrant-parallels
 # (MIT) or vagrant-vmware-desktop (MPL-2.0, plus the free VMware Utility).
 # After `vagrant up`, snapshot once:  vagrant snapshot save clean
-# and declare it in .local-ci.yml:
+# and declare it in .probaci.yml:
 #   vms:
 #     linux: {provider: vagrant, name: default, snapshot: clean, os: linux, dir: vm}
 Vagrant.configure("2") do |config|

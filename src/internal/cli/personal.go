@@ -15,16 +15,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/output"
-	"github.com/simtabi/local-ci/src/internal/settings"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/output"
+	"github.com/simtabi/probaci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // personalTemplate is a settings file in which every line is a comment.
-const personalTemplate = `# local-ci on this machine: how fast runs are and how the terminal looks.
-# What is checked is in each project's .local-ci.yml, which wins where both say something.
-# Remove the # of a line to set it. "local-ci docs configuration" explains each one.
+const personalTemplate = `# probaci on this machine: how fast runs are and how the terminal looks.
+# What is checked is in each project's .probaci.yml, which wins where both say something.
+# Remove the # of a line to set it. "probaci docs configuration" explains each one.
 
 # runtime: auto            # docker | podman | nerdctl
 # oci_runtime: runsc       # gVisor; kata-runtime for Kata
@@ -32,7 +32,7 @@ const personalTemplate = `# local-ci on this machine: how fast runs are and how 
 # cpus: "4"
 # memory: 8g
 # parallel: 4
-# state_dir: ~/ci-runs     # keep runs here instead of in each project's .local-ci/
+# state_dir: ~/ci-runs     # keep runs here instead of in each project's .probaci/
 # vcs: git                 # look for this version-control system only
 # banner: false
 # tui:
@@ -59,8 +59,8 @@ func personalCommands(g *globals) []*cobra.Command {
 		Use: "init", Short: "Write your own settings file for this machine, every line a comment",
 		Long: `init writes this person's settings: which container runtime to use, how much of the
 machine a job gets, how the terminal looks. It does not touch the project;
-"local-ci init" writes its .local-ci.yml.`,
-		Example: "  local-ci config init",
+"probaci init" writes its .probaci.yml.`,
+		Example: "  probaci config init",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			file, err := settings.UserFile()
@@ -80,7 +80,7 @@ machine a job gets, how the terminal looks. It does not touch the project;
 	create.Flags().BoolVar(&force, "force", false, "replace the file that is there, after copying it")
 	edit := &cobra.Command{
 		Use: "edit", Short: "Open your own settings file in $VISUAL or $EDITOR and check it afterwards",
-		Example: "  local-ci config edit",
+		Example: "  probaci config edit",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			file, err := settings.UserFile()
@@ -109,14 +109,14 @@ machine a job gets, how the terminal looks. It does not touch the project;
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
 			if err := settings.Check(raw); err != nil {
-				return exitcode.New(exitcode.ConfigError, "%s: %v; edit it again, or `local-ci config restore`", file, err)
+				return exitcode.New(exitcode.ConfigError, "%s: %v; edit it again, or `probaci config restore`", file, err)
 			}
 			return done("saved", file, "")
 		},
 	}
 	reset := &cobra.Command{
 		Use: "reset", Short: "Put your own settings file back to its first state, keeping a copy",
-		Example: "  local-ci config reset",
+		Example: "  probaci config reset",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			file, err := settings.UserFile()
@@ -132,7 +132,7 @@ machine a job gets, how the terminal looks. It does not touch the project;
 	}
 	restore := &cobra.Command{
 		Use: "restore", Short: "Bring back the newest copy of your own settings file",
-		Example: "  local-ci config restore",
+		Example: "  probaci config restore",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			file, err := settings.UserFile()

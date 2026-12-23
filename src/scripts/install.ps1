@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Install a released local-ci on Windows, from the GitHub release only.
+  Install a released probaci on Windows, from the GitHub release only.
 .DESCRIPTION
   The download is checked against the release's checksums.txt; without a match nothing
-  is installed. It goes to %LOCALAPPDATA%\Programs\local-ci, which is added to your PATH.
+  is installed. It goes to %LOCALAPPDATA%\Programs\probaci, which is added to your PATH.
   While the repository is private it needs the GitHub CLI (gh), signed in.
 .EXAMPLE
   .\install.ps1
@@ -14,11 +14,11 @@
 [CmdletBinding()]
 param(
   [string]$Version,
-  [string]$InstallDir = $env:LOCAL_CI_INSTALL_DIR
+  [string]$InstallDir = $env:PROBACI_INSTALL_DIR
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the bar makes the download many times slower
-$repo = 'simtabi/local-ci'
+$repo = 'simtabi/probaci'
 
 switch ($env:PROCESSOR_ARCHITECTURE) {
   'AMD64' { $arch = 'amd64' }
@@ -26,7 +26,7 @@ switch ($env:PROCESSOR_ARCHITECTURE) {
   'x86' { $arch = '386' }
   default { throw "no download for $($env:PROCESSOR_ARCHITECTURE)" }
 }
-if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\local-ci' }
+if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\probaci' }
 
 function Test-Gh {
   if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return $false }
@@ -46,7 +46,7 @@ if (-not $Version) {
 if ($Version -notlike 'v*') { $Version = "v$Version" }
 if ($Version -notmatch '^v[A-Za-z0-9.-]+$') { throw "$Version is not a version" }
 
-$asset = "local-ci_windows_$arch.exe"
+$asset = "probaci_windows_$arch.exe"
 $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -81,7 +81,7 @@ $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
 $path = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 if (($path -split ';') -notcontains $InstallDir) {
   $key.SetValue('Path', ((@($path, $InstallDir) | Where-Object { $_ }) -join ';'), 'ExpandString')
-  [Environment]::SetEnvironmentVariable('LOCAL_CI_PATH_CHANGED', $null, 'User') # tells running programs to read it again
+  [Environment]::SetEnvironmentVariable('PROBACI_PATH_CHANGED', $null, 'User') # tells running programs to read it again
   Write-Host "added $InstallDir to your PATH; open a new terminal to use it"
 }
-& (Join-Path $InstallDir 'local-ci.exe') version
+& (Join-Path $InstallDir 'probaci.exe') version

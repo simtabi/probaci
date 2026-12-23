@@ -14,8 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/simtabi/local-ci/src/internal/mcpserver"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/mcpserver"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func connect(t *testing.T, onProgress func(*mcp.ProgressNotificationParams)) *mcp.ClientSession {
@@ -107,7 +107,7 @@ func TestToolsAreListedWithSchemas(t *testing.T) {
 	}
 }
 
-// Drive local-ci the way an agent does: run, read failures, fix, re-run until it passes.
+// Drive probaci the way an agent does: run, read failures, fix, re-run until it passes.
 func TestAgentLoopOverMCP(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go not on PATH")
@@ -187,7 +187,7 @@ func TestAgentLoopOverMCP(t *testing.T) {
 func TestRunCanBeCancelled(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: slow, kind: test, tiers: [pre-push], run: sleep 30}\n"})
+	testutil.Write(t, dir, map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: slow, kind: test, tiers: [pre-push], run: sleep 30}\n"})
 	cs := connect(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
@@ -199,11 +199,11 @@ func TestRunCanBeCancelled(t *testing.T) {
 	// The server finishes the cancelled run and writes its record; wait for it
 	// so the run is known to have stopped, and to have stopped cleanly.
 	for time.Since(start) < 10*time.Second {
-		if b, err := os.ReadFile(filepath.Join(dir, ".local-ci", "last")); err == nil && len(b) > 0 {
+		if b, err := os.ReadFile(filepath.Join(dir, ".probaci", "last")); err == nil && len(b) > 0 {
 			var rec struct {
 				ExitName string `json:"exit_name"`
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, ".local-ci", "runs", strings.TrimSpace(string(b)), "record.json"))
+			raw, _ := os.ReadFile(filepath.Join(dir, ".probaci", "runs", strings.TrimSpace(string(b)), "record.json"))
 			_ = json.Unmarshal(raw, &rec)
 			if rec.ExitName != "cancelled" {
 				t.Fatalf("cancelled run recorded as %q", rec.ExitName)

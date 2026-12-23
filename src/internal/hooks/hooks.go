@@ -1,4 +1,4 @@
-// Package hooks installs git hooks that run local-ci: plain hooks by default, or
+// Package hooks installs git hooks that run probaci: plain hooks by default, or
 // a lefthook.yml when the project already uses lefthook.
 package hooks
 
@@ -14,45 +14,45 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
-// Marker identifies a hook file local-ci wrote.
-const Marker = "# local-ci:managed"
+// Marker identifies a hook file probaci wrote.
+const Marker = "# probaci:managed"
 
-// Scripts are the plain git hooks. A previous hook is kept as <name>.pre-local-ci
+// Scripts are the plain git hooks. A previous hook is kept as <name>.pre-probaci
 // and still runs first, so installing never removes someone else's hook.
 var Scripts = map[string]string{
 	"pre-commit": "#!/bin/sh\n" + Marker + "\n" +
-		"prev=\"$(dirname \"$0\")/pre-commit.pre-local-ci\"\n" +
+		"prev=\"$(dirname \"$0\")/pre-commit.pre-probaci\"\n" +
 		"[ -x \"$prev\" ] && { \"$prev\" \"$@\" || exit $?; }\n" +
-		"exec local-ci run . --tier pre-commit --staged --reviewed-only\n",
+		"exec probaci run . --tier pre-commit --staged --reviewed-only\n",
 	"pre-push": "#!/bin/sh\n" + Marker + "\n" +
-		"prev=\"$(dirname \"$0\")/pre-push.pre-local-ci\"\n" +
+		"prev=\"$(dirname \"$0\")/pre-push.pre-probaci\"\n" +
 		"# git lists the pushed refs on stdin; the earlier hook may want them too.\n" +
 		"refs=\n" +
 		"[ -t 0 ] || refs=$(cat)\n" +
 		"[ -x \"$prev\" ] && { printf '%s\\n' \"$refs\" | \"$prev\" \"$@\" || exit $?; }\n" +
 		"# The tier tests what is checked out, so only that may be pushed.\n" +
-		"printf '%s\\n' \"$refs\" | local-ci hook git pre-push || exit 1\n" +
+		"printf '%s\\n' \"$refs\" | probaci hook git pre-push || exit 1\n" +
 		"# A failing pre-push run blocks the push. `git push --no-verify` skips this,\n" +
-		"# and the missing local-ci/pre-push commit status then shows the bypass.\n" +
-		"local-ci run . --tier pre-push --reviewed-only || exit 1\n" +
-		"local-ci status post --if-configured || true\n",
+		"# and the missing probaci/pre-push commit status then shows the bypass.\n" +
+		"probaci run . --tier pre-push --reviewed-only || exit 1\n" +
+		"probaci status post --if-configured || true\n",
 }
 
 // Lefthook is the lefthook.yml written when lefthook is the chosen manager.
-const Lefthook = `# local-ci:managed
+const Lefthook = `# probaci:managed
 pre-commit:
   jobs:
-    - name: local-ci
-      run: local-ci run . --tier pre-commit --staged --reviewed-only
+    - name: probaci
+      run: probaci run . --tier pre-commit --staged --reviewed-only
 pre-push:
   jobs:
-    - name: local-ci
+    - name: probaci
       use_stdin: true
-      run: local-ci hook git pre-push && local-ci run . --tier pre-push --reviewed-only
+      run: probaci hook git pre-push && probaci run . --tier pre-push --reviewed-only
 `
 
 // Result describes what changed.
@@ -78,11 +78,11 @@ func Install(root, manager string) (*Result, error) {
 	if manager == "lefthook" {
 		p := filepath.Join(root, "lefthook.yml")
 		if b, err := os.ReadFile(p); err == nil && !strings.Contains(string(b), Marker) {
-			if strings.Contains(string(b), "local-ci run") {
+			if strings.Contains(string(b), "probaci run") {
 				res.Kept = append(res.Kept, p)
 				return res, nil
 			}
-			return nil, fmt.Errorf("lefthook.yml exists without local-ci; add these jobs to it by hand:\n%s", Lefthook)
+			return nil, fmt.Errorf("lefthook.yml exists without probaci; add these jobs to it by hand:\n%s", Lefthook)
 		}
 		if err := store.WriteIn(root, p, []byte(Lefthook), 0o644); err != nil {
 			return nil, err
@@ -97,7 +97,7 @@ func Install(root, manager string) (*Result, error) {
 	}
 	dir := gitx.HooksPath(root)
 	if !gitx.OwnsPath(root, dir) {
-		return nil, fmt.Errorf("git runs hooks from %s (core.hooksPath), which other repositories may share; set core.hooksPath for this repository, or add `local-ci run --tier pre-push` to that hook by hand", dir)
+		return nil, fmt.Errorf("git runs hooks from %s (core.hooksPath), which other repositories may share; set core.hooksPath for this repository, or add `probaci run --tier pre-push` to that hook by hand", dir)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -109,17 +109,17 @@ func Install(root, manager string) (*Result, error) {
 		if err != nil || strings.Contains(string(b), Marker) {
 			continue
 		}
-		if _, err := os.Stat(p + ".pre-local-ci"); err == nil {
-			return nil, fmt.Errorf("%s was replaced after local-ci saved the earlier hook as %s.pre-local-ci; merge the two by hand, then install again", p, name)
+		if _, err := os.Stat(p + ".pre-probaci"); err == nil {
+			return nil, fmt.Errorf("%s was replaced after probaci saved the earlier hook as %s.pre-probaci; merge the two by hand, then install again", p, name)
 		}
 	}
 	for name, body := range Scripts {
 		p := filepath.Join(dir, name)
 		if b, err := os.ReadFile(p); err == nil && !strings.Contains(string(b), Marker) {
-			if err := os.Rename(p, p+".pre-local-ci"); err != nil {
+			if err := os.Rename(p, p+".pre-probaci"); err != nil {
 				return nil, err
 			}
-			res.Kept = append(res.Kept, p+".pre-local-ci")
+			res.Kept = append(res.Kept, p+".pre-probaci")
 		}
 		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 			return nil, err
@@ -129,7 +129,7 @@ func Install(root, manager string) (*Result, error) {
 	return res, nil
 }
 
-// Outdated names the hooks an earlier local-ci installed, which may let through what
+// Outdated names the hooks an earlier probaci installed, which may let through what
 // today's refuse.
 func Outdated(root string) []string {
 	var out []string
@@ -143,7 +143,7 @@ func Outdated(root string) []string {
 	return out
 }
 
-// Uninstall removes only hooks local-ci wrote, restoring any hook it moved aside.
+// Uninstall removes only hooks probaci wrote, restoring any hook it moved aside.
 func Uninstall(root string) (*Result, error) {
 	res := &Result{Manager: "git"}
 	dir := gitx.HooksPath(root)
@@ -157,8 +157,8 @@ func Uninstall(root string) (*Result, error) {
 			return nil, err
 		}
 		res.Written = append(res.Written, p+" (removed)")
-		if _, err := os.Stat(p + ".pre-local-ci"); err == nil {
-			if err := os.Rename(p+".pre-local-ci", p); err != nil {
+		if _, err := os.Stat(p + ".pre-probaci"); err == nil {
+			if err := os.Rename(p+".pre-probaci", p); err != nil {
 				return nil, err
 			}
 			res.Kept = append(res.Kept, p+" (restored)")
@@ -212,7 +212,7 @@ func CheckPush(root string, refs io.Reader) error {
 }
 
 // lefthookInstall runs `lefthook install`, bounded so a hung lefthook cannot
-// hang local-ci.
+// hang probaci.
 func lefthookInstall(root string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

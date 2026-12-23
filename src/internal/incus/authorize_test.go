@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/incus"
+	"github.com/simtabi/probaci/src/internal/incus"
 )
 
 func TestAuthorizingAKeyKeepsTheLastOne(t *testing.T) {
@@ -38,7 +38,7 @@ func TestAuthorizingAKeyKeepsTheLastOne(t *testing.T) {
 			}
 		}
 		cmd := exec.Command("sh", "-ec", steps[0].Script)
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "LOCALCI_USER=ci", "LOCALCI_PUBKEY=ssh-ed25519 NEW ci"}
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "PROBACI_USER=ci", "PROBACI_PUBKEY=ssh-ed25519 NEW ci"}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v %s", name, err, out)
 		}

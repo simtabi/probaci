@@ -17,13 +17,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/diag"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/output"
-	"github.com/simtabi/local-ci/src/internal/settings"
-	"github.com/simtabi/local-ci/src/internal/tui"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/output"
+	"github.com/simtabi/probaci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/tui"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 type globals struct {
@@ -84,7 +84,7 @@ func Execute() int {
 		b, _ := json.Marshal(map[string]any{"error": err.Error(), "exit_code": int(code), "exit_name": code.Name()})
 		fmt.Fprintln(os.Stdout, string(b))
 	} else {
-		fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
+		fmt.Fprintln(os.Stderr, "probaci: "+err.Error())
 	}
 	return int(code)
 }
@@ -129,12 +129,12 @@ func cmdVersion(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "version",
 		Short:   "Print the version and what it was built for",
-		Example: "  local-ci version --json",
+		Example: "  probaci version --json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			doc := map[string]string{"version": version.Version, "go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH}
 			return printer(g).Emit(doc, func(w io.Writer) {
-				fmt.Fprintf(w, "local-ci %s (%s/%s, %s)\n", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+				fmt.Fprintf(w, "probaci %s (%s/%s, %s)\n", version.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 			})
 		},
 	}
@@ -142,9 +142,9 @@ func cmdVersion(g *globals) *cobra.Command {
 
 func newRoot(g *globals) *cobra.Command {
 	root := &cobra.Command{
-		Use:   "local-ci",
+		Use:   "probaci",
 		Short: "Run a project's full CI locally, in clean containers and VMs, before anything is pushed",
-		Long: `local-ci detects a project's stack, runs its CI pipeline locally in fresh containers
+		Long: `probaci detects a project's stack, runs its CI pipeline locally in fresh containers
 (and Parallels/VMware/Vagrant VMs when needed), and reports failures in a compact form
 built for AI coding agents. Guardrails fail the run when checks are weakened.
 
@@ -154,21 +154,21 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "put more in local-ci's log about itself (local-ci logs --self)")
+	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "put more in probaci's log about itself (probaci logs --self)")
 	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on stdout")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return exitcode.New(exitcode.Usage, "%v", err) })
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
 		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdVersion(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
-		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g),
+		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g), cmdRunners(g),
 	)
 	for _, c := range root.Commands() {
 		refuseUnknown(c)
 	}
 	root.RunE = func(c *cobra.Command, _ []string) error {
 		if g.json {
-			return exitcode.New(exitcode.Usage, "local-ci needs a command; --help lists them")
+			return exitcode.New(exitcode.Usage, "probaci needs a command; --help lists them")
 		}
 		if showBanner(os.Getenv, stdoutIsTerminal(), g.settings.Banner) {
 			fmt.Fprint(c.OutOrStdout(), banner(tui.PlainMarks()))

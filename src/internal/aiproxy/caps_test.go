@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/aiproxy"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/aiproxy"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // upstream answers every provider's calls with h for the length of the test.

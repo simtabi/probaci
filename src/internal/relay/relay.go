@@ -1,5 +1,5 @@
 // Package relay carries HTTP requests over a pair of pipes. A container with no
-// network runs Serve on its loopback, and local-ci holds the container's stdin and
+// network runs Serve on its loopback, and probaci holds the container's stdin and
 // stdout and runs Answer, which sends each request to one fixed address. A job that
 // shares the container's loopback can therefore reach that address and nothing else.
 package relay
@@ -53,7 +53,7 @@ func Serve(ln net.Listener, in io.Reader, out io.Writer) error {
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxBody))
 		if err != nil {
-			http.Error(rw, "local-ci relay: "+err.Error(), http.StatusRequestEntityTooLarge)
+			http.Error(rw, "probaci relay: "+err.Error(), http.StatusRequestEntityTooLarge)
 			return
 		}
 		reply := make(chan message, 1)
@@ -68,7 +68,7 @@ func Serve(ln net.Listener, in io.Reader, out io.Writer) error {
 			mu.Unlock()
 		}()
 		if err := w.send(message{ID: id, Method: r.Method, URI: r.URL.RequestURI(), Header: r.Header, Body: body}); err != nil {
-			http.Error(rw, "local-ci relay: "+err.Error(), http.StatusBadGateway)
+			http.Error(rw, "probaci relay: "+err.Error(), http.StatusBadGateway)
 			return
 		}
 		select {
@@ -133,7 +133,7 @@ func Answer(in io.Reader, out io.Writer, target string, ready func()) error {
 
 func forward(client *http.Client, target string, m message) message {
 	fail := func(err error) message {
-		return message{ID: m.ID, Status: http.StatusBadGateway, Body: []byte("local-ci relay: " + err.Error() + "\n")}
+		return message{ID: m.ID, Status: http.StatusBadGateway, Body: []byte("probaci relay: " + err.Error() + "\n")}
 	}
 	u, err := url.ParseRequestURI(m.URI)
 	if err != nil {

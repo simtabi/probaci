@@ -16,12 +16,12 @@
 *.test
 /vendor/
 
-# local-ci run state (recordings, approvals and the Dockerfile are tracked)
-/.local-ci/runs/
-/.local-ci/last
-/.local-ci/passing/
-/.local-ci/locks/
-/.local-ci/hook-state
+# probaci run state (recordings, approvals and the Dockerfile are tracked)
+/.probaci/runs/
+/.probaci/last
+/.probaci/passing/
+/.probaci/locks/
+/.probaci/hook-state
 
 # A page of the documentation, which a personal ignore rule for AGENTS.md also matches
 # on a file system that ignores case

@@ -1,5 +1,5 @@
 // Package app is the operations both the CLI and the MCP server expose. Inputs and
-// outputs are the documented JSON shapes, so `local-ci <cmd> --json` and the MCP
+// outputs are the documented JSON shapes, so `probaci <cmd> --json` and the MCP
 // tool of the same name return identical documents.
 package app
 
@@ -15,20 +15,20 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/doctor"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/explain"
-	"github.com/simtabi/local-ci/src/internal/ghimport"
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/settings"
-	"github.com/simtabi/local-ci/src/internal/store"
-	"github.com/simtabi/local-ci/src/internal/vcs"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/explain"
+	"github.com/simtabi/probaci/src/internal/ghimport"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/vcs"
 )
 
 // UseMachineSettings applies what the settings of this person and machine say about
@@ -105,7 +105,7 @@ type RunInput struct {
 	Jobs            []string           `json:"jobs,omitempty" jsonschema:"run only these jobs (guardrails still run)"`
 	Skip            []string           `json:"-"` // leave these jobs out; the run is partial and cannot be posted
 	ConfigFile      string             `json:"-"` // use this configuration instead of the project's; the run is partial and cannot be posted
-	Detect          bool               `json:"-"` // for a project without .local-ci.yml, run the checks init would write; the run is partial and cannot be posted
+	Detect          bool               `json:"-"` // for a project without .probaci.yml, run the checks init would write; the run is partial and cannot be posted
 	ChangedOnly     bool               `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
 	OnlyFailed      bool               `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
 	Staged          bool               `json:"staged,omitempty" jsonschema:"test the git index instead of the work tree"`
@@ -318,7 +318,7 @@ func chosenConfig(in RunInput) (*config.Config, string, []string, error) {
 		return cfg, root, []string{"--config " + in.ConfigFile}, nil
 	}
 	cfg, root, err := Load(in.Path)
-	if !in.Detect || err == nil || root != "" && exists(filepath.Join(root, config.FileName)) {
+	if !in.Detect || err == nil || root != "" && (exists(filepath.Join(root, config.FileName)) || exists(filepath.Join(root, config.OldFileName))) {
 		return cfg, root, nil, err // a file that is there is used, or its mistake reported
 	}
 	det, err := Detect(DetectInput{Path: in.Path})
@@ -548,7 +548,7 @@ type StatusInput struct {
 	Path string `json:"path,omitempty"`
 }
 
-// StatusOutput summarises the project's local-ci state.
+// StatusOutput summarises the project's probaci state.
 type StatusOutput struct {
 	Root       string   `json:"root"`
 	Configured bool     `json:"configured"`

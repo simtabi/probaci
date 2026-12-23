@@ -32,10 +32,10 @@ type WorkspaceDetector interface {
    })
    ```
 
-   Write machine-readable reports under `$LOCAL_CI_OUT` and set `JUnit`/`SARIF` so failures carry file, line and test names. Use only documented flags of the tool; say in a comment when one is version-dependent. Set `Tool` when the command needs an executable that is not part of the toolchain image, so a missing tool is an environment error instead of a silent pass.
+   Write machine-readable reports under `$PROBACI_OUT` and set `JUnit`/`SARIF` so failures carry file, line and test names. Use only documented flags of the tool; say in a comment when one is version-dependent. Set `Tool` when the command needs an executable that is not part of the toolchain image, so a missing tool is an environment error instead of a silent pass.
 5. Choose an image key and add a digest-pinned default to `config.DefaultImages`.
 6. Add a fixture under `src/testdata/fixtures/<ecosystem>/` and a row in `TestDetectors`. The test fails if a fixture has no row, and asserts how many fixtures it inspected.
-7. Run `local-ci run --tier pre-push` in the repository.
+7. Run `probaci run --tier pre-push` in the repository.
 
 ---
 

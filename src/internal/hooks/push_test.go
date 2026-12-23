@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/hooks"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/hooks"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
-// The installed script must hand git's list of pushed refs to local-ci, and to a
-// hook that was there before it, and stop the push when local-ci refuses.
+// The installed script must hand git's list of pushed refs to probaci, and to a
+// hook that was there before it, and stop the push when probaci refuses.
 func TestPrePushScriptPassesTheRefsOn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // the stand-in below is a shell script
@@ -26,7 +26,7 @@ func TestPrePushScriptPassesTheRefsOn(t *testing.T) {
 	log := filepath.Join(bin, "log")
 	fake := "#!/bin/sh\necho \"$*\" >> " + log + "\n[ \"$1 $2\" = 'hook git' ] && { cat >> " + log + "; exit ${REFUSE:-0}; }\nexit 0\n"
 	earlier := "#!/bin/sh\necho earlier >> " + log + "\ncat >> " + log + "\n"
-	for p, body := range map[string]string{filepath.Join(bin, "local-ci"): fake, filepath.Join(dir, ".git", "hooks", "pre-push"): earlier} {
+	for p, body := range map[string]string{filepath.Join(bin, "probaci"): fake, filepath.Join(dir, ".git", "hooks", "pre-push"): earlier} {
 		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +98,7 @@ func TestOldHooksAreNamed(t *testing.T) {
 		t.Errorf("new hooks are called old: %v", old)
 	}
 	p := filepath.Join(dir, ".git", "hooks", "pre-push")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+hooks.Marker+"\nexec local-ci run --tier pre-push\n"), 0o755); err != nil {
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+hooks.Marker+"\nexec probaci run --tier pre-push\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if old := hooks.Outdated(dir); len(old) != 1 || old[0] != "pre-push" {

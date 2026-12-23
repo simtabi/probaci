@@ -25,13 +25,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
 )
 
-// Rule IDs. Documented in docs/guardrails.md and `local-ci explain guardrails`.
+// Rule IDs. Documented in docs/guardrails.md and `probaci explain guardrails`.
 const (
 	RuleConfigWeakened  = "config-weakened"
 	RuleTestDeleted     = "test-file-deleted"
@@ -110,10 +110,19 @@ func ResolveBase(root string, cfg *config.Config) Base {
 	return b
 }
 
+// configAt reads the configuration committed at rev. A commit from before the program
+// was renamed has it under the old name.
+func configAt(root, rev string) (string, bool) {
+	if raw, ok := gitx.Show(root, rev, config.FileName); ok {
+		return raw, true
+	}
+	return gitx.Show(root, rev, config.OldFileName)
+}
+
 // rulesAt reads the guardrail settings committed at rev, or false if the project
 // had no config there. A config that no longer parses counts as having set nothing.
 func rulesAt(root, rev string) (config.Guardrails, bool) {
-	raw, ok := gitx.Show(root, rev, config.FileName)
+	raw, ok := configAt(root, rev)
 	if !ok {
 		return config.Guardrails{}, false
 	}
@@ -199,7 +208,7 @@ func Check(in Input) (*Result, error) {
 	}
 	for _, f := range files {
 		st := status[f]
-		if strings.HasPrefix(f, ".local-ci/runs/") || f == ".local-ci/last" {
+		if strings.HasPrefix(f, ".probaci/runs/") || f == ".probaci/last" {
 			continue
 		}
 		isTest := IsTestFile(f)
@@ -228,7 +237,7 @@ func Check(in Input) (*Result, error) {
 			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
 			continue
 		}
-		if strings.HasPrefix(f, ".local-ci/recordings/") && st == "M" {
+		if strings.HasPrefix(f, ".probaci/recordings/") && st == "M" {
 			v = append(v, report.Violation{Rule: RuleRecordingEdited, File: f, Message: "a recorded API response was edited; recordings are evidence and must be re-recorded, not changed"})
 			continue
 		}
@@ -692,7 +701,7 @@ func globToRegexp(g string) *regexp.Regexp {
 // GlobMatch is exported for --changed-only path filters.
 func GlobMatch(pattern, name string) bool { return globMatch(pattern, name) }
 
-// ---------- .local-ci.yml semantics ----------
+// ---------- .probaci.yml semantics ----------
 
 func lenient(raw string) *config.Config {
 	var c config.Config
@@ -703,7 +712,7 @@ func lenient(raw string) *config.Config {
 }
 
 func configWeakening(in Input, base, f string) []report.Violation {
-	oldRaw, existed := gitx.Show(in.Root, base, f)
+	oldRaw, existed := configAt(in.Root, base)
 	if !existed {
 		return nil // a new config cannot weaken an older one
 	}

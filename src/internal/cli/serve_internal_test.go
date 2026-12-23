@@ -13,7 +13,7 @@ func TestABrowserOpensOnlyForAPerson(t *testing.T) {
 		{"mac", nil, true, "darwin", true},
 		{"no terminal", nil, false, "darwin", false},
 		{"ci", map[string]string{"CI": "true"}, true, "darwin", false},
-		{"asked not to", map[string]string{"LOCAL_CI_NO_BROWSER": "1"}, true, "windows", false},
+		{"asked not to", map[string]string{"PROBACI_NO_BROWSER": "1"}, true, "windows", false},
 		{"linux, no desktop", nil, true, "linux", false},
 		{"linux", map[string]string{"DISPLAY": ":0"}, true, "linux", true},
 		{"wayland", map[string]string{"WAYLAND_DISPLAY": "w"}, true, "linux", true},

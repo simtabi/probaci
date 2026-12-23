@@ -1,6 +1,6 @@
 // Package web is the `serve` command: pages on this machine that start runs, show
 // them as they go, and open the records of earlier ones. It reads the same config
-// and writes the same records as `local-ci run`.
+// and writes the same records as `probaci run`.
 //
 // A browser can choose a project, a tier and jobs from the project's config. It
 // cannot send a command, a path or a setting.
@@ -17,7 +17,7 @@ import (
 
 // Options configure a Server.
 type Options struct {
-	Projects []string // project roots, each with its own .local-ci.yml
+	Projects []string // project roots, each with its own .probaci.yml
 	ReadOnly bool     // show runs, but start and stop nothing
 	Hosts    []string // more names it is reached by, as a proxy's
 }
@@ -53,7 +53,7 @@ func New(ln net.Listener, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.cookie = "local_ci_session_" + port
+	s.cookie = "probaci_session_" + port
 	if s.assets, err = loadAssets(); err != nil {
 		return nil, err
 	}

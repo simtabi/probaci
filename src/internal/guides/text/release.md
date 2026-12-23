@@ -1,6 +1,6 @@
 # Release
 
-Tag-driven. Pushing a `vX.Y.Z` tag builds local-ci's binaries and publishes them as GitHub release assets, and nowhere else: no Homebrew, Scoop, Winget, image or `go install` path. The Homebrew cask and the multi-arch image push this repository used to configure are frozen; neither was ever published.
+Tag-driven. Pushing a `vX.Y.Z` tag builds probaci's binaries and publishes them as GitHub release assets, and nowhere else: no Homebrew, Scoop, Winget, image or `go install` path. The Homebrew cask and the multi-arch image push this repository used to configure are frozen; neither was ever published.
 
 ## Two tags per release
 
@@ -17,16 +17,16 @@ The shared release workflow creates the alias on the same commit, and leaves an 
 2. Tag and push, for final code only (a pushed tag publishes, and tags are final):
 
    ```bash
-   git -C ~/src/local-ci tag -a vX.Y.Z -m vX.Y.Z && git -C ~/src/local-ci push origin vX.Y.Z
+   git -C ~/src/probaci tag -a vX.Y.Z -m vX.Y.Z && git -C ~/src/probaci push origin vX.Y.Z
    ```
 
 3. To build the release for a tag already on GitHub (a first release of an older tag, or a re-run), request it:
 
    ```bash
-   gh workflow run release.yml --repo simtabi/local-ci -f tag=vX.Y.Z
+   gh workflow run release.yml --repo simtabi/probaci -f tag=vX.Y.Z
    ```
 
-`.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: darwin, linux and windows binaries for amd64 and arm64, linux for 386, armv6 and armv7, windows for 386, and a macOS universal binary, bare and archived, a `.deb`, `.rpm` and `.apk` for each Linux target, an SBOM (SPDX JSON) for each archive, the source as `local-ci_source.tar.gz`, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
+`.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: darwin, linux and windows binaries for amd64 and arm64, linux for 386, armv6 and armv7, windows for 386, and a macOS universal binary, bare and archived, a `.deb`, `.rpm` and `.apk` for each Linux target, an SBOM (SPDX JSON) for each archive, the source as `probaci_source.tar.gz`, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
 
 ## Check a release
 
@@ -43,7 +43,7 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 CodeQL, OSSF Scorecard and the keepalive of the weekly schedules are in `.github/workflows/`, and do nothing until the repository variable `PUBLIC_CHECKS` is `true`. GitHub gives the first two to public repositories only, and turns idle schedules off only there. After making the repository public:
 
 ```sh
-gh variable set PUBLIC_CHECKS --repo simtabi/local-ci --body true
+gh variable set PUBLIC_CHECKS --repo simtabi/probaci --body true
 ```
 
 ## Guards
@@ -52,7 +52,7 @@ gh variable set PUBLIC_CHECKS --repo simtabi/local-ci --body true
 
 The binary and every archive carry the licences of what they contain, in `src/internal/notices/THIRD_PARTY_NOTICES.txt`. After a dependency changes, run `make notices`; a test fails until you do.
 
-`make gosec` runs the security rules on local-ci's own code, and so does CI. What it leaves out, and why, is beside the target in the `Makefile`.
+`make gosec` runs the security rules on probaci's own code, and so does CI. What it leaves out, and why, is beside the target in the `Makefile`.
 
 ---
 
