@@ -34,7 +34,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `uninstall` | remove it again; `--dir`, `--system`, `--dry-run`, `--purge` (your settings and local-ci's own log too) |
 | `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
 | `config init\|edit\|reset\|restore` | [your own settings](../configuration.md#your-own-settings) for this machine, with copies |
-| `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
+| `config migrate [file]` | `.local-ci.yml` from the `probaci.json` of probaci 0.1, a `ci-local.config.json` or a `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: what those tools kept in your home folder or read from variables is not looked at; `--force` |
 | `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |

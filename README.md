@@ -84,7 +84,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 - [Research](docs/research.md) — the facts checked on 2026-11-04 and what they decided
 - [Troubleshooting](docs/troubleshooting.md)
 - [Limitations](docs/limitations.md) — what local-ci cannot do yet, and what it would take
-- [Migration parity](docs/migration-parity.md) — every feature of probaci and FlowForge, and where it is now
+- [Migration parity](docs/migration-parity.md) — every feature of probaci 0.1 and FlowForge, and where it is now
 
 ## Community
 

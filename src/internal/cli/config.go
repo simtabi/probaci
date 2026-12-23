@@ -65,7 +65,7 @@ func cmdConfig(g *globals) *cobra.Command {
 	}
 	var force bool
 	mig := &cobra.Command{
-		Use: "migrate [file]", Short: "Write .local-ci.yml from a probaci.json, ci-local.config.json or flowforge.toml",
+		Use: "migrate [file]", Short: "Write .local-ci.yml from the file of probaci 0.1 (probaci.json), ci-local or FlowForge",
 		Long: `migrate detects the project as init does, applies what the old file says and writes
 .local-ci.yml beside it. The old file is only read. Every setting without an
 equivalent is listed with what to do about it.`,

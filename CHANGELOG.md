@@ -61,7 +61,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has a password.
 - The Windows VM script takes Git from its own release, checked, since Windows Server Core has no winget.
 
-### Added to finish the port of probaci and FlowForge
+### Added to finish the port of probaci 0.1 and FlowForge
 
 - `docs/migration-parity.md` lists every feature of both tools and where it is now.
 - `runner.unpinned_images: refuse` stops a run whose jobs or services use an image without a digest;

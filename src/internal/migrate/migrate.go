@@ -1,5 +1,5 @@
 // Package migrate turns the configuration of the tools local-ci replaced
-// (probaci, its shell predecessor and FlowForge) into a .local-ci.yml. What has
+// (probaci 0.1, its shell predecessor and FlowForge) into a .local-ci.yml. What has
 // no equivalent is listed, never dropped in silence.
 package migrate
 
@@ -258,7 +258,7 @@ func (m *migration) probaci() error {
 		case !slices.Contains([]string{"github", "gitlab", "bitbucket", "gitea", "azure"}, name):
 			m.note(key, "local-ci has no such setting")
 		case field == "enabled":
-			if v == "false" { // probaci never read this, and checked the platform's files
+			if v == "false" { // probaci 0.1 never read this, and checked the platform's files
 				m.note(key, "the platform's CI files are still checked; remove the workflow-lint-"+name+" job to stop that")
 			}
 		case field == "base_url":
