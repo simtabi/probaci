@@ -100,7 +100,7 @@ func Eligible(r *report.Record, sha string, key ed25519.PublicKey) error {
 	case !Postable(r.Tier):
 		return fmt.Errorf("run %s is tier %s; only pre-push or full runs can be posted", r.ID, r.Tier)
 	case r.Selection.Partial:
-		return fmt.Errorf("run %s was partial (--job, --changed-only or --only-failed); run the whole tier", r.ID)
+		return fmt.Errorf("run %s was partial (%s); run the whole tier with the committed configuration", r.ID, narrowedBy(r.Selection))
 	case r.Dirty:
 		return fmt.Errorf("run %s ran with uncommitted changes; commit, then re-run", r.ID)
 	case r.Commit != sha:
@@ -114,6 +114,20 @@ func Eligible(r *report.Record, sha string, key ed25519.PublicKey) error {
 		return fmt.Errorf("run %s was not signed by this machine's key; run the tier here", r.ID)
 	}
 	return nil
+}
+
+// narrowedBy says what made a run partial.
+func narrowedBy(s report.Selection) string {
+	var by []string
+	for _, f := range []struct {
+		on   bool
+		name string
+	}{{len(s.Jobs) > 0, "--job"}, {len(s.Skip) > 0, "--skip"}, {s.ChangedOnly, "--changed-only"}, {s.OnlyFailed, "--only-failed"}} {
+		if f.on {
+			by = append(by, f.name)
+		}
+	}
+	return strings.Join(append(by, s.Relaxed...), ", ")
 }
 
 func short(s string) string {

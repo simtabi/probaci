@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +93,11 @@ func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+	// The job asks for none; the run gives every job a network.
+	opened := &config.Config{Jobs: []config.Job{lint}, Runner: config.Runner{Network: "open"}}
+	if items, _ := plan.Select(opened, plan.Request{Tier: "pre-commit"}); !slices.ContainsFunc(items, func(it plan.Item) bool { return it.Job.Builtin == "egress" }) {
+		t.Error("no check when the run opens the network")
 	}
 	own := config.Job{Name: "mine", Builtin: "egress", Tiers: []string{"full"}}
 	items, _ := plan.Select(&config.Config{Jobs: []config.Job{with(func(j *config.Job) { j.Network = "open" }), own}}, plan.Request{Tier: "pre-commit"})

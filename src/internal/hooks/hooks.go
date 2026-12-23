@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/store"
 )
 
 // Marker identifies a hook file local-ci wrote.
@@ -25,7 +27,7 @@ var Scripts = map[string]string{
 	"pre-commit": "#!/bin/sh\n" + Marker + "\n" +
 		"prev=\"$(dirname \"$0\")/pre-commit.pre-local-ci\"\n" +
 		"[ -x \"$prev\" ] && { \"$prev\" \"$@\" || exit $?; }\n" +
-		"exec local-ci run --tier pre-commit --staged\n",
+		"exec local-ci run . --tier pre-commit --staged --reviewed-only\n",
 	"pre-push": "#!/bin/sh\n" + Marker + "\n" +
 		"prev=\"$(dirname \"$0\")/pre-push.pre-local-ci\"\n" +
 		"# git lists the pushed refs on stdin; the earlier hook may want them too.\n" +
@@ -36,7 +38,7 @@ var Scripts = map[string]string{
 		"printf '%s\\n' \"$refs\" | local-ci hook git pre-push || exit 1\n" +
 		"# A failing pre-push run blocks the push. `git push --no-verify` skips this,\n" +
 		"# and the missing local-ci/pre-push commit status then shows the bypass.\n" +
-		"local-ci run --tier pre-push || exit 1\n" +
+		"local-ci run . --tier pre-push --reviewed-only || exit 1\n" +
 		"local-ci status post --if-configured || true\n",
 }
 
@@ -45,12 +47,12 @@ const Lefthook = `# local-ci:managed
 pre-commit:
   jobs:
     - name: local-ci
-      run: local-ci run --tier pre-commit --staged
+      run: local-ci run . --tier pre-commit --staged --reviewed-only
 pre-push:
   jobs:
     - name: local-ci
       use_stdin: true
-      run: local-ci hook git pre-push && local-ci run --tier pre-push
+      run: local-ci hook git pre-push && local-ci run . --tier pre-push --reviewed-only
 `
 
 // Result describes what changed.
@@ -82,7 +84,7 @@ func Install(root, manager string) (*Result, error) {
 			}
 			return nil, fmt.Errorf("lefthook.yml exists without local-ci; add these jobs to it by hand:\n%s", Lefthook)
 		}
-		if err := os.WriteFile(p, []byte(Lefthook), 0o644); err != nil {
+		if err := store.WriteIn(root, p, []byte(Lefthook), 0o644); err != nil {
 			return nil, err
 		}
 		res.Written = append(res.Written, p)
@@ -125,6 +127,20 @@ func Install(root, manager string) (*Result, error) {
 		res.Written = append(res.Written, p)
 	}
 	return res, nil
+}
+
+// Outdated names the hooks an earlier local-ci installed, which may let through what
+// today's refuse.
+func Outdated(root string) []string {
+	var out []string
+	dir := gitx.HooksPath(root)
+	for name, body := range Scripts {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && strings.Contains(string(b), Marker) && string(b) != body {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Uninstall removes only hooks local-ci wrote, restoring any hook it moved aside.

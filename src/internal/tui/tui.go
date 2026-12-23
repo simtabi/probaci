@@ -16,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 
 	"github.com/simtabi/local-ci/src/internal/app"
@@ -30,6 +31,26 @@ const maxLines = 5000
 // Available reports whether a person is at a terminal that can be drawn on.
 func Available() bool {
 	return os.Getenv("TERM") != "dumb" && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+}
+
+// PlainMarks says whether this terminal may not show characters beyond ASCII.
+func PlainMarks() bool { return plainMarks(os.Getenv, runtime.GOOS) }
+
+// Look is how the screen is drawn; the zero value follows the terminal.
+type Look struct {
+	Theme     string // auto | mono | ascii
+	RefreshHz int
+}
+
+func (l Look) options() []tea.ProgramOption {
+	var out []tea.ProgramOption
+	if l.RefreshHz > 0 {
+		out = append(out, tea.WithFPS(l.RefreshHz))
+	}
+	if l.Theme == "mono" || l.Theme == "ascii" {
+		out = append(out, tea.WithColorProfile(colorprofile.Ascii)) // bold stays, colours go
+	}
+	return out
 }
 
 // plainMarks says whether the terminal may not show characters beyond ASCII.
@@ -62,17 +83,17 @@ func (r Result) summary() string {
 
 // Run runs in on the screen until the person leaves. Leaving during the run
 // cancels it, and waits until its record is written.
-func Run(ctx context.Context, in app.RunInput, project string) (Result, error) {
-	return show(ctx, filepath.Base(project), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
+func Run(ctx context.Context, in app.RunInput, project string, look Look) (Result, error) {
+	return show(ctx, look, filepath.Base(project), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
 		r.Report, r.Code, r.Err = app.Run(ctx, in, send)
 		return r
 	})
 }
 
 // RunMany is Run for several projects, parallel at a time, on one screen.
-func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int) (Result, error) {
+func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int, look Look) (Result, error) {
 	names := app.Labels(paths)
-	return show(ctx, fmt.Sprintf("%d projects", len(paths)), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
+	return show(ctx, look, fmt.Sprintf("%d projects", len(paths)), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
 		r.Many, r.Code = app.RunMany(ctx, paths, in, parallel, func(path string) func(runner.Event) {
 			return func(ev runner.Event) { send(ev.In(names[path])) }
 		})
@@ -80,10 +101,10 @@ func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int)
 	})
 }
 
-func show(ctx context.Context, title, tier string, run func(context.Context, func(runner.Event)) Result) (Result, error) {
+func show(ctx context.Context, look Look, title, tier string, run func(context.Context, func(runner.Event)) Result) (Result, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := tea.NewProgram(model{project: title, tier: tier, cancel: cancel, started: time.Now(), ascii: plainMarks(os.Getenv, runtime.GOOS)}, tea.WithoutSignalHandler())
+	p := tea.NewProgram(model{project: title, tier: tier, cancel: cancel, started: time.Now(), ascii: look.Theme == "ascii" || PlainMarks()}, append(look.options(), tea.WithoutSignalHandler())...)
 	ended := make(chan Result, 1)
 	go func() {
 		r := run(ctx, func(ev runner.Event) { p.Send(ev) })

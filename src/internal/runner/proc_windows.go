@@ -21,3 +21,5 @@ func giveTo(string, int) error { return nil }
 
 // hostUser is empty on Windows: Docker Desktop's Linux VM owns the mapping.
 func hostUser() string { return "" }
+
+func fileGroup(string) string { return "0" }

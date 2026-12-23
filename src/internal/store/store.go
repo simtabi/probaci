@@ -16,6 +16,7 @@ package store
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,24 @@ type Store struct {
 // New returns the store for project root.
 func New(root string) *Store { return &Store{Root: root} }
 
-func (s *Store) base() string { return filepath.Join(s.Root, Dir) }
+// Elsewhere is a folder that holds the runs of every project instead of each project's
+// own .local-ci/, or "". It is this person's setting, read once when local-ci starts.
+var Elsewhere string
+
+func (s *Store) base() string {
+	if Elsewhere == "" {
+		return filepath.Join(s.Root, Dir)
+	}
+	root, err := filepath.Abs(s.Root)
+	if err != nil {
+		root = s.Root
+	}
+	sum := sha256.Sum256([]byte(root)) // two projects can have the same name
+	return filepath.Join(Elsewhere, Slug(filepath.Base(root))+"-"+hex.EncodeToString(sum[:4]))
+}
+
+// RunsDir is the folder with the project's runs.
+func (s *Store) RunsDir() string { return filepath.Join(s.base(), "runs") }
 
 // NewRunID returns a sortable, unique ID: UTC timestamp plus 6 random hex chars.
 func NewRunID() string {
@@ -119,6 +137,34 @@ func WriteFileAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// WriteIn writes a file of the project at root, with its folders. A repository can hold
+// a link that leads out of it, and writing through one is refused.
+func WriteIn(root, path string, data []byte, mode os.FileMode) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	home, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if home, err = filepath.EvalSymlinks(home); err != nil {
+		return err
+	}
+	at := path // the part of path that is there already
+	for _, err := os.Lstat(at); err != nil && at != filepath.Dir(at); _, err = os.Lstat(at) {
+		at = filepath.Dir(at)
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil || real != home && !strings.HasPrefix(real, strings.TrimSuffix(home, string(os.PathSeparator))+string(os.PathSeparator)) {
+		return fmt.Errorf("%s is a link that leads out of the project; nothing was written to it", at)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, mode)
 }
 
 // ReadJSON decodes path into v.

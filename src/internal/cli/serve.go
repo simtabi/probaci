@@ -22,7 +22,8 @@ import (
 func cmdServe(g *globals) *cobra.Command {
 	var addr string
 	var port int
-	var noOpen, readOnly bool
+	var noOpen, readOnly, remote bool
+	var hosts []string
 	c := &cobra.Command{
 		Use:     "serve [path...]",
 		Aliases: []string{"ui"},
@@ -35,6 +36,14 @@ It listens on 127.0.0.1 only, on port 7844 or the next free one. The address it
 prints signs in one browser, once. To use it on another machine, tunnel:
 
   ssh -L 7844:127.0.0.1:7844 <host>
+
+--allow-remote lifts that: --addr can then be any address of this machine. Whoever
+opens the printed address first can start this project's jobs, and what they see and
+send crosses the network unencrypted, so prefer the tunnel or put a proxy with TLS in
+front and name it with --allow-host.
+
+GET /healthz answers "local-ci" to a request that has the health_token of the --json
+document in the header X-Local-CI-Token, and 401 to any other.
 
 A browser opens by itself when a person starts this in a terminal; --no-open or
 LOCAL_CI_NO_BROWSER=1 turns that off. With --json it prints the address as one
@@ -52,7 +61,13 @@ JSON document and then serves.`,
 				addr, chosen = host, true
 			}
 			if !web.Loopback(addr) {
-				return exitcode.New(exitcode.Usage, "--addr %q is not an address of this machine alone; use 127.0.0.1 and an SSH tunnel (see --help)", addr)
+				if !remote {
+					return exitcode.New(exitcode.Usage, "--addr %q can be reached from other machines; use 127.0.0.1 and an SSH tunnel, or --allow-remote to mean it (see --help)", addr)
+				}
+				fmt.Fprintln(c.ErrOrStderr(), "warning: other machines can reach this server, without encryption, and whoever opens its address first can run this project's jobs as you")
+			}
+			if len(hosts) > 0 && !remote {
+				return exitcode.New(exitcode.Usage, "--allow-host needs --allow-remote")
 			}
 			if port < 0 || port > 65535 {
 				return exitcode.New(exitcode.Usage, "the port must be from 0 to 65535")
@@ -65,14 +80,14 @@ JSON document and then serves.`,
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
-			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly})
+			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly, Hosts: hosts})
 			if err != nil {
 				ln.Close()
 				return err
 			}
 			out := c.OutOrStdout()
 			if g.json {
-				b, err := json.Marshal(map[string]any{"url": srv.URL(), "address": ln.Addr().String(), "port": ln.Addr().(*net.TCPAddr).Port, "projects": projects, "read_only": readOnly})
+				b, err := json.Marshal(map[string]any{"url": srv.URL(), "address": ln.Addr().String(), "port": ln.Addr().(*net.TCPAddr).Port, "projects": projects, "read_only": readOnly, "health_token": srv.HealthToken()})
 				if err != nil {
 					return err
 				}
@@ -94,6 +109,8 @@ JSON document and then serves.`,
 	c.Flags().StringVar(&addr, "addr", "127.0.0.1", "address of this machine to listen on, or address:port")
 	c.Flags().IntVar(&port, "port", web.DefaultPort, "port to listen on; a port given here is not replaced when it is taken")
 	c.Flags().BoolVar(&noOpen, "no-open", false, "do not open a browser")
+	c.Flags().BoolVar(&remote, "allow-remote", false, "accept an --addr that other machines can reach (no encryption)")
+	c.Flags().StringArrayVar(&hosts, "allow-host", nil, "with --allow-remote, another name the server is reached by, as a proxy's; repeat for more")
 	c.Flags().BoolVar(&readOnly, "read-only", false, "show runs, but do not start or stop anything")
 	return c
 }

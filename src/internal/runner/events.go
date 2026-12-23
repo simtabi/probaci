@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simtabi/local-ci/src/internal/diag"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/secrets"
 )
@@ -77,6 +78,7 @@ func (m *emitter) sendLocked(ev Event) {
 }
 
 func (m *emitter) finish(r *report.JobResult, mask func(string) string) {
+	diag.Log().Info("job", "name", r.Name, "status", r.Status, "reason", mask(report.Plain(r.Reason)), "ms", r.DurationMS)
 	if m == nil || m.to == nil {
 		return
 	}

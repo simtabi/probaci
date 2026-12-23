@@ -210,10 +210,7 @@ func (m *migration) commands(prefix string) {
 	}
 }
 
-const (
-	noSocket = "local-ci never mounts a container runtime socket"
-	noDotenv = "declare each name under secrets: with from: dotenv and list it on the job that needs it"
-)
+const noDotenv = "declare each name under secrets: with from: dotenv and list it on the job that needs it"
 
 func (m *migration) probaci() error {
 	m.refuse("version", "1", "only version 1 is known; check the result with care")
@@ -238,13 +235,22 @@ func (m *migration) probaci() error {
 	m.cfg.Runner.CPUs = first(m.take("docker.resources.cpus"), m.cfg.Runner.CPUs)
 	m.memory("docker.resources.memory")
 	m.pids("docker.resources.pids_limit")
-	m.refuse("docker.pull", "missing", "an image pinned by digest is pulled once and never changes")
-	m.refuse("docker.network", "", "set network: none, registry or open on each job")
-	m.refuse("docker.allow_socket_mount", "false", noSocket)
+	switch p := m.take("docker.pull"); p {
+	case "always", "missing", "never":
+		m.cfg.Runner.Pull = p
+	case "":
+	default:
+		m.note("docker.pull", "runner.pull can be missing, always or never")
+	}
+	m.refuse("docker.network", "", "set network: none, registry or open on each job, or --network for one run")
+	if m.take("docker.allow_socket_mount") == "true" {
+		m.cfg.Runner.AllowSocket = true
+		m.note("docker.allow_socket_mount", "it is allowed again, but no job has the socket yet; set socket: true on the one that needs it, which can then control this machine")
+	}
 	m.images()
 	m.valuesFile("secrets_file", ".probaci/secrets")
 	m.valuesFile("env_file", ".env")
-	m.refuse("tui.theme", "auto", "the terminal view follows the terminal's colours")
+	m.refuse("tui.theme", "auto", "it is your own setting now, not the project's: tui.theme in the file `local-ci config edit` opens")
 
 	for _, key := range m.keys("platforms.") {
 		name, field, _ := strings.Cut(strings.TrimPrefix(key, "platforms."), ".")
@@ -358,7 +364,7 @@ func (m *migration) images() {
 	case issuer == "":
 		m.note("security.cosign_identity", "cosign needs the issuer as well; set both under runner.image_signer")
 	case !strict:
-		m.note("security.cosign_identity", "it was only reported; runner.image_signer refuses an image that is not signed by it")
+		r.Signer = &config.ImageSigner{Identity: who, Issuer: issuer, Advice: true}
 	default:
 		r.Signer = &config.ImageSigner{Identity: who, Issuer: issuer}
 	}
@@ -465,7 +471,10 @@ func (m *migration) stage(name string, on bool) {
 	case "sast":
 		sast := func(j config.Job) bool { return j.Kind == detect.KindSAST }
 		drop(sast)
-		needs(sast, "write your own rules in .semgrep.yml, then add a sast job; local-ci ships none")
+		needs(sast, "the sast-registry job fetches Semgrep's p/default rules on each run, without telemetry; the old stage used the rules it calls auto, which need it")
+		if on && !slices.ContainsFunc(m.cfg.Jobs, sast) {
+			m.cfg.AddExtra("semgrep-registry")
+		}
 	case "dockerfile-lint":
 		lint := func(j config.Job) bool { return strings.Contains(j.Name, "hadolint:") && !imported(j) }
 		drop(lint)
@@ -473,7 +482,9 @@ func (m *migration) stage(name string, on bool) {
 	case "container-scan":
 		scan := func(j config.Job) bool { return j.Kind == detect.KindImageScan }
 		drop(scan)
-		needs(scan, "local-ci scans where there is a Dockerfile; add a job that runs `trivy fs .`")
+		if on && !slices.ContainsFunc(m.cfg.Jobs, scan) {
+			m.cfg.AddExtra("fs-scan")
+		}
 	case "workflow-run":
 		drop(imported)
 		needs(imported, "no GitHub workflow has a job local-ci can run")
@@ -568,12 +579,21 @@ func (m *migration) flowforge() error {
 	if !slices.Contains([]string{"", "standard", "hardened"}, profile) {
 		m.note("profile", "local-ci has no such profile; set network: and isolation: yourself")
 	}
-	m.refuse("vcs_type", "github", "local-ci detects the version-control system")
-	m.refuse("sandbox", "runc", "local-ci uses the container runtime's own default; choose gVisor or Kata there")
+	const personal = "it is your own setting now, not the project's: "
+	m.refuse("vcs_type", "github", personal+"vcs in the file `local-ci config edit` opens")
+	switch s := m.take("sandbox"); s {
+	case "", "runc":
+	case "gvisor":
+		r.OCIRuntime = "runsc"
+	case "kata":
+		r.OCIRuntime = "kata-runtime"
+	default:
+		r.OCIRuntime = s
+	}
 	m.pids("pids_limit")
-	m.refuse("state_dir", ".flowforge", "runs are kept in .local-ci/runs")
-	m.refuse("workspace", "", "pass the project's path to the command")
-	m.refuse("refresh_hz", "10", "the terminal view updates when something happens")
+	m.refuse("state_dir", ".flowforge", personal+"state_dir, or LOCAL_CI_STATE_DIR")
+	m.refuse("workspace", "", "pass the project's path to the command, or set LOCAL_CI_PROJECTS")
+	m.refuse("refresh_hz", "10", personal+"tui.refresh_hz")
 	m.refuse("json_output", "false", "pass --json")
 	return nil
 }

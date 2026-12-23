@@ -42,7 +42,7 @@ func TestPrePushScriptPassesTheRefsOn(t *testing.T) {
 		t.Errorf("the push went through: %s", out)
 	}
 	b, _ := os.ReadFile(log)
-	if strings.Contains(string(b), "run --tier") {
+	if strings.Contains(string(b), "run . --tier") {
 		t.Errorf("the tier ran for a push that was already refused:\n%s", b)
 	}
 	t.Setenv("REFUSE", "0")
@@ -53,7 +53,7 @@ func TestPrePushScriptPassesTheRefsOn(t *testing.T) {
 	if n := strings.Count(string(b), "refs/heads/main "+head); n != 4 {
 		t.Errorf("want the refs seen 4 times (two pushes, two readers), got %d:\n%s", n, b)
 	}
-	if !strings.Contains(string(b), "run --tier pre-push") {
+	if !strings.Contains(string(b), "run . --tier pre-push --reviewed-only") {
 		t.Errorf("the tier did not run:\n%s", b)
 	}
 }
@@ -86,4 +86,22 @@ func TestCheckPush(t *testing.T) {
 	testutil.Write(t, dir, map[string]string{"a": "3"})
 	check(ref(head), false)
 	check(ref(zero), true) // a deletion pushes no code, whatever the tree holds
+}
+
+func TestOldHooksAreNamed(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"a": "1"})
+	if _, err := hooks.Install(dir, "git"); err != nil {
+		t.Fatal(err)
+	}
+	if old := hooks.Outdated(dir); len(old) != 0 {
+		t.Errorf("new hooks are called old: %v", old)
+	}
+	p := filepath.Join(dir, ".git", "hooks", "pre-push")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+hooks.Marker+"\nexec local-ci run --tier pre-push\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if old := hooks.Outdated(dir); len(old) != 1 || old[0] != "pre-push" {
+		t.Errorf("got %v", old)
+	}
 }

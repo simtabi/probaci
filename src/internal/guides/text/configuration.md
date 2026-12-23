@@ -1,0 +1,191 @@
+# Configuration
+
+`.local-ci.yml` at the project root, schema version 1. `local-ci init` generates it; every field can be edited. Editors validate it through the `yaml-language-server` comment `init` writes, against [`docs/schema/local-ci.schema.json`](schema/local-ci.schema.json).
+
+## Top level
+
+| Field | Default | Meaning |
+|---|---|---|
+| `version` | required, `1` | schema version |
+| `project` | directory name | name in records and statuses |
+| `runner` | see below | isolation defaults |
+| `tiers` | 30s / 10m / 2h | wall-clock budget per tier |
+| `images` | from detection | image keys to references pinned by digest |
+| `jobs` | required | the checks |
+| `services` | from detection | backing containers for integration tests |
+| `secrets` | none | where each secret comes from |
+| `guardrails` | see below | anti-weakening rules |
+| `coverage` | none | threshold for the `coverage` builtin |
+| `ai` | offline | paid-API protection |
+| `vms` | none | VM targets |
+| `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
+| `remote` | see below | the trimmed GitHub workflow |
+
+## `runner`
+
+| Field | Default | Values |
+|---|---|---|
+| `isolation` | `container` | `container`, `host`, `vm` |
+| `runtime` | `auto` | `auto` (docker, then podman, then nerdctl), `docker`, `podman`, `nerdctl` |
+| `cpus`, `memory` | `2`, `4g` | per container |
+| `timeout` | `15m` | default per job |
+| `parallel` | `2` | concurrent jobs |
+| `pids` | 1024 | processes in one container, 16 to 65536 |
+| `registry_mirror` | none | a host, with an optional path, that Docker Hub's images are pulled from, such as `mirror.example/hub`. An image that names its own registry (`ghcr.io/…`) stays there |
+| `unpinned_images` | `warn` | `warn`: `doctor` lists images without a digest; `refuse`: a job or service with one is a config error (exit 3) |
+| `allow_unpinned` | none | images that need no digest and no signature, as `name`, `name:tag`, or a folder such as `ghcr.io/acme` |
+| `image_signer` | none | `{identity, issuer}`: every image must carry a [cosign](https://docs.sigstore.dev/cosign/) signature by that identity, checked once per run before anything of it starts. It needs `cosign` and a digest on every image that `allow_unpinned` does not list; anything else is exit 4 |
+| `image_signer.advice` | `false` | `true`: an image that is unsigned or signed by someone else is a warning, and the run goes on |
+| `pull` | the runtime's own | when images are pulled: `missing`, `always`, `never` |
+| `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote; `checkout`: jobs work in your checkout itself, and what they write stays there |
+| `profile` | `standard` | `hardened`: no job has a network, whatever its own `network` says; installs still reach the registries |
+| `allow_network` | `false` | under `hardened`, keep each job's own `network` |
+| `oci_runtime` | none | what starts the containers: `runsc` for gVisor, `kata-runtime` for Kata ([Sandbox](sandbox.md#gvisor-and-kata)) |
+| `apparmor` | the runtime's own | an AppArmor profile by name, such as `docker-default` |
+| `tmp_noexec` | `false` | nothing in `/tmp` can be started. Compilers and test runners often do that |
+| `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
+| `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
+| `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
+
+## `jobs[]`
+
+| Field | Meaning |
+|---|---|
+| `name` | unique; used by `--job`, `explain`, `failures` |
+| `kind` | `format`, `lint`, `typecheck`, `secrets`, `test`, `integration`, `build`, `audit`, `license`, `image-scan`, `sbom`, `coverage`, `guardrail`, `e2e`, `perf`, `migration`, `eval`, `golden`, `install`, `sast`, `custom` |
+| `tiers` | any of `pre-commit`, `pre-push`, `full` |
+| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`) |
+| `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
+| `install` | dependency install, run once per package per run with registry network; in a VM, before the job's script each time |
+| `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
+| `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
+| `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
+| `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
+| `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
+| `timeout` | duration, e.g. `90s` |
+| `retries` | 0 or 1; a pass on retry is reported as flaky |
+| `secrets` | names declared under `secrets` |
+| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`) |
+| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs) |
+| `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
+| `tool` | executable that must exist; missing is an environment error, never a skip |
+| `socket` | mount the container runtime's socket; needs `runner.allow_socket_mount` ([Sandbox](sandbox.md#jobs-that-need-containers)) |
+| `env`, `explain` | extra variables; a note shown by `explain` |
+
+### Checks that are off until you ask
+
+`local-ci init --with <name>` adds these to a new `.local-ci.yml`:
+
+| Name | Job | Does | Why it is not on by itself |
+|---|---|---|---|
+| `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with local-ci |
+| `fs-scan` | `fs-scan`, tiers pre-push and full | trivy on the project's files: vulnerable packages and misconfiguration, without a Dockerfile | the audit jobs read the same lockfiles |
+| `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
+
+## `secrets`
+
+```yaml
+secrets:
+  STRIPE_TEST_KEY: {from: env}                                  # an environment variable of the same name
+  DB_URL:          {from: dotenv, ref: DATABASE_URL, file: .env}
+  NPM_TOKEN:       {from: keychain, ref: npm-token}             # security find-generic-password -s npm-token -w
+  OPENAI_KEY:      {from: 1password, ref: op://CI/OpenAI/key}   # op read
+  SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
+```
+
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not. With a `dotenv` secret, the other values of that file are masked as well when their name or shape is that of a credential. A short or plain word under such a name is masked only where it stands alone, and `true`, short numbers, names, paths and addresses without a password stay readable. Declare a value to have it masked everywhere.
+
+## `guardrails`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `protected` | always includes the defaults (`.local-ci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
+| `approvals_file` | `.local-ci/approvals.yml` | human approvals |
+| `agent_identities` | none | git author names/emails whose commits cannot approve |
+| `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
+| `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
+| `require_signed_approvals` | `false` | approvals must be in a signed commit |
+| `extra_skip_markers`, `extra_lint_disables` | none | project-specific markers |
+
+## `coverage`
+
+`{min: 80, report: coverage.out, format: go}`; formats `go`, `lcov`, `cobertura`. When several jobs write the report, the lowest figure counts. A report that came with the project does not count: a job of this run must write it, and the same holds for `junit`, `sarif` and golden outputs.
+
+## `ai`
+
+See [AI and paid APIs](ai.md). `mode` (`offline`, `local`, `live`), `egress` (`fail`, `block`, `warn`), `paid_hosts`, `recordings`, `record`, `local_model`, `eval`, `goldens`.
+
+## `vms`
+
+```yaml
+vms:
+  win11: {provider: parallels, name: "Windows 11 CI", snapshot: "{a1b2c3d4-...}", os: windows, ssh: ci@10.211.55.5}
+  linux: {provider: vmware, name: /vms/ubuntu.vmx, snapshot: clean, os: linux}
+  box:   {provider: vagrant, name: default, snapshot: clean, os: linux, dir: vm}
+```
+
+## `remote`
+
+`status_context` (default `local-ci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
+
+## <a name="your-own-settings"></a>Your own settings
+
+What is checked belongs to the project, in `.local-ci.yml`. How fast it runs on your machine, and with which programs, is yours. `local-ci config init` writes a file for that in which every line is a comment; `config edit`, `config reset` and `config restore` change it and keep copies.
+
+| Setting | Values |
+|---|---|
+| `runtime` | `auto`, `docker`, `podman`, `nerdctl` |
+| `oci_runtime` | `runsc`, `kata-runtime`, or another your runtime has |
+| `pull` | `missing`, `always`, `never` |
+| `cpus`, `memory`, `parallel` | as under `runner` |
+| `state_dir` | a full path that keeps runs there instead of in each project's `.local-ci/` |
+| `vcs` | `git`, `hg`, `svn`, `fossil`, `bzr`, `sl`, `p4`, `cvs`: look for this one only |
+| `banner` | `false` leaves out the banner of the bare command |
+| `tui.theme`, `tui.refresh_hz` | `auto`, `mono` or `ascii`; 1 to 60 redraws a second |
+
+Later wins:
+
+1. the file for every user: `/etc/local-ci/config.yml`, `/Library/Application Support/local-ci/config.yml` on macOS, `%ProgramData%\local-ci\config.yml` on Windows;
+2. your file, whose path `local-ci config init` prints;
+3. the project's `.local-ci.yml`;
+4. the lines of the project's `.env` that begin with `LOCAL_CI_`;
+5. the environment;
+6. a flag.
+
+## Environment variables
+
+These set the same as your own settings. A run that uses them is an ordinary run.
+
+| Variable | Sets |
+|---|---|
+| `LOCAL_CI_RUNTIME`, `LOCAL_CI_PULL`, `LOCAL_CI_CPUS`, `LOCAL_CI_MEMORY`, `LOCAL_CI_PARALLEL` | the setting of that name |
+| `LOCAL_CI_OCI_RUNTIME` | `oci_runtime`. If the project names another one, the run is partial, as with `LOCAL_CI_PULL` and `pull` |
+| `LOCAL_CI_STATE_DIR` | `state_dir`; not read from a project's `.env` |
+
+These change what the reviewed configuration says. **A run that uses one is partial**: it says which, never counts as the last passing run, and cannot be posted as a commit status. The git and agent hooks refuse such a run (`run --reviewed-only`), so a push needs the run the file asks for.
+
+| Variable | Flag of `run` | Does |
+|---|---|---|
+| `LOCAL_CI_NO_CONTAINER=true` | `--no-container` | runs every job on this machine |
+| `LOCAL_CI_PROFILE` | `--profile` | `standard` or `hardened` |
+| `LOCAL_CI_NETWORK` | `--network` | `none`, `registry` or `open` for every job |
+| `LOCAL_CI_ALLOW_NETWORK=true` | `--allow-network` | keeps each job's network under `hardened` |
+| `LOCAL_CI_TIMEOUT` | | the timeout of jobs without their own |
+| `LOCAL_CI_VERIFY_IMAGES` | | `off` skips `image_signer` and `unpinned_images: refuse`; `on` makes a bad signature stop the run, and leaves it a full one |
+
+Guardrails, coverage and spending limits are in the reviewed file only. `init --env-example` lists the variables, as comments, in `.env.example`.
+
+These say where local-ci looks or writes:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `LOCAL_CI_PROJECTS` | none | the projects of a `run` without a path, separated as in `PATH` |
+| `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | holds `local-ci-projects`, one dependency cache per project; installs hold its lock |
+| `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key and your own settings live |
+| `LOCAL_CI_PACKER_DIR` | `share/local-ci/packer` beside the binary, else `vm/packer` | the Packer templates `local-ci vm build` uses |
+| `LOCAL_CI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside local-ci's own image (see [Installation](installation.md)) |
+
+---
+
+[← Docs index](../README.md#documentation)

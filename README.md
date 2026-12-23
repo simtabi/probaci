@@ -11,7 +11,7 @@ Works on macOS (Apple Silicon and Intel), Linux and Windows, with Docker, OrbSta
 
 ## Install
 
-Download the binary for your platform from the [GitHub release](https://github.com/simtabi/local-ci/releases) once one is published, and check it against that release's `checksums.txt`; there is no package-manager or `go install` channel. Or build from source, which needs Go (the version `src/go.mod` names), `git` and `make`:
+Download the binary for your platform from the [GitHub release](https://github.com/simtabi/local-ci/releases) once one is published, and check it against that release's `checksums.txt`; there is no package-manager or `go install` channel. `src/scripts/install.sh` and `install.ps1` do both. Or build from source, which needs Go (the version `src/go.mod` names), `git` and `make`:
 
 ```sh
 git clone https://github.com/simtabi/local-ci ~/src/local-ci
@@ -42,7 +42,7 @@ local-ci run --tier pre-push       # < 10 min: tests, services, build, audit, SB
 local-ci failures                  # what failed last time, without re-running
 ```
 
-For agents: every command takes `--json`, never prompts, and exits with a stable code (0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout, 7 cancelled, 70 internal; see [Commands and exit codes](docs/tools/commands.md)). The loop is run, read, fix, re-run what failed:
+For agents: every command takes `--json`, never prompts unless you ask it to, and exits with a stable code (0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout, 7 cancelled, 70 internal; see [Commands and exit codes](docs/tools/commands.md)). The loop is run, read, fix, re-run what failed:
 
 ```sh
 local-ci run --tier pre-push --json      # compact report: job, file, line, rule, message, next command
@@ -61,7 +61,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 
 - [Installation](docs/installation.md) — build from source, the image, the devcontainer
 - [Getting started](docs/getting-started.md) — two-minute starts for humans and for agents
-- [Configuration](docs/configuration.md) — every `.local-ci.yml` field
+- [Configuration](docs/configuration.md) — every `.local-ci.yml` field, your own settings, and environment variables
 - [Architecture](docs/architecture.md) — detectors, runners, reporters, and why local-ci translates workflows instead of calling act
 - [Agents](docs/agents.md) — JSON contract, MCP server, agent docs and hooks
 - [Guardrails](docs/guardrails.md) — what counts as weakening a check, and human approvals
@@ -74,6 +74,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/l
 - [Commands and exit codes](docs/tools/commands.md) — every command, flag and exit code
 - [Web UI](docs/tools/web-ui.md) — start runs in a browser, watch them, read earlier ones
 - [JSON and MCP schemas](docs/tools/schemas.md) — the published schemas in `docs/schema/`
+- [Go and Python](docs/tools/api.md) — run the checks from your own program
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates

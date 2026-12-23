@@ -25,7 +25,7 @@
     "exit_name": {"type": "string"},
     "selection": {
       "type": "object", "required": ["partial"],
-      "properties": {"jobs": {"type": "array", "items": {"type": "string"}}, "changed_only": {"type": "boolean"}, "only_failed": {"type": "boolean"}, "staged_only": {"type": "boolean"}, "committed": {"type": "string"}, "partial": {"type": "boolean"}, "changed_files": {"type": "array", "items": {"type": "string"}}}
+      "properties": {"jobs": {"type": "array", "items": {"type": "string"}}, "skip": {"type": "array", "items": {"type": "string"}}, "relaxed": {"type": "array", "items": {"type": "string"}, "description": "What changed the reviewed configuration for this run."}, "changed_only": {"type": "boolean"}, "only_failed": {"type": "boolean"}, "staged_only": {"type": "boolean"}, "committed": {"type": "string"}, "partial": {"type": "boolean"}, "changed_files": {"type": "array", "items": {"type": "string"}}}
     },
     "host": {"type": "object", "properties": {"os": {"type": "string"}, "arch": {"type": "string"}, "runtime": {"type": "string"}}},
     "images": {"type": "object", "additionalProperties": {"type": "string"}},

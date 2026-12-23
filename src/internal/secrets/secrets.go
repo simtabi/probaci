@@ -114,7 +114,7 @@ func (r *Resolver) MaskBeside(m *Masker, names []string) error {
 			continue
 		}
 		read[r.dotenvPath(def)] = true
-		err := eachDotenv(r.dotenvPath(def), func(k, v string) bool {
+		err := EachDotenv(r.dotenvPath(def), func(k, v string) bool {
 			for _, form := range dotenvForms(v) {
 				maskNeighbour(m, k, form)
 			}
@@ -205,7 +205,7 @@ func (r *Resolver) dotenvPath(def config.Secret) string {
 
 func readDotenv(path, key string) (string, error) {
 	val, found := "", false
-	err := eachDotenv(path, func(k, v string) bool {
+	err := EachDotenv(path, func(k, v string) bool {
 		if k == key {
 			val, found = v, true
 		}
@@ -220,8 +220,8 @@ func readDotenv(path, key string) (string, error) {
 	return val, nil
 }
 
-// eachDotenv calls do with each name and value in the file until it returns false.
-func eachDotenv(path string, do func(k, v string) bool) error {
+// EachDotenv calls do with each name and value in the file until it returns false.
+func EachDotenv(path string, do func(k, v string) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -403,6 +403,7 @@ var (
 	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY( BLOCK)?-----`)
 	keyRun   = regexp.MustCompile(`[A-Za-z0-9+/=]{40,}`)
 	keyLast  = regexp.MustCompile(`^[A-Za-z0-9+/=]+\W*$`)
+	keyShort = regexp.MustCompile(`[A-Za-z0-9+/=]{24,}\W*$`)
 	keyWord  = regexp.MustCompile(`[A-Za-z0-9+/=]{16,}`)
 	keyField = regexp.MustCompile(`\b(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): `)
 )
@@ -414,6 +415,8 @@ type keyState struct {
 	open   bool
 	others int // lines without a part of the key since the last one with
 	at     int // where the key's text starts in a line; -1 until there was one
+	last   string
+	lastAt int // the last short line that may be a part, and where it started
 }
 
 // maxOthers is how many of those end the search for the rest of the key.
@@ -440,6 +443,8 @@ func (k *keyState) hides(text string) bool {
 	case keyField.MatchString(text):
 		k.others = 0
 		return true
+	case k.follows(text):
+		return true
 	case run != nil || looksEncoded(text):
 		// Perhaps a short line of the key, perhaps a path or a test's name. It is hidden,
 		// but it does not keep the search going, or one stray header could hide a whole log.
@@ -454,6 +459,28 @@ func (k *keyState) hides(text string) bool {
 		k.open = k.others < maxOthers
 	}
 	return false
+}
+
+// follows reports whether text ends in what may be a short line of the key: letters of
+// both cases, with or without a digit. A second one at the same place and as long, but
+// not the same, is taken for the key's and keeps the search going.
+func (k *keyState) follows(text string) bool {
+	at := keyShort.FindStringIndex(text)
+	if at == nil {
+		return false
+	}
+	part := text[at[0]:]
+	if strings.ToLower(part) == part || strings.ToUpper(part) == part {
+		return false
+	}
+	if at[0] == k.lastAt && len(part) == len(k.last) && part != k.last && !pathLike(part) {
+		k.at, k.others = at[0], 0
+	} else {
+		k.others++
+		k.open = k.others < maxOthers
+	}
+	k.last, k.lastAt = part, at[0]
+	return true
 }
 
 // pathLike reports whether s has far more slashes than base64, where one character in

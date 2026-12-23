@@ -95,6 +95,8 @@ func toRoot(dir string) string {
 func quotedSecret(script string) bool {
 	var quote byte
 	var docs []heredoc
+	var inside []int  // open "$(...)": how many ( are open in each
+	backtick := false // in a `...` that began inside double quotes
 	for i := 0; i < len(script); i++ {
 		c := script[i]
 		switch {
@@ -111,6 +113,36 @@ func quotedSecret(script string) bool {
 				i = len(script) - len(rest) - 1
 			}
 			docs = nil
+		case quote == '"' && strings.HasPrefix(script[i:], "$(") && !strings.HasPrefix(script[i:], "$(("):
+			inside, quote = append(inside, 0), 0 // quotes begin anew
+			i++
+		case quote == 0 && strings.HasPrefix(script[i:], "((") && arithmeticRe.MatchString(script[i:]):
+			i += len(arithmeticRe.FindString(script[i:])) - 1 // where << shifts
+		case quote == '"' && c == '`' && !backtick:
+			backtick, quote = true, 0
+		case quote == 0 && c == '`' && backtick:
+			backtick, quote = false, '"'
+		case quote == 0 && strings.HasPrefix(script[i:], "$'"): // where \' does not end it
+			end := ansiRe.FindString(script[i:])
+			if secretRe.MatchString(end) {
+				return true
+			}
+			i += max(len(end), 1) - 1
+		case quote == 0 && len(inside) > 0 && caseRe.MatchString(script[i:]) && (i == 0 || strings.ContainsRune(" \t\n;(", rune(script[i-1]))):
+			// Its patterns end in a ) that has no (. What follows esac is read as usual.
+			end := caseRe.FindString(script[i:])
+			if quotedSecret(casePatternRe.ReplaceAllString(end[len("case"):], "$1")) {
+				return true
+			}
+			i += len(end) - 1
+		case quote == 0 && len(inside) > 0 && c == '(':
+			inside[len(inside)-1]++
+		case quote == 0 && len(inside) > 0 && c == ')':
+			if n := len(inside) - 1; inside[n] > 0 {
+				inside[n]--
+			} else {
+				inside, quote = inside[:n], '"'
+			}
 		case quote == 0 && strings.HasPrefix(script[i:], "<<<"):
 			i += 2
 		case quote == 0 && c == '<':
@@ -139,7 +171,16 @@ type heredoc struct {
 	quoted bool
 }
 
-var heredocRe = regexp.MustCompile(`^<<-?[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[A-Za-z0-9_]+)`)
+var heredocRe = regexp.MustCompile(`^<<-?[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[A-Za-z0-9_][A-Za-z0-9_.+-]*)`)
+
+// arithmeticRe is ((...)) without a quote in it, ansiRe a $'...', caseRe a whole case,
+// and casePatternRe the end of one of its patterns.
+var (
+	arithmeticRe  = regexp.MustCompile(`^\(\([^'"]*?\)\)`)
+	ansiRe        = regexp.MustCompile(`^\$'(?:[^'\\]|\\.)*'?`)
+	caseRe        = regexp.MustCompile(`(?s)^case\s.*?\sesac\b`)
+	casePatternRe = regexp.MustCompile(`((?:\sin|;;)\s*[^()'"\s]+)\)`)
+)
 
 // split cuts s after the line that ends the heredoc.
 func (h heredoc) split(s string) (body, rest string) {

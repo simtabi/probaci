@@ -33,6 +33,7 @@
         "retries": {"type": "integer", "minimum": 0, "maximum": 1, "description": "A failed job is retried at most once; a pass on retry is reported as flaky."},
         "secrets": {"$ref": "#/$defs/stringList"},
         "services": {"$ref": "#/$defs/stringList"},
+        "socket": {"type": "boolean", "description": "Mount the container runtime's socket. The job then controls this machine; runner.allow_socket_mount must be on."},
         "network": {"enum": ["none", "registry", "open"], "description": "none (default for checks), registry (allowlist proxy), open (requires approval)."},
         "vm": {"type": "string"},
         "platform": {"type": "string", "pattern": "^(linux|windows|darwin)/(amd64|arm64|arm/v7|386|riscv64|ppc64le|s390x)$"},
@@ -57,15 +58,24 @@
         "registry_allowlist": {"$ref": "#/$defs/stringList"},
         "parallel": {"type": "integer", "minimum": 1, "maximum": 64},
         "platform": {"type": "string"},
-        "workspace": {"enum": ["isolated", "shared"]},
+        "workspace": {"enum": ["isolated", "shared", "checkout"], "description": "isolated: each job has its own copy of the project. shared: one copy for all. checkout: jobs work in the project folder itself; such a run is partial."},
         "pids": {"type": "integer", "minimum": 16, "maximum": 65536},
         "registry_mirror": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*$"},
         "unpinned_images": {"enum": ["warn", "refuse"]},
         "allow_unpinned": {"$ref": "#/$defs/stringList"},
         "image_signer": {
           "type": "object", "additionalProperties": false, "required": ["identity", "issuer"],
-          "properties": {"identity": {"type": "string", "minLength": 1}, "issuer": {"type": "string", "minLength": 1}}
-        }
+          "properties": {"identity": {"type": "string", "minLength": 1}, "issuer": {"type": "string", "minLength": 1}, "advice": {"type": "boolean", "description": "Report a bad signature as a warning and use the image all the same."}}
+        },
+        "pull": {"enum": ["missing", "always", "never"], "description": "When a job's image is pulled."},
+        "oci_runtime": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "description": "What starts the containers, by the name the container runtime knows it: runsc for gVisor, kata-runtime for Kata."},
+        "profile": {"enum": ["standard", "hardened"], "description": "hardened: no job has a network unless allow_network is set, and Docker's AppArmor profile is named."},
+        "allow_network": {"type": "boolean", "description": "Keep each job's own network under the hardened profile."},
+        "apparmor": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "description": "The AppArmor profile of every job's container."},
+        "tmp_noexec": {"type": "boolean", "description": "Nothing in /tmp can be executed."},
+        "max_timeout": {"$ref": "#/$defs/duration", "description": "No job runs longer than this, whatever its own timeout."},
+        "clean_leftovers": {"type": "boolean", "description": "Before a run, remove the containers that this user's killed runs left."},
+        "allow_socket_mount": {"type": "boolean", "description": "Let a job with socket: true use the container runtime. Such a job controls this machine."}
       }
     },
     "tiers": {

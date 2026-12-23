@@ -57,7 +57,16 @@ type Config struct {
 	Remote     Remote             `yaml:"remote,omitempty" json:"remote"`
 
 	aiDeclared bool
+	given      map[string]bool // the runner settings the file has
+	frozen     string          // the hash before this machine's settings were applied
 }
+
+// RunnerGives reports whether the file sets this key of runner, and does not leave it
+// to its default.
+func (c *Config) RunnerGives(key string) bool { return c.given[key] }
+
+// Freeze keeps the hash of the configuration as it is now, for records and statuses.
+func (c *Config) Freeze() { c.frozen = c.Hash() }
 
 // AIDeclared reports whether the file has an ai: section. The replay server, and
 // the base-URL variables that point SDKs at it, exist only for such projects.
@@ -75,7 +84,7 @@ type Runner struct {
 	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist,omitempty"`
 	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
-	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared
+	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared | checkout
 	PIDs      int      `yaml:"pids,omitempty" json:"pids,omitempty"`           // processes per container
 	// Mirror is a registry, with an optional path, that Docker Hub's images come from.
 	Mirror string `yaml:"registry_mirror,omitempty" json:"registry_mirror,omitempty"`
@@ -83,12 +92,25 @@ type Runner struct {
 	Unpinned      string       `yaml:"unpinned_images,omitempty" json:"unpinned_images,omitempty"`
 	AllowUnpinned []string     `yaml:"allow_unpinned,omitempty" json:"allow_unpinned,omitempty"` // names or name:tag
 	Signer        *ImageSigner `yaml:"image_signer,omitempty" json:"image_signer,omitempty"`
+	Pull          string       `yaml:"pull,omitempty" json:"pull,omitempty"`               // missing | always | never
+	OCIRuntime    string       `yaml:"oci_runtime,omitempty" json:"oci_runtime,omitempty"` // what starts the containers: runsc (gVisor), kata-runtime
+	Profile       string       `yaml:"profile,omitempty" json:"profile,omitempty"`         // standard | hardened
+	AllowNetwork  bool         `yaml:"allow_network,omitempty" json:"allow_network,omitempty"`
+	AppArmor      string       `yaml:"apparmor,omitempty" json:"apparmor,omitempty"` // a profile by name
+	TmpNoExec     bool         `yaml:"tmp_noexec,omitempty" json:"tmp_noexec,omitempty"`
+	MaxTimeout    string       `yaml:"max_timeout,omitempty" json:"max_timeout,omitempty"` // no job runs longer, whatever its own timeout
+	Clean         bool         `yaml:"clean_leftovers,omitempty" json:"clean_leftovers,omitempty"`
+	AllowSocket   bool         `yaml:"allow_socket_mount,omitempty" json:"allow_socket_mount,omitempty"`
+
+	// Network stands in for every job's own, for one run. No file sets it.
+	Network string `yaml:"-" json:"-"`
 }
 
 // ImageSigner is who must have signed every image a run uses, as cosign checks it.
 type ImageSigner struct {
 	Identity string `yaml:"identity" json:"identity"`
 	Issuer   string `yaml:"issuer" json:"issuer"`
+	Advice   bool   `yaml:"advice,omitempty" json:"advice,omitempty"` // a bad signature is a warning
 }
 
 // Tier holds a tier's wall-clock budget.
@@ -122,6 +144,7 @@ type Job struct {
 	Tool       string            `yaml:"tool,omitempty" json:"tool,omitempty"`
 	Env        map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Explain    string            `yaml:"explain,omitempty" json:"explain,omitempty"`
+	Socket     bool              `yaml:"socket,omitempty" json:"socket,omitempty"` // the container runtime's socket, when runner.allow_socket_mount is on
 }
 
 // Service is a backing container started for integration tests.
@@ -252,6 +275,11 @@ func Parse(raw []byte, name string) (*Config, error) {
 	}
 	if m, ok := doc.(map[string]any); ok {
 		_, c.aiDeclared = m["ai"]
+		runner, _ := m["runner"].(map[string]any)
+		c.given = map[string]bool{}
+		for k := range runner {
+			c.given[k] = true
+		}
 	}
 	c.ApplyDefaults()
 	return &c, nil
@@ -357,6 +385,9 @@ func (c *Config) check() error {
 		seen[j.Name] = true
 		if (j.Run == "") == (j.Builtin == "") {
 			return fmt.Errorf("job %q: exactly one of run or builtin is required", j.Name)
+		}
+		if j.Socket && !c.Runner.AllowSocket {
+			return fmt.Errorf("job %q: socket gives a job control of this machine and needs runner.allow_socket_mount: true", j.Name)
 		}
 		if j.Retries > 1 {
 			return fmt.Errorf("job %q: retries is at most 1 (a flaky test is retried once and always reported)", j.Name)
@@ -582,6 +613,9 @@ func mergeUnique(a, b []string) []string {
 // Hash is the sha256 of the effective config's canonical JSON. It goes into every
 // run record and commit status, so a reviewer can tell two runs used the same rules.
 func (c *Config) Hash() string {
+	if c.frozen != "" {
+		return c.frozen
+	}
 	b, _ := json.Marshal(c)
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -595,9 +629,24 @@ func (c *Config) JobTimeout(j Job) time.Duration {
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
-		return 15 * time.Minute
+		d = 15 * time.Minute
+	}
+	if most, err := time.ParseDuration(c.Runner.MaxTimeout); err == nil && most < d {
+		return most
 	}
 	return d
+}
+
+// JobNetwork is the network a job gets: none | registry | open. The hardened profile
+// closes it for every job unless allow_network is set.
+func (c *Config) JobNetwork(j Job) string {
+	switch {
+	case c.Runner.Network != "":
+		return c.Runner.Network
+	case c.Runner.Profile == "hardened" && !c.Runner.AllowNetwork:
+		return "none"
+	}
+	return j.Network
 }
 
 // TierBudget is the wall-clock budget of a tier.

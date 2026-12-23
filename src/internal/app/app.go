@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/simtabi/local-ci/src/internal/config"
@@ -25,12 +26,26 @@ import (
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
 	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/local-ci/src/internal/settings"
 	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/local-ci/src/internal/vcs"
 )
+
+// UseMachineSettings applies what the settings of this person and machine say about
+// every project: where runs are kept and which version control to look for.
+func UseMachineSettings() (*settings.Settings, error) {
+	mine, err := settings.Load()
+	if err != nil {
+		return nil, err
+	}
+	store.Elsewhere, vcs.Only = settings.StateDir(mine), mine.VCS
+	return mine, nil
+}
 
 // DetectInput selects a project.
 type DetectInput struct {
-	Path string `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
+	Path      string   `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
+	Workflows []string `json:"-"` // files to import besides those in the usual folders
 }
 
 // DetectOutput is the detect result plus the import of its GitHub, Gitea and Forgejo workflows.
@@ -47,7 +62,11 @@ func Detect(in DetectInput) (*DetectOutput, error) {
 		return nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
 	out := &DetectOutput{Result: res}
-	if gi, err := ghimport.Import(res.Root); err == nil && len(gi.Workflows) > 0 {
+	gi, err := ghimport.Import(res.Root, in.Workflows...)
+	if err != nil && len(in.Workflows) > 0 {
+		return nil, exitcode.New(exitcode.Usage, "%v", err)
+	}
+	if err == nil && len(gi.Workflows) > 0 {
 		out.Workflows = gi
 	}
 	return out, nil
@@ -78,16 +97,23 @@ func Propose(det *DetectOutput) *config.Config {
 }
 
 // RunInput is a run request. There is deliberately no field for tiers,
-// guardrails, thresholds or spending: those live only in the protected config.
+// guardrails, thresholds or spending: those live only in the protected config. What a
+// person may relax for one run has no JSON name, so the MCP tool does not offer it.
 type RunInput struct {
-	Path           string   `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
-	Tier           string   `json:"tier,omitempty" jsonschema:"pre-commit, pre-push or full; without it, pre-push, or the jobs named in jobs whatever their tier, or with only_failed the tier of the last run and whatever failed in it"`
-	Jobs           []string `json:"jobs,omitempty" jsonschema:"run only these jobs (guardrails still run)"`
-	ChangedOnly    bool     `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
-	OnlyFailed     bool     `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
-	Staged         bool     `json:"staged,omitempty" jsonschema:"test the git index instead of the work tree"`
-	Committed      bool     `json:"committed,omitempty" jsonschema:"test the last commit instead of the files on disk"`
-	MaxReportBytes int      `json:"max_report_bytes,omitempty" jsonschema:"cap for the compact report; default 4000"`
+	Path            string             `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
+	Tier            string             `json:"tier,omitempty" jsonschema:"pre-commit, pre-push or full; without it, pre-push, or the jobs named in jobs whatever their tier, or with only_failed the tier of the last run and whatever failed in it"`
+	Jobs            []string           `json:"jobs,omitempty" jsonschema:"run only these jobs (guardrails still run)"`
+	Skip            []string           `json:"-"` // leave these jobs out; the run is partial and cannot be posted
+	ConfigFile      string             `json:"-"` // use this configuration instead of the project's; the run is partial and cannot be posted
+	Detect          bool               `json:"-"` // for a project without .local-ci.yml, run the checks init would write; the run is partial and cannot be posted
+	ChangedOnly     bool               `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
+	OnlyFailed      bool               `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
+	Staged          bool               `json:"staged,omitempty" jsonschema:"test the git index instead of the work tree"`
+	Committed       bool               `json:"committed,omitempty" jsonschema:"test the last commit instead of the files on disk"`
+	Overrides       settings.Overrides `json:"-"` // what flags change of the configuration
+	SkipUnavailable bool               `json:"-"` // without a container runtime, leave out the jobs that need one
+	ReviewedOnly    bool               `json:"-"` // refuse a run that anything outside the reviewed file changes
+	MaxReportBytes  int                `json:"max_report_bytes,omitempty" jsonschema:"cap for the compact report; default 4000"`
 }
 
 // Load finds and parses the config for path.
@@ -114,6 +140,9 @@ type ShownConfig struct {
 func ShowConfig(path string) (*ShownConfig, error) {
 	cfg, root, err := Load(path)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := settings.Apply(cfg, root, settings.Overrides{}); err != nil {
 		return nil, err
 	}
 	j, err := json.Marshal(cfg)
@@ -196,7 +225,7 @@ func Plan(in RunInput) (*PlanResult, error) {
 	res := &PlanResult{DryRun: true, Tier: opt.Request.Tier, Jobs: []PlannedJob{}}
 	for _, it := range items {
 		j := it.Job
-		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Needs: j.Needs, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: j.Network}
+		p := PlannedJob{Name: j.Name, Kind: j.Kind, Skip: it.Reason, Dir: j.Dir, Needs: j.Needs, Install: j.Install, Run: j.Run, Builtin: j.Builtin, VM: j.VM, Network: opt.Config.JobNetwork(j)}
 		if j.Builtin == "" {
 			p.Timeout = opt.Config.JobTimeout(j).String()
 			if j.VM == "" && !runner.OnHost(opt.Config) {
@@ -216,14 +245,36 @@ func prepare(in RunInput) (runner.Options, error) {
 	if in.Staged && in.Committed {
 		return runner.Options{}, exitcode.New(exitcode.Usage, "staged and committed name two different snapshots; choose one")
 	}
-	cfg, root, err := Load(in.Path)
+	cfg, root, relaxed, err := chosenConfig(in)
 	if err != nil {
 		return runner.Options{}, err
 	}
-	if in.Staged || in.Committed {
+	if (in.Staged || in.Committed) && len(relaxed) == 0 {
 		if cfg, err = snapshotConfig(root, cfg, in.Staged); err != nil {
 			return runner.Options{}, err
 		}
+	}
+	changed, err := settings.Apply(cfg, root, in.Overrides)
+	if err != nil {
+		return runner.Options{}, err
+	}
+	relaxed = append(relaxed, changed...)
+	if in.ReviewedOnly && len(relaxed)+len(in.Skip) > 0 {
+		return runner.Options{}, exitcode.New(exitcode.Usage, "this run has to be the one %s asks for, and it was changed: %s", config.FileName, strings.Join(append(relaxed, in.Skip...), "; "))
+	}
+	if in.Committed && gitx.IsRepo(root) {
+		if co := vcs.Detect(root); co != nil && co.System != "git" {
+			relaxed = append(relaxed, "--committed tests the "+co.System+" checkout, not the git commit")
+		}
+	}
+	if cfg.Runner.Workspace == "checkout" {
+		if in.Staged || in.Committed {
+			return runner.Options{}, exitcode.New(exitcode.Usage, "with runner.workspace: checkout jobs work in the project itself, so neither the index nor a commit can be tested")
+		}
+		relaxed = append(relaxed, "jobs write to the checkout")
+	}
+	if in.SkipUnavailable {
+		relaxed = append(relaxed, "--skip-unavailable")
 	}
 	var last *report.Record
 	if in.OnlyFailed {
@@ -236,11 +287,67 @@ func prepare(in RunInput) (runner.Options, error) {
 		in.Tier = last.Tier
 	}
 	in.Tier = cmp.Or(in.Tier, "pre-push")
-	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed, Last: last}
+	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, Skip: in.Skip, Relaxed: relaxed, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed, Last: last}
 	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
 		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
 	}
-	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
+	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes, SkipUnavailable: in.SkipUnavailable}, nil
+}
+
+// chosenConfig is the configuration a run uses, and what is said of it when it is not
+// the project's own: a file nobody reviewed cannot vouch for a commit.
+func chosenConfig(in RunInput) (*config.Config, string, []string, error) {
+	switch {
+	case in.ConfigFile != "" && in.Detect:
+		return nil, "", nil, exitcode.New(exitcode.Usage, "config and detect name two configurations; choose one")
+	case in.ConfigFile != "":
+		cfg, err := config.Load(in.ConfigFile)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		_, root, err := config.Find(orDot(in.Path))
+		if err != nil {
+			root = projectRoot(orDot(in.Path))
+		}
+		// What a run may spend is in the reviewed file only.
+		if own, _, err := Load(in.Path); err == nil {
+			cfg.AI = own.AI
+		} else {
+			cfg.AI.Mode, cfg.AI.Egress, cfg.AI.Record, cfg.AI.Eval = "offline", "fail", false, nil
+		}
+		return cfg, root, []string{"--config " + in.ConfigFile}, nil
+	}
+	cfg, root, err := Load(in.Path)
+	if !in.Detect || err == nil || root != "" && exists(filepath.Join(root, config.FileName)) {
+		return cfg, root, nil, err // a file that is there is used, or its mistake reported
+	}
+	det, err := Detect(DetectInput{Path: in.Path})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	raw, err := config.Marshal(Propose(det))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cfg, err = config.Parse(raw, "the detected configuration")
+	return cfg, det.Root, []string{"--detect: no " + config.FileName}, err
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// projectRoot is the repository dir is in, or dir itself.
+func projectRoot(dir string) string {
+	if top := gitx.Toplevel(dir); top != "" {
+		return top
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	return abs
 }
 
 // ProjectPlan is one project's part of a plan over several.
@@ -328,6 +435,9 @@ func RunMany(ctx context.Context, paths []string, in RunInput, parallel int, eve
 		one := &out.Projects[i]
 		one.Path = p
 		_, root, err := config.Find(p)
+		if err != nil && (in.Detect || in.ConfigFile != "") {
+			root, err = projectRoot(p), nil // neither needs a file of the project's own
+		}
 		if err == nil && seen[root] {
 			err = exitcode.New(exitcode.Usage, "%s is the same project as an earlier path", p)
 		}
@@ -484,6 +594,9 @@ func Doctor(in DoctorInput) doctor.Report {
 	cfg, root, err := Load(in.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
+	}
+	if cfg != nil && err == nil {
+		_, err = settings.Apply(cfg, root, settings.Overrides{})
 	}
 	return doctor.Run(root, cfg, err)
 }

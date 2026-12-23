@@ -46,3 +46,13 @@ func giveTo(dir string, uid int) error {
 func hostUser() string {
 	return strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
 }
+
+// fileGroup is the group a file belongs to, or root's when that cannot be read.
+func fileGroup(path string) string {
+	if fi, err := os.Stat(path); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			return strconv.Itoa(int(st.Gid))
+		}
+	}
+	return "0"
+}

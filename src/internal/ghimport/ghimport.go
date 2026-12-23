@@ -276,8 +276,13 @@ func ignoredInJob(job *yaml.Node) []string {
 
 const replaced = " uses ${{ }} expressions; they were replaced with empty strings"
 
-// Import reads every workflow of GitHub, Gitea and Forgejo under root.
-func Import(root string) (*Result, error) {
+// namedPrefix begins the names of the jobs of a file someone named. Nothing compares
+// those with the file again: only the usual folders are looked at.
+const namedPrefix = "file:"
+
+// Import reads every workflow of GitHub, Gitea and Forgejo under root, and the files
+// named besides, which may be anywhere.
+func Import(root string, named ...string) (*Result, error) {
 	res := &Result{Services: map[string]config.Service{}}
 	for _, folder := range folders {
 		files, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(folder.path), "*.y*ml"))
@@ -295,6 +300,15 @@ func Import(root string) (*Result, error) {
 			res.Workflows = append(res.Workflows, w.label)
 			w.read(raw)
 		}
+	}
+	for _, f := range named {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		w := &workflowImport{res: res, root: root, path: filepath.Base(f), label: filepath.Base(f), prefix: namedPrefix, made: map[string][]string{}, leftOut: map[string]bool{}}
+		res.Workflows = append(res.Workflows, w.label)
+		w.read(raw)
 	}
 	sort.Strings(res.Secrets)
 	if len(res.Services) == 0 {

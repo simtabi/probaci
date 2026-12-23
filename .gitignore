@@ -22,3 +22,8 @@
 /.local-ci/passing/
 /.local-ci/locks/
 /.local-ci/hook-state
+
+# A page of the documentation, which a personal ignore rule for AGENTS.md also matches
+# on a file system that ignores case
+!/docs/agents.md
+!/src/internal/guides/text/agents.md

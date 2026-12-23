@@ -588,18 +588,22 @@ func thresholds(f string, added, removed []line) []report.Violation {
 func ignores(f string, added []line) []report.Violation {
 	base := path.Base(f)
 	ignoreFile := strings.HasSuffix(base, "ignore") || strings.HasSuffix(base, "ignore.yml") || strings.HasSuffix(base, "-baseline.neon") || base == "phpstan-baseline.neon"
+	workflow := strings.HasPrefix(f, ".github/workflows/")
 	var v []report.Violation
 	for _, a := range added {
 		t := strings.TrimSpace(a.text)
 		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
 			continue
 		}
-		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) {
+		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) && (!workflow || !stepRe.MatchString(t)) {
 			v = append(v, report.Violation{Rule: RuleIgnoreWidened, File: f, Line: a.n, Message: "exclusion added: " + clip(t, 80)})
 		}
 	}
 	return v
 }
+
+// stepRe is the first line of a workflow's step or schedule, which excludes nothing.
+var stepRe = regexp.MustCompile(`^- (?:uses|run|name|cron): `)
 
 // insideIgnoreList is a weak signal: a bare list item added to a protected config
 // is usually a new exclusion (an extra path under exclude:). It is only applied
@@ -830,8 +834,30 @@ func diffRunner(add addFunc, o, n *config.Config) {
 	if o.Runner.Signer != nil && !reflect.DeepEqual(o.Runner.Signer, n.Runner.Signer) {
 		add("runner image_signer changed")
 	}
-	// The timeout counts through the jobs that use it; the rest is only speed.
-	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace", "PIDs", "Unpinned", "AllowUnpinned", "Signer") {
+	if o.Runner.Workspace != "checkout" && n.Runner.Workspace == "checkout" {
+		add("jobs write to the checkout itself (runner workspace changed to checkout)")
+	}
+	if o.Runner.OCIRuntime != "" && n.Runner.OCIRuntime != o.Runner.OCIRuntime {
+		add("runner oci_runtime changed from %s", o.Runner.OCIRuntime)
+	}
+	if o.Runner.Profile == "hardened" && n.Runner.Profile != "hardened" {
+		add("runner profile is no longer hardened")
+	}
+	if !o.Runner.AllowNetwork && n.Runner.AllowNetwork {
+		add("runner allow_network turned on")
+	}
+	if o.Runner.AppArmor != "" && n.Runner.AppArmor != o.Runner.AppArmor {
+		add("runner apparmor changed from %s", o.Runner.AppArmor)
+	}
+	if o.Runner.TmpNoExec && !n.Runner.TmpNoExec {
+		add("programs in /tmp may run again")
+	}
+	if !o.Runner.AllowSocket && n.Runner.AllowSocket {
+		add("jobs may use the container runtime's socket")
+	}
+	// The timeouts count through the jobs that use them; the rest is only speed.
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace", "PIDs", "Unpinned", "AllowUnpinned", "Signer",
+		"Pull", "OCIRuntime", "Profile", "AllowNetwork", "AppArmor", "TmpNoExec", "MaxTimeout", "Clean", "AllowSocket", "Network") {
 		add("runner %s changed", f)
 	}
 }

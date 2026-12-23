@@ -15,6 +15,9 @@ import (
 
 const (
 	csrfField = "csrf"
+	// HealthPath answers a script that sends the token in HealthHeader.
+	HealthPath   = "/healthz"
+	HealthHeader = "X-Local-CI-Token"
 	// sessionLife ends a session however busy it is; `serve` prints a new link.
 	sessionLife = 12 * time.Hour
 	// maxBody is far more than any form here sends.
@@ -91,6 +94,16 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r) // public files, which the sign-in page uses too
 			return
 		}
+		if r.URL.Path == HealthPath {
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+			h.Set("Cache-Control", "no-store")
+			if !equal(r.Header.Get(HealthHeader), s.health) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte("local-ci\n"))
+			return
+		}
 		if token := r.URL.Query().Get("token"); token != "" && r.Method == http.MethodGet {
 			id, ok := s.gate.signIn(token, s.now())
 			if !ok {
@@ -133,12 +146,13 @@ func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
 }
 
 // sameOrigin reports whether a change comes from one of this server's pages. The
-// host was checked already, so the origin only has to name the same one.
+// host was checked already, so the origin only has to name the same one. It is https
+// behind a proxy that adds TLS.
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" || origin == "null" {
 		return r.Header.Get("Sec-Fetch-Site") == "same-origin"
 	}
 	u, err := url.Parse(origin)
-	return err == nil && u.Scheme == "http" && strings.EqualFold(u.Host, r.Host)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, r.Host)
 }

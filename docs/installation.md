@@ -10,6 +10,16 @@ Each release on [GitHub](https://github.com/simtabi/local-ci/releases) carries `
 cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
 ```
 
+Or let a script do that. Download `install.sh` from `src/scripts/` in this repository, read it, then run it:
+
+```sh
+bash install.sh              # the latest release; bash install.sh v0.1.0 for that one
+```
+
+It downloads the binary for this machine, checks it against `checksums.txt` and installs nothing without a match. It goes to `~/.local/bin`, or to `LOCAL_CI_INSTALL_DIR`, and never asks for root. `install.ps1` does the same on Windows and adds the folder to your `PATH`; it has not been run on a Windows machine yet. While the repository is private, both need the GitHub CLI, signed in.
+
+A binary you downloaded or built can also copy itself: `./local-ci install`. `local-ci uninstall` removes it.
+
 ## From source
 
 ```sh
@@ -31,12 +41,13 @@ Pin a version by checking out a tag before building. Binaries are published on t
 | Image scans | trivy | `image-scan` jobs |
 | CI files | actionlint, yamllint | `workflow-lint-*` and `yaml-lint` jobs |
 | Static security analysis | semgrep | `sast` jobs, with the project's own rules |
+| A second vulnerability scanner | grype | the `grype` job of `init --with grype` |
 
 `local-ci doctor` checks all of these and prints a fix for each.
 
 ## The image
 
-`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, hadolint, actionlint, shellcheck, shfmt, yamllint). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
+`image/Dockerfile` builds the tools image (local-ci, gitleaks, syft, trivy, grype, hadolint, actionlint, shellcheck, shfmt, yamllint). local-ci's container jobs for Dockerfiles and shell scripts, the `.local-ci/Dockerfile` that `local-ci init` writes, and `bin/local-ci-sandbox` all use it as `localhost/local-ci:tools`, which is built on this machine and never pulled from any registry. Build it once, for this machine's platform, from a local-ci checkout:
 
 ```sh
 make -C ~/src/local-ci tools-image                     # CONTAINER=podman to build it with Podman

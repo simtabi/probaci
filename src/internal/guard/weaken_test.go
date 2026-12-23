@@ -126,6 +126,8 @@ func TestEveryJobFieldIsCompared(t *testing.T) {
 			}
 		case reflect.Int:
 			v.SetInt(9)
+		case reflect.Bool:
+			v.SetBool(true)
 		case reflect.Slice:
 			v.Set(reflect.ValueOf([]string{"x"}))
 		case reflect.Map:
@@ -172,5 +174,25 @@ func TestLooserImageRulesAreReportedAndStricterOnesAreNot(t *testing.T) {
 	loose := parsed(t, strings.Replace(strict, "{unpinned_images: refuse, image_signer: {identity: a, issuer: b}}", "{pids: 2048}", 1))
 	if v := guard.DiffConfig(loose, o); len(v) != 0 {
 		t.Errorf("stricter rules and a process limit weaken nothing: %+v", v)
+	}
+}
+
+func TestLooserSandboxesAreReportedAndStricterOnesAreNot(t *testing.T) {
+	const strict = "oci_runtime: runsc, profile: hardened, apparmor: mine, tmp_noexec: true, max_timeout: 5m, image_signer: {identity: a, issuer: b}"
+	with := func(runner string) *config.Config {
+		return parsed(t, "version: 1\nproject: demo\nrunner: {"+runner+"}\njobs:\n  - {name: t, kind: test, tiers: [full], run: 'true', timeout: 9m}\n")
+	}
+	o := with(strict)
+	for name, to := range map[string][2]string{
+		"another oci runtime": {"runsc", "runc"}, "standard profile": {"profile: hardened, ", ""}, "network again": {"tmp_noexec", "allow_network: true, tmp_noexec"},
+		"another apparmor": {"apparmor: mine", "apparmor: unconfined"}, "programs in /tmp": {"tmp_noexec: true, ", ""}, "longer": {"max_timeout: 5m", "max_timeout: 8m"},
+		"socket": {"tmp_noexec", "allow_socket_mount: true, tmp_noexec"}, "checkout": {"tmp_noexec", "workspace: checkout, tmp_noexec"}, "advice only": {"issuer: b", "issuer: b, advice: true"},
+	} {
+		if v := guard.DiffConfig(o, with(strings.Replace(strict, to[0], to[1], 1))); len(v) != 1 {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+	if v := guard.DiffConfig(with("pull: missing"), with(strict+", pull: always, clean_leftovers: true")); len(v) != 0 {
+		t.Errorf("a stricter sandbox weakens nothing: %+v", v)
 	}
 }

@@ -220,6 +220,18 @@ func TestASecretInSingleQuotesIsReported(t *testing.T) {
 		"cat > f <<'EOF'\n          t=${{ secrets.K }}\n          EOF\n": true,
 		"cat > f <<EOF\n          it's here\n          t=${{ secrets.K }}\n          EOF\n          echo 'x'\n": false,
 		"cat <<'A' <<B\n          1\n          A\n          ${{ secrets.K }}\n          B\n":                    false,
+		"n=$(( 1<<2 ))\n          curl -d '${{ secrets.K }}' x\n":                                               true,
+		"echo \"$(printf '%s' '${{ secrets.K }}')\"\n":                                                          true,
+		"echo \"$(printf '%s' \"${{ secrets.K }}\")\" 'x'\n":                                                    false,
+		"echo \"`curl -d '${{ secrets.K }}'`\"\n":                                                               true,
+		"echo \"`curl -d ${{ secrets.K }}`\" 'x'\n":                                                             false,
+		"echo \"$(case $x in a) echo '${{ secrets.K }}' ;; esac)\"\n":                                           true,
+		"echo \"$(case $x in a) echo ${{ secrets.K }} ;; b|c) : ;; esac)\" 'x'\n":                               false,
+		"n=$((\n          1 << 2 ))\n          curl -d '${{ secrets.K }}' x\n":                                  true,
+		"echo $'it\\'s ${{ secrets.K }}'\n":                                                                     true,
+		"echo $'it\\'s' ${{ secrets.K }} 'x'\n":                                                                 false,
+		"cat > f <<'END-1'\n          t=${{ secrets.K }}\n          END-1\n":                                    true,
+		"cat > f <<END-1\n          it's ${{ secrets.K }}\n          END-1\n          echo 'x'\n":               false,
 		"# don't\n          echo ${{ secrets.K }} # isn't\n":                                                    false,
 	} {
 		_, _, reasons := importJobs(t, "  a:\n    steps:\n      - run: |\n          "+run+"\n")

@@ -38,7 +38,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.14.0
+          version: v2.16.0
           working-directory: src
       - name: local-ci pre-push, run by local-ci
         run: |
@@ -47,6 +47,8 @@ jobs:
           ./build/linux/local-ci run --tier pre-push --json --quiet > "${RUNNER_TEMP}/report.json" || code=$?
           cat "${RUNNER_TEMP}/report.json"
           exit "${code}"
+      - name: Security rules (gosec)
+        run: make gosec
       - name: Cross-compile every release target
         run: |
           for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/arm64 windows/amd64; do

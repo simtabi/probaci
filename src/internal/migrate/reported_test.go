@@ -80,8 +80,14 @@ func TestAStageThatIsOnButHasNoJobIsListed(t *testing.T) {
 	dir := t.TempDir()
 	testutil.Write(t, dir, map[string]string{"README.md": "x\n"})
 	stages := []string{"workflow-lint", "versions", "lint", "audit", "sast", "dockerfile-lint", "yaml-lint", "container-scan", "commitlint", "workflow-run"}
-	_, notes := apply(t, dir, "probaci.json", `{"stages": [{"name": "`+strings.Join(stages, `", "enabled": true}, {"name": "`)+`", "enabled": true}]}`)
+	cfg, notes := apply(t, dir, "probaci.json", `{"stages": [{"name": "`+strings.Join(stages, `", "enabled": true}, {"name": "`)+`", "enabled": true}]}`)
 	for _, s := range stages {
+		if s == "container-scan" {
+			if !hasJob(cfg, func(j config.Job) bool { return j.Name == "fs-scan" }) {
+				t.Error("container-scan is on and has no job")
+			}
+			continue
+		}
 		if notes["stages."+s] == "" {
 			t.Errorf("%s is on, has no job and is not listed", s)
 		}
@@ -90,19 +96,18 @@ func TestAStageThatIsOnButHasNoJobIsListed(t *testing.T) {
 
 func TestNoSettingGoesWithoutAWord(t *testing.T) {
 	for body, key := range map[string]string{
-		`{"docker": {"backend": "lxc"}}`:                                                                 "docker.backend",
-		`{"docker": {"resources": {"pids_limit": 5}}}`:                                                   "docker.resources.pids_limit",
-		`{"docker": {"enabled": false}}`:                                                                 "docker.enabled",
-		`{"version": 9}`:                                                                                 "version",
-		`{"security": {"registry_mirror": "https://mirror.example"}}`:                                    "security.registry_mirror",
-		`{"security": {"verify_images": "strict", "cosign_identity": "a@example.test"}}`:                 "security.cosign_identity",
-		`{"security": {"cosign_identity": "a@example.test", "cosign_issuer": "https://issuer.example"}}`: "security.cosign_identity",
-		`{"platforms": {"nope": {"enabled": true}}}`:                                                     "platforms.nope.enabled",
-		`{"platforms": {"github": {"enabled": false}}}`:                                                  "platforms.github.enabled",
-		`{"platforms": {"github": {"token_env": "GITLAB_TOKEN"}}}`:                                       "platforms.github.token_env",
-		`{"stages": [{"name": "lint", "enabled": true, "image": "x"}]}`:                                  "stages.lint.image",
-		`{"stages": [{"name": "lint", "enabled": true, "options": "--fast"}]}`:                           "stages.lint.options",
-		`{"secrets_file": "other"}`:                                                                      "secrets_file",
+		`{"docker": {"backend": "lxc"}}`:                                                 "docker.backend",
+		`{"docker": {"resources": {"pids_limit": 5}}}`:                                   "docker.resources.pids_limit",
+		`{"docker": {"enabled": false}}`:                                                 "docker.enabled",
+		`{"version": 9}`:                                                                 "version",
+		`{"security": {"registry_mirror": "https://mirror.example"}}`:                    "security.registry_mirror",
+		`{"security": {"verify_images": "strict", "cosign_identity": "a@example.test"}}`: "security.cosign_identity",
+		`{"platforms": {"nope": {"enabled": true}}}`:                                     "platforms.nope.enabled",
+		`{"platforms": {"github": {"enabled": false}}}`:                                  "platforms.github.enabled",
+		`{"platforms": {"github": {"token_env": "GITLAB_TOKEN"}}}`:                       "platforms.github.token_env",
+		`{"stages": [{"name": "lint", "enabled": true, "image": "x"}]}`:                  "stages.lint.image",
+		`{"stages": [{"name": "lint", "enabled": true, "options": "--fast"}]}`:           "stages.lint.options",
+		`{"secrets_file": "other"}`:                                                      "secrets_file",
 	} {
 		if _, notes := convert(t, "probaci.json", body); notes[key] == "" {
 			t.Errorf("%s: %s is not listed: %v", body, key, notes)
@@ -115,7 +120,11 @@ func TestNoSettingGoesWithoutAWord(t *testing.T) {
 			t.Errorf("%s: %s is not listed: %v", body, key, notes)
 		}
 	}
-	cfg, _ := convert(t, "probaci.json", `{"platforms": {"github": {"enabled": false}}}`)
+	cfg, notes := convert(t, "probaci.json", `{"security": {"cosign_identity": "a@example.test", "cosign_issuer": "https://issuer.example"}}`)
+	if s := cfg.Runner.Signer; s == nil || !s.Advice || s.Identity != "a@example.test" || len(notes) != 0 {
+		t.Errorf("signatures were advice: %+v, %v", s, notes)
+	}
+	cfg, _ = convert(t, "probaci.json", `{"platforms": {"github": {"enabled": false}}}`)
 	if !hasJob(cfg, func(j config.Job) bool { return j.Name == "workflow-lint-github" }) {
 		t.Error("probaci never read platforms, so the check must stay")
 	}

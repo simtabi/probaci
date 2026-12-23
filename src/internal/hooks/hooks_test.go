@@ -49,7 +49,7 @@ func TestLefthook(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "lefthook.yml"))
-	if !strings.Contains(string(b), "local-ci run --tier pre-push") || res.Manager != "lefthook" {
+	if !strings.Contains(string(b), "local-ci run . --tier pre-push --reviewed-only") || res.Manager != "lefthook" {
 		t.Fatalf("lefthook.yml: %s", b)
 	}
 	testutil.Write(t, dir, map[string]string{"lefthook.yml": "pre-commit:\n  jobs: []\n"})

@@ -6,6 +6,53 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: the features first left out of the port
+
+- **Settings of your own.** `config init`, `edit`, `reset` and `restore` keep a file for this machine: container
+  runtime, processors, memory, parallel jobs, where runs are kept, version control, banner and the look of
+  `tui`. A system file, `LOCAL_CI_*` variables and those lines of a project's `.env` work too.
+- **A run can be changed for once**, with `--skip`, `--config`, `--detect`, `--skip-unavailable`,
+  `--no-container`, `--profile`, `--network` and `--allow-network`, or variables. Such a run is partial: it
+  names the change, never counts as passing and cannot be posted. The hooks use `run --reviewed-only`, which
+  refuses it. **Run `local-ci hooks install` again**; `doctor` says when a hook is an old one.
+- `runner` takes `pull`, `oci_runtime` (gVisor, Kata), `profile: hardened`, `allow_network`, `apparmor`,
+  `tmp_noexec`, `max_timeout`, `clean_leftovers`, `allow_socket_mount`, `workspace: checkout` and
+  `image_signer.advice`; a job takes `socket`. Guardrails report a change that loosens any of them, and
+  `config migrate` carries the old tools' settings over.
+- `init --with semgrep-registry`, `fs-scan` or `grype` adds a check that is not on by itself. The tools image
+  has grype.
+- `init --interactive`, `--workflow FILE` and `--env-example`.
+- `vendor lint` and `vendor run` start a CI vendor's own program where it is installed.
+- `docs` prints the documentation, and `logs` says where a run's logs are. `logs --self` prints local-ci's log
+  about itself; `-v` puts more in it.
+- `install` and `uninstall`, and the scripts `install.sh` and `install.ps1`, which check the download.
+- `clean --all`, and `LOCAL_CI_PROJECTS` for a run without a path.
+- `serve --allow-remote` and `--allow-host`, and `/healthz` with a token of its own.
+- A Go package, `pkg/localci`, and a Python module, `src/python/local_ci.py`.
+- An image with the Docker client, `make socket-image`.
+- `checksums.txt` of a release is signed with cosign. CodeQL, Scorecard and a keepalive wait for the
+  repository to be public. CI runs gosec.
+- `doctor` warns about a daemon with root rights on Linux, and about approvals whose author is not verified.
+
+### Fixed
+
+- `vm incus setup` could join the new key to the last one in `authorized_keys`, which broke both.
+- The network proxy read a request's own `Authorization` as its own and refused it, lost bytes sent together
+  with CONNECT, cut a tunnel when one side was done, left tunnels open at the end of a run and opened a
+  connection for every plain request.
+- An import noticed fewer secrets in single quotes than there were: inside `"$( )"`, after a shift in
+  `(( ))`, in backticks, a `case` or `$'...'`, and in a heredoc whose word has a dash.
+- `init`, `agent-docs`, `hooks install` and `config migrate` wrote through a link in the repository to a file
+  outside it. They refuse now.
+- A private key printed in lines shorter than 40 characters could show in a log: a line without a digit, and
+  everything after the eighth line.
+- `ignore-widened` took each new step and schedule in `.github/workflows/` for an exclusion.
+- Trivy ran out of space in a container, as its database does not fit in `/tmp`. It is kept in the project's
+  cache now, and so is grype's. Jobs in the tools images no longer begin with a warning from tini.
+- Python programs such as pip and semgrep could not use the network proxy: they sign in only when its address
+  has a password.
+- The Windows VM script takes Git from its own release, checked, since Windows Server Core has no winget.
+
 ### Added to finish the port of probaci and FlowForge
 
 - `docs/migration-parity.md` lists every feature of both tools and where it is now.

@@ -160,3 +160,42 @@ func TestAStrayKeyHeaderDoesNotHideTheRestOfTheLog(t *testing.T) {
 		}
 	}
 }
+
+// Keys printed in short lines. One line in 200 has no digit, and a real key has far more
+// lines than the search for its rest goes on for.
+func TestAPrivateKeyInShortLinesIsMaskedToItsEnd(t *testing.T) {
+	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	for _, width := range []int{32, 48} {
+		var lines []string
+		for i := range 40 {
+			raw := make([]byte, width)
+			if _, err := rand.Read(raw); err != nil {
+				t.Fatal(err)
+			}
+			for n := range raw {
+				raw[n] = letters[int(raw[n])%len(letters)]
+			}
+			if i%2 == 0 {
+				raw[3] = '7'
+			}
+			raw[0], raw[1] = 'a', 'B'
+			if i == 1 { // as many slashes as a path has, and no digit
+				raw[5], raw[9], raw[13], raw[20], raw[25] = '/', '/', '/', '/', '/'
+			}
+			lines = append(lines, string(raw))
+		}
+		for _, prefix := range []string{"", "app-1  | ", `"`} {
+			text := prefix + "-----BEGIN " + "PRIVATE KEY-----\n" + prefix + strings.Join(lines, "\n"+prefix) + "\n" + prefix + "dGhl\n"
+			got := written(t, &secrets.Masker{}, text+"after\n")
+			for i, l := range lines {
+				if strings.Contains(got, l) {
+					t.Errorf("width %d after %q: line %d shows", width, prefix, i)
+					break
+				}
+			}
+			if strings.Contains(got, "dGhl") || !strings.HasSuffix(got, "\nafter\n") {
+				t.Errorf("width %d after %q: the end is %q", width, prefix, got[len(got)-30:])
+			}
+		}
+	}
+}

@@ -4,6 +4,7 @@ package plan
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +19,8 @@ type Request struct {
 	Tier        string
 	AnyTier     bool     // the jobs named in Jobs, or those that failed in Last, run whatever their tier
 	Jobs        []string // --job, repeatable
+	Skip        []string // --skip, repeatable
+	Relaxed     []string // what a flag or setting outside the reviewed file changed; the run is partial
 	ChangedOnly bool
 	OnlyFailed  bool
 	Changed     []string       // changed paths, when ChangedOnly
@@ -63,7 +66,7 @@ func withEgress(cfg *config.Config, jobs []config.Job) []config.Job {
 			return jobs
 		}
 		taken[j.Name] = true
-		reaches = reaches || j.Install != "" || j.Network == "registry" || j.Network == "open"
+		reaches = reaches || j.Install != "" || cfg.JobNetwork(j) == "registry" || cfg.JobNetwork(j) == "open"
 	}
 	if !reaches {
 		return jobs
@@ -122,7 +125,10 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	var items []Item
 	found, chosen := map[string]bool{}, map[string]bool{}
 	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
-	wanted := named(jobs, req.Jobs)
+	wanted, left := named(jobs, req.Jobs), named(jobs, req.Skip)
+	if err := skippable(jobs, left); err != nil {
+		return nil, err
+	}
 	for _, j := range jobs {
 		it := Item{Job: j}
 		named := wanted[j.Name]
@@ -138,6 +144,8 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			it.Skip, it.Reason = true, "not selected by --job"
 		case req.OnlyFailed && passed[j.Name] && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, passedIn+req.Last.ID
+		case left[j.Name]:
+			it.Skip, it.Reason = true, "left out with --skip"
 		case req.ChangedOnly && !failed[j.Name] && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
 			it.Skip, it.Reason = true, "not affected by changed files"
 		}
@@ -163,6 +171,22 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 		}
 	}
 	return items, nil
+}
+
+// skippable refuses a --skip that names no job, which would hide a spelling mistake,
+// and one that names a check on the run itself.
+func skippable(jobs []config.Job, left map[string]bool) error {
+	for _, j := range jobs {
+		if left[j.Name] && (j.Builtin == "guardrails" || j.Builtin == "egress") {
+			return fmt.Errorf("--skip %s: this check judges the run itself and always runs", j.Name)
+		}
+	}
+	for n := range left {
+		if !slices.ContainsFunc(jobs, func(j config.Job) bool { return j.Name == n }) {
+			return fmt.Errorf("--skip names unknown job %q", n)
+		}
+	}
+	return nil
 }
 
 // Affected reports whether any changed path falls in the job's package and
@@ -197,7 +221,7 @@ func Affected(j config.Job, changed []string) bool {
 // Partial reports whether the selection narrowed the tier. A partial run can
 // never be posted as a commit status or count as "last passing".
 func Partial(req Request) bool {
-	return len(req.Jobs) > 0 || req.ChangedOnly || req.OnlyFailed
+	return len(req.Jobs) > 0 || len(req.Skip) > 0 || len(req.Relaxed) > 0 || req.ChangedOnly || req.OnlyFailed
 }
 
 func contains(l []string, s string) bool {

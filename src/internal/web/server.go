@@ -19,6 +19,7 @@ import (
 type Options struct {
 	Projects []string // project roots, each with its own .local-ci.yml
 	ReadOnly bool     // show runs, but start and stop nothing
+	Hosts    []string // more names it is reached by, as a proxy's
 }
 
 // Server is the web UI on one listener.
@@ -28,6 +29,7 @@ type Server struct {
 	hosts   []string
 	cookie  string
 	gate    gate
+	health  string // the token of /healthz
 	live    live
 	assets  map[string]asset
 	pages   map[string]*template.Template
@@ -44,7 +46,7 @@ func New(ln net.Listener, opts Options) (*Server, error) {
 	if len(opts.Projects) == 0 {
 		return nil, errors.New("no project to show")
 	}
-	s := &Server{opts: opts, ln: ln, hosts: allowedHosts(ln.Addr()), now: time.Now, readTimeout: 30 * time.Second}
+	s := &Server{opts: opts, ln: ln, hosts: allowedHosts(ln.Addr(), opts.Hosts), health: randomToken(), now: time.Now, readTimeout: 30 * time.Second}
 	s.gate.token = randomToken()
 	// Cookies are shared by every port of a host; the name keeps two servers apart.
 	_, port, err := net.SplitHostPort(ln.Addr().String())
@@ -64,7 +66,10 @@ func New(ln net.Listener, opts Options) (*Server, error) {
 }
 
 // URL is the address that signs a browser in, once.
-func (s *Server) URL() string { return "http://" + s.ln.Addr().String() + "/?token=" + s.gate.token }
+func (s *Server) URL() string { return "http://" + reachable(s.ln.Addr()) + "/?token=" + s.gate.token }
+
+// HealthToken is what a request for /healthz has to send in the HealthHeader.
+func (s *Server) HealthToken() string { return s.health }
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()

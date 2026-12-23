@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/simtabi/local-ci/src/internal/output"
 	"github.com/simtabi/local-ci/src/internal/report"
 	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/local-ci/src/internal/settings"
 	"github.com/simtabi/local-ci/src/internal/store"
 )
 
@@ -88,7 +90,8 @@ type InitResult struct {
 }
 
 func cmdInit(g *globals) *cobra.Command {
-	var force, noDocs, withHooks, withAgentHooks, remote bool
+	var force, noDocs, withHooks, withAgentHooks, remote, envExample, interactive bool
+	var with, workflows []string
 	c := &cobra.Command{
 		Use:   "init [path]",
 		Short: "Write .local-ci.yml, a devcontainer, a pinned CI Dockerfile and agent docs",
@@ -98,20 +101,47 @@ func cmdInit(g *globals) *cobra.Command {
   .local-ci/Dockerfile             a digest-pinned toolchain image for this project
   AGENTS.md, CLAUDE.md             a marked local-ci section (content outside it is kept)
   .gitignore                       entries for run artifacts
+--with adds a check that is not on by itself: semgrep-registry fetches Semgrep's own
+rules on each run, fs-scan looks for vulnerable packages and misconfiguration without a
+Dockerfile, grype is a second vulnerability scanner. --workflow imports a workflow that
+is not in the usual folder.
 Existing files are never overwritten unless --force is given, which first copies them
 to .local-ci/backups/ (and .local-ci.yml is
 protected, so a forced rewrite that weakens checks still trips the guardrails).`,
 		Example: `  local-ci init
-  local-ci init ../shop --hooks --agent-hooks --remote-workflow --json`,
+  local-ci init ../shop --hooks --agent-hooks --remote-workflow --json
+  local-ci init --with fs-scan,grype --workflow ci/build.yml
+  local-ci init --interactive`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			det, err := app.Detect(app.DetectInput{Path: pathArg(args)})
+			det, err := app.Detect(app.DetectInput{Path: pathArg(args), Workflows: workflows})
 			if err != nil {
 				return err
 			}
-			root := det.Root
+			root, docs := det.Root, !noDocs
+			if interactive {
+				if g.json || !output.IsTerminal(os.Stdin) {
+					return exitcode.New(exitcode.Usage, "--interactive needs a person at a terminal")
+				}
+				err := ask(c.InOrStdin(), os.Stderr, []question{
+					{"Install git hooks, so a commit and a push run their checks", &withHooks},
+					{"Tell coding agents about local-ci in AGENTS.md and CLAUDE.md", &docs},
+					{"Add hooks for Claude Code, Codex and Cursor", &withAgentHooks},
+					{"Add the GitHub workflow that verifies the posted result", &remote},
+					{"List the LOCAL_CI_* settings in .env.example", &envExample},
+					{"Replace files that exist, keeping a copy", &force},
+				})
+				if err != nil {
+					return err
+				}
+			}
 			res := &InitResult{Root: root}
 			cfg := app.Propose(det)
+			for _, name := range with {
+				if !cfg.AddExtra(name) {
+					return exitcode.New(exitcode.Usage, "--with does not know %q; it can be %s", name, strings.Join(config.Extras(), ", "))
+				}
+			}
 			if det.Workflows != nil {
 				res.Unmapped = det.Workflows.Unmapped
 			}
@@ -141,10 +171,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				if kept != "" {
 					res.Backups = append(res.Backups, kept)
 				}
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					return err
-				}
-				if err := os.WriteFile(p, data, mode); err != nil {
+				if err := store.WriteIn(root, p, data, mode); err != nil {
 					return err
 				}
 				res.Written = append(res.Written, rel)
@@ -164,7 +191,14 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			} else if changed {
 				res.Written = append(res.Written, ".gitignore")
 			}
-			if !noDocs {
+			if envExample {
+				if changed, err := ensureEnvExample(root); err != nil {
+					return err
+				} else if changed {
+					res.Written = append(res.Written, ".env.example")
+				}
+			}
+			if docs {
 				ch, err := agentdocs.Write(root)
 				if err != nil {
 					return err
@@ -223,6 +257,10 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 	}
 	c.Flags().BoolVar(&force, "force", false, "overwrite files that already exist")
 	c.Flags().BoolVar(&noDocs, "no-agent-docs", false, "do not touch AGENTS.md or CLAUDE.md")
+	c.Flags().BoolVar(&envExample, "env-example", false, "also list the LOCAL_CI_* settings, as comments, in .env.example")
+	c.Flags().BoolVar(&interactive, "interactive", false, "ask what to write; the answers replace the flags")
+	c.Flags().StringSliceVar(&with, "with", nil, "add an optional check: "+strings.Join(config.Extras(), ", "))
+	c.Flags().StringArrayVar(&workflows, "workflow", nil, "also import this workflow file; repeat for more")
 	c.Flags().BoolVar(&withHooks, "hooks", false, "also install git hooks (local-ci hooks install)")
 	c.Flags().BoolVar(&withAgentHooks, "agent-hooks", false, "also write Claude Code, Codex and Cursor hook configs")
 	c.Flags().BoolVar(&remote, "remote-workflow", false, "also write the trimmed .github/workflows/local-ci-verify.yml")
@@ -249,10 +287,7 @@ func backup(root, rel string, next []byte) (string, error) {
 		return "", err
 	}
 	to := filepath.Join(store.Dir, "backups", time.Now().UTC().Format("20060102T150405.000000Z"), rel)
-	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(to)), 0o700); err != nil {
-		return "", err
-	}
-	return filepath.ToSlash(to), os.WriteFile(filepath.Join(root, to), old, 0o600)
+	return filepath.ToSlash(to), store.WriteIn(root, filepath.Join(root, to), old, 0o600)
 }
 
 func ensureGitignore(root string) (bool, error) {
@@ -277,13 +312,13 @@ func ensureGitignore(root string) (bool, error) {
 		if !strings.HasSuffix(own, "\n") {
 			own += "\n"
 		}
-		return true, os.WriteFile(p, []byte(strings.Join(slices.Insert(lines, at, own), "")), 0o644)
+		return true, store.WriteIn(root, p, []byte(strings.Join(slices.Insert(lines, at, own), "")), 0o644)
 	}
 	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/backups/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
 	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
 		block = "\n" + block
 	}
-	return true, os.WriteFile(p, append(b, []byte(block)...), 0o644)
+	return true, store.WriteIn(root, p, append(b, []byte(block)...), 0o644)
 }
 
 // humanReport prints a run for a person.
@@ -307,9 +342,11 @@ func cmdRun(g *globals) *cobra.Command {
 JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
 
 Tiers and guardrails cannot be changed from the command line; only .local-ci.yml,
-which is protected, can change them. --job, --changed-only and --only-failed
-narrow a run, and a narrowed run is marked partial: it never counts as the last
+which is protected, can change them. --job, --skip, --changed-only, --only-failed,
+--config and --detect narrow or change a run, and a narrowed run is marked partial: it never counts as the last
 passing run and can never be posted as a commit status.
+
+Without a path, LOCAL_CI_PROJECTS names the projects, separated as in PATH.
 
 With several paths every project runs with its own config and keeps its own
 record; the exit code is the most serious one, and --json prints one document
@@ -346,6 +383,12 @@ with a report per project.`,
 			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
+			}
+			if len(args) == 0 {
+				args = filepath.SplitList(os.Getenv("LOCAL_CI_PROJECTS"))
+				if len(args) > 0 {
+					fmt.Fprintf(os.Stderr, "projects from LOCAL_CI_PROJECTS: %s\n", strings.Join(args, ", "))
+				}
 			}
 			if err := folders(args); err != nil {
 				return err
@@ -399,6 +442,18 @@ with a report per project.`,
 	f.BoolVar(&in.ChangedOnly, "changed-only", false, "run only jobs affected by files changed since the base branch")
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
 	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job, in any tier unless --tier is given (repeatable; * stands for any text); guardrails always run")
+	f.StringArrayVar(&in.Skip, "skip", nil, "leave this job out (repeatable; * stands for any text); the run is partial")
+	f.BoolVar(&in.ReviewedOnly, "reviewed-only", false, "refuse to run (exit 2) when a flag, a variable or .env changes what .local-ci.yml asks for; the hooks use it")
+	f.StringVar(&in.ConfigFile, "config", "", "use this configuration file instead of the project's; the run is partial")
+	f.BoolVar(&in.Detect, "detect", false, "without a .local-ci.yml, run the checks init would write; the run is partial")
+	o := &in.Overrides
+	f.StringVar(&o.Pull, "pull", "", "when to pull images: missing, always or never")
+	f.StringVar(&o.OCIRuntime, "oci-runtime", "", "what starts the containers: runsc for gVisor, kata-runtime for Kata")
+	f.StringVar(&o.Profile, "profile", "", "standard, or hardened: no job has a network; the run is partial")
+	f.StringVar(&o.Network, "network", "", "none, registry or open for every job; the run is partial")
+	f.BoolVar(&o.AllowNetwork, "allow-network", false, "keep each job's network under the hardened profile; the run is partial")
+	f.BoolVar(&o.NoContainer, "no-container", false, "run every job on this machine, without a container; the run is partial")
+	f.BoolVar(&in.SkipUnavailable, "skip-unavailable", false, "without a container runtime, leave out the jobs that need one; the run is partial")
 	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
 	f.BoolVar(&in.Committed, "committed", false, "test the last commit instead of the work tree (git, hg, svn, fossil, bzr, sl)")
 	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
@@ -708,30 +763,34 @@ type CleanResult struct {
 func cmdClean(g *globals) *cobra.Command {
 	var keep int
 	var older time.Duration
-	var dry, caches, containers bool
+	var dry, caches, containers, all bool
 	c := &cobra.Command{
 		Use:   "clean [path]",
 		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
 		Long: `clean removes local-ci's own state only: run directories beyond --keep and older
-than --older-than, containers and networks labelled local-ci.run (left by a killed
+than --older-than, temporary folders of that age left by a killed run, containers and networks labelled local-ci.run (left by a killed
 run) unless their run is still going or another user's, and with --caches the
 dependency caches of every project. It never deletes images you
 pulled yourself and never deletes VM snapshots: local-ci only ever resets to your
 clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
-		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers",
+		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers\n  local-ci clean --all --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root := absPath(pathArg(args))
-			runtime := "auto"
+			cfg := &config.Config{}
 			var runtimeNote string
 			if file, r, err := config.Find(root); err == nil {
 				root = r
-				if cfg, err := config.Load(file); err == nil {
-					runtime = cfg.Runner.Runtime
+				if own, err := config.Load(file); err == nil {
+					cfg = own
 				} else {
 					runtimeNote = config.FileName + " cannot be read, so its runner.runtime is not used: " + err.Error()
 				}
 			}
+			if _, err := settings.Apply(cfg, root, settings.Overrides{}); err != nil && runtimeNote == "" {
+				runtimeNote = err.Error()
+			}
+			runtime := cmp.Or(cfg.Runner.Runtime, "auto")
 			st := store.New(root)
 			res := &CleanResult{DryRun: dry, RemovedRuns: []string{}}
 			runs := st.Runs()
@@ -753,7 +812,8 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 					_ = os.RemoveAll(d)
 				}
 			}
-			if containers {
+			res.FreedBytes += pruneTemp(os.TempDir(), cut, dry, res)
+			if containers || all {
 				if runtimeNote != "" {
 					res.Notes = append(res.Notes, runtimeNote)
 				}
@@ -761,7 +821,7 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 				if err != nil {
 					res.Notes = append(res.Notes, err.Error())
 				} else {
-					n, notes := pruneContainers(c.Context(), runtimeCommand(bin), dry)
+					n, notes := runner.PruneContainers(c.Context(), runner.RuntimeCommand(bin), dry, all)
 					res.Containers = n
 					res.Notes = append(res.Notes, notes...)
 				}
@@ -790,8 +850,31 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 	c.Flags().DurationVar(&older, "older-than", 7*24*time.Hour, "only remove runs older than this")
 	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
 	c.Flags().BoolVar(&caches, "caches", false, "also remove the dependency caches of every project")
+	c.Flags().BoolVar(&all, "all", false, "also remove the containers and networks of other users and of runs still going, which then fail")
 	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled local-ci.run")
 	return c
+}
+
+// pruneTemp removes the folders that steps of imported workflows use as RUNNER_TEMP and
+// that a killed run left behind.
+func pruneTemp(dir string, before time.Time, dry bool, res *CleanResult) (freed int64) {
+	left, _ := filepath.Glob(filepath.Join(dir, "local-ci.*"))
+	n := 0
+	for _, d := range left {
+		fi, err := os.Lstat(d)
+		if err != nil || !fi.IsDir() || fi.ModTime().After(before) || len(filepath.Base(d)) != len("local-ci.XXXXXX") {
+			continue
+		}
+		size := dirSize(d)
+		if !dry && os.RemoveAll(d) != nil {
+			continue // another user's
+		}
+		n, freed = n+1, freed+size
+	}
+	if n > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d temporary folder(s) of killed runs in %s", n, dir))
+	}
+	return freed
 }
 
 func dirSize(d string) int64 {

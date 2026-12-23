@@ -25,9 +25,11 @@ import (
 
 // Policy decides per host.
 type Policy struct {
-	Allow     []string // registry allowlist; "*" allows everything (network: open)
-	Paid      []string // paid API hosts; always recorded
-	AllowPaid bool     // true only inside an enabled eval job
+	Allow []string // registry allowlist; "*" allows everything (network: open)
+	Paid  []string // paid API hosts; always recorded
+	// Deprecated: nothing sets it. An eval job reaches its provider through the AI
+	// proxy, which counts what it spends.
+	AllowPaid bool
 	// Local maps a host:port the job uses to where the proxy dials instead: the AI
 	// replay server, which the job knows by the host's name inside a container.
 	// Nothing else on that host is reachable through it.
@@ -77,6 +79,8 @@ type Proxy struct {
 	Default *Policy
 	srv     *http.Server
 	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	plain   *http.Transport
+	tunnels map[net.Conn]bool // both ends of each; nil once the proxy is closed
 }
 
 // Start listens on addr ("127.0.0.1:0" for an ephemeral port).
@@ -85,9 +89,14 @@ func Start(addr string) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Proxy{ln: ln, policies: map[string]Policy{}}
+	p := &Proxy{ln: ln, policies: map[string]Policy{}, tunnels: map[net.Conn]bool{}}
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	p.Dial = d.DialContext
+	p.plain = &http.Transport{
+		DialContext:        func(ctx context.Context, network, addr string) (net.Conn, error) { return p.Dial(ctx, network, addr) },
+		DisableCompression: true, // what the server sent is what the job gets
+		IdleConnTimeout:    time.Minute,
+	}
 	p.srv = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = p.srv.Serve(ln) }()
 	return p, nil
@@ -117,8 +126,42 @@ func (p *Proxy) Events(job string) []report.EgressEvent {
 	return out
 }
 
-// Close stops the proxy.
-func (p *Proxy) Close() error { return p.srv.Close() }
+// Close stops the proxy and ends the tunnels through it, which the server no longer knows.
+func (p *Proxy) Close() error {
+	err := p.srv.Close()
+	p.plain.CloseIdleConnections()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for c := range p.tunnels {
+		c.Close()
+	}
+	p.tunnels = nil
+	return err
+}
+
+// hold remembers the ends of a tunnel for Close, or says that it has been.
+func (p *Proxy) hold(ends ...net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tunnels == nil {
+		return false
+	}
+	for _, c := range ends {
+		p.tunnels[c] = true
+	}
+	return true
+}
+
+func (p *Proxy) release(ends ...net.Conn) {
+	for _, c := range ends {
+		c.Close()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range ends {
+		delete(p.tunnels, c)
+	}
+}
 
 func (p *Proxy) record(e report.EgressEvent) {
 	p.mu.Lock()
@@ -134,12 +177,8 @@ func (p *Proxy) record(e report.EgressEvent) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, _, _ := r.BasicAuth()
-	if token == "" {
-		if u, _, ok := parseProxyAuth(r.Header.Get("Proxy-Authorization")); ok {
-			token = u
-		}
-	}
+	// An Authorization header is for the server the request goes to.
+	token, _, _ := parseProxyAuth(r.Header.Get("Proxy-Authorization"))
 	p.mu.Lock()
 	pol, known := p.policies[token]
 	if !known && p.Default != nil {
@@ -189,8 +228,7 @@ func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, addr string) {
 	r.URL.Host = addr
 	r.RequestURI = ""
 	r.Header.Del("Proxy-Authorization")
-	tr := &http.Transport{DialContext: p.Dial}
-	resp, err := tr.RoundTrip(r)
+	resp, err := p.plain.RoundTrip(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -216,13 +254,33 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addr string) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	client, _, err := hj.Hijack()
+	client, early, err := hj.Hijack()
 	if err != nil {
 		up.Close()
 		return
 	}
-	go func() { _, _ = io.Copy(up, client); up.Close() }()
-	go func() { _, _ = io.Copy(client, up); client.Close() }()
+	if !p.hold(up, client) {
+		up.Close()
+		client.Close()
+		return
+	}
+	go func() {
+		defer p.release(up, client)
+		var both sync.WaitGroup
+		both.Go(func() { oneWay(up, early.Reader) }) // which has what came with the request
+		both.Go(func() { oneWay(client, up) })
+		both.Wait()
+	}()
+}
+
+// oneWay copies until from has nothing more, and tells to so. The other direction goes on.
+func oneWay(to net.Conn, from io.Reader) {
+	_, _ = io.Copy(to, from)
+	if half, ok := to.(interface{ CloseWrite() error }); ok {
+		_ = half.CloseWrite()
+		return
+	}
+	to.Close()
 }
 
 func parseProxyAuth(h string) (user, pass string, ok bool) {

@@ -61,7 +61,7 @@ The research for this ([research](research.md#act)) found act v0.2.96 current an
 
 `.local-ci.yml` (schema version 1, [reference](configuration.md)) is validated twice: against the JSON Schema in `docs/schema/local-ci.schema.json` (also embedded and printed by `local-ci schema config`), then by strict decoding and cross-field checks (unknown services, undeclared secrets, retries above 1). Its sha256 over the effective config goes into every run record and commit status.
 
-Tiers, guardrails and spending caps exist only in this file. No flag or environment variable relaxes them, and the file is a protected path, so changing them is a diff the guardrails flag and a person has to approve.
+Tiers, guardrails and spending caps exist only in this file. No flag, environment variable or personal setting changes them. A few flags and variables do change how jobs run, such as `--skip` and `--no-container`; a run that uses one is partial, says so, and never counts as a pass that can be posted ([Configuration](configuration.md#environment-variables)). The file is a protected path, so changing them is a diff the guardrails flag and a person has to approve.
 
 ## Runners
 
@@ -70,7 +70,7 @@ Every run starts clean:
 - **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.local-ci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
 - **Install once per package per run** with `network: registry` (through the egress proxy) and the shared cache lock; checks then run with `network: none` by default.
 - **A copy per job.** After its install a job gets its own copy of the snapshot and works there, as on a hosted CI service, so it cannot change what another job tests. On APFS, Btrfs and XFS the copy shares its disk blocks until something changes. Hand files over through `$LOCAL_CI_OUT` or build them again; a project whose jobs need one folder sets `runner.workspace: shared`.
-- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit` (1024 by default), CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
+- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit` (1024 by default), CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is mounted only into a job with `socket: true`, which also needs `runner.allow_socket_mount`. Services run on a per-run `--internal` network.
 - **VM.** Reset to the configured snapshot (`prlctl snapshot-switch`, `vmrun revertToSnapshot`, `vagrant snapshot restore`), start, copy the snapshot in over SSH as a tarball, run, copy outputs back, stop.
 - **Host.** Inside the local-ci image, or when configured; only the variables a job declares reach it.
 

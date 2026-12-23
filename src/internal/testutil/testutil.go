@@ -118,6 +118,7 @@ func Hex(t testing.TB, n int) string {
 func Isolate(t testing.TB) {
 	t.Setenv("LOCAL_CI_CONFIG_DIR", t.TempDir())
 	t.Setenv("LOCAL_CI_CACHE_DIR", t.TempDir())
+	t.Setenv("LOCAL_CI_LOG_DIR", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_AUTHOR_NAME", "Test Human")

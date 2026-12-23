@@ -24,29 +24,36 @@ type Checkout struct {
 	CanExport bool `json:"can_export"`
 }
 
+// Only is the one system to look for, or "" for all. It is this person's setting, read
+// once when local-ci starts; a checkout inside another system's needs it.
+var Only string
+
 // Detect finds the working copy dir is in, the nearest one first, or nil.
 func Detect(dir string) *Checkout {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil
 	}
+	is := func(d, system string, names ...string) bool {
+		return (Only == "" || Only == system) && slices.ContainsFunc(names, func(n string) bool { return has(d, n) })
+	}
 	for d := abs; ; d = filepath.Dir(d) {
 		switch {
-		case has(d, ".git"):
+		case is(d, "git", ".git"):
 			return &Checkout{"git", d, true}
-		case has(d, ".hg"):
+		case is(d, "hg", ".hg"):
 			return &Checkout{"hg", d, true}
-		case has(d, ".svn"):
+		case is(d, "svn", ".svn"):
 			return &Checkout{"svn", d, true}
-		case has(d, ".fslckout"), has(d, "_FOSSIL_"):
+		case is(d, "fossil", ".fslckout", "_FOSSIL_"):
 			return &Checkout{"fossil", d, true}
-		case has(d, ".bzr"):
+		case is(d, "bzr", ".bzr"):
 			return &Checkout{"bzr", d, true}
-		case has(d, ".sl"):
+		case is(d, "sl", ".sl"):
 			return &Checkout{"sl", d, true}
-		case has(d, ".p4config"), has(d, "P4CONFIG"):
+		case is(d, "p4", ".p4config", "P4CONFIG"):
 			return &Checkout{"p4", d, false}
-		case has(d, "CVS/Root"):
+		case is(d, "cvs", "CVS/Root"):
 			return &Checkout{"cvs", d, false}
 		}
 		if filepath.Dir(d) == d {
