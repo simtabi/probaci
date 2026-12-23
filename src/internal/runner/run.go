@@ -136,6 +136,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
+	if req.AnyTier {
+		budget = cfg.TierBudget("full") // a job of a slower tier may be among them
+	}
 	rctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
@@ -369,7 +372,7 @@ func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request,
 	if err != nil {
 		return req, nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
-	if !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
+	if !req.AnyTier && !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
 		return req, nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
 	}
 	return req, items, nil
@@ -577,7 +580,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		e.mu.Lock()
 		e.rec.Images[j.Name] = r.Image
 		e.mu.Unlock()
-		if why := e.unsigned(ctx, r.Image); why != "" {
+		if why := e.unsigned(ctx, e.cfg.Image(j)); why != "" {
 			r.Status, r.Reason = report.StatusError, why
 			r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
 			return r
@@ -1090,7 +1093,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	for s := range need {
 		svc := e.cfg.Service(s)
 		image := e.cfg.Mirrored(svc.Image)
-		if why := e.unsigned(ctx, image); why != "" {
+		if why := e.unsigned(ctx, svc.Image); why != "" {
 			e.svcErr[s] = why
 			continue
 		}

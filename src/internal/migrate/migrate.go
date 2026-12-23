@@ -223,6 +223,7 @@ func (m *migration) probaci() error {
 
 	if m.take("docker.enabled") == "false" {
 		m.cfg.Runner.Isolation = "host"
+		m.note("docker.enabled", "it skipped what needs a container; now every job runs on this machine, with no sandbox around it")
 	}
 	switch b := m.take("docker.backend"); b {
 	case "docker", "podman":
@@ -256,11 +257,11 @@ func (m *migration) probaci() error {
 			}
 		case field == "base_url":
 			if v != "" {
-				m.note(key, "local-ci reads GitHub only")
+				m.note(key, "local-ci takes the server from the git remote")
 			}
 		case field == "token_env":
 			if v != "" && (name != "gitlab" || v != "GITLAB_TOKEN") {
-				m.note(key, "local-ci reads GitHub only, with GITHUB_TOKEN or gh")
+				m.note(key, "local-ci reads GitHub with GITHUB_TOKEN or gh, and GitLab with GITLAB_TOKEN")
 			}
 		default:
 			m.note(key, "local-ci has no such setting")
@@ -337,6 +338,7 @@ func (m *migration) images() {
 			r.Mirror = mirror
 		}
 	}
+	// The old tool took an entry as the beginning of any name; here it ends at a slash.
 	list, _ := m.old["security.allow_unsigned"].([]any)
 	delete(m.old, "security.allow_unsigned")
 	for _, v := range list {

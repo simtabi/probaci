@@ -92,6 +92,7 @@ func TestNoSettingGoesWithoutAWord(t *testing.T) {
 	for body, key := range map[string]string{
 		`{"docker": {"backend": "lxc"}}`:                                                                 "docker.backend",
 		`{"docker": {"resources": {"pids_limit": 5}}}`:                                                   "docker.resources.pids_limit",
+		`{"docker": {"enabled": false}}`:                                                                 "docker.enabled",
 		`{"version": 9}`:                                                                                 "version",
 		`{"security": {"registry_mirror": "https://mirror.example"}}`:                                    "security.registry_mirror",
 		`{"security": {"verify_images": "strict", "cosign_identity": "a@example.test"}}`:                 "security.cosign_identity",

@@ -24,6 +24,8 @@ func TestAnUnpinnedImageIsRefusedWhenThePolicySaysSo(t *testing.T) {
 		"allowed by name":          {refuse + ", allow_unpinned: [host.example:5000/alpine]", "host.example:5000/alpine:3", "postgres" + digest, ""},
 		"another tag is not":       {refuse + ", allow_unpinned: ['alpine:3']", "alpine:4", "postgres" + digest, "alpine:4 is not pinned"},
 		"a longer name is not":     {refuse + ", allow_unpinned: [alpine]", "alpine-evil:3", "postgres" + digest, "alpine-evil:3 is not pinned"},
+		"allowed by its folder":    {refuse + ", allow_unpinned: [ghcr.io/acme/]", "ghcr.io/acme/tool:3", "postgres" + digest, ""},
+		"a longer folder is not":   {refuse + ", allow_unpinned: [ghcr.io/acme]", "ghcr.io/acme-evil/tool:3", "postgres" + digest, "is not pinned"},
 		"the local tools image is": {refuse, config.ToolsImage, "postgres" + digest, ""},
 	} {
 		_, err := config.Parse([]byte(policyConfig(c.runner, c.image, c.service)), "x")

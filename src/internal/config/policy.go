@@ -15,9 +15,7 @@ func Pinned(ref string) bool {
 // CheckPinned refuses the first image a job or its services would use that is
 // neither pinned by digest nor listed under runner.allow_unpinned.
 func (c *Config) CheckPinned() error {
-	allowed := func(ref string) bool {
-		return Pinned(ref) || slices.Contains(c.Runner.AllowUnpinned, ref) || slices.Contains(c.Runner.AllowUnpinned, repository(ref))
-	}
+	allowed := func(ref string) bool { return Pinned(ref) || c.UnpinnedAllowed(ref) }
 	const what = "is not pinned by digest and runner.unpinned_images is refuse: use image@sha256:<digest>, or list it under runner.allow_unpinned"
 	for _, j := range c.Jobs {
 		if j.Builtin != "" || j.VM != "" {
@@ -33,6 +31,14 @@ func (c *Config) CheckPinned() error {
 		}
 	}
 	return nil
+}
+
+// UnpinnedAllowed reports whether runner.allow_unpinned lists an image: by its
+// reference, by its name, or by a folder of the registry it is in.
+func (c *Config) UnpinnedAllowed(ref string) bool {
+	return slices.ContainsFunc(c.Runner.AllowUnpinned, func(entry string) bool {
+		return entry == ref || entry == repository(ref) || strings.HasPrefix(ref, strings.TrimSuffix(entry, "/")+"/")
+	})
 }
 
 // Service returns a service of the configuration, or the built-in one of that name.

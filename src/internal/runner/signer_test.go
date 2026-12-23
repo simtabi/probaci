@@ -94,3 +94,12 @@ func TestAnImageStartsOnlyWhenItsSignerIsRight(t *testing.T) {
 		})
 	}
 }
+
+func TestAnImageAllowedWithoutADigestNeedsNoSignature(t *testing.T) {
+	const rules = "parallel: 1, pids: 77, unpinned_images: refuse, allow_unpinned: [golang], image_signer: {identity: ci@example.test, issuer: 'https://issuer.example'}"
+	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin") // no cosign: nothing may ask for it
+	rec, started := runWithRules(t, rules, "golang:1")
+	if a := job(rec, "a"); a.Status != report.StatusPass || len(started) != 2 {
+		t.Errorf("a %+v, started %v", a, started)
+	}
+}
