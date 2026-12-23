@@ -67,7 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=fetch /out/ /usr/local/bin/
 COPY --from=build /out/local-ci /usr/local/bin/local-ci
 # Inside this image the image is the sandbox: jobs run on its host runner.
-ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
 LABEL org.opencontainers.image.source="https://github.com/simtabi/local-ci" \
@@ -89,7 +89,7 @@ FROM golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci GOPATH=/home/ci/go
+ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci GOPATH=/home/ci/go
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -100,7 +100,7 @@ COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work \
     && corepack enable
-ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -110,7 +110,7 @@ COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci PIP_DISABLE_PIP_VERSION_CHECK=1
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -121,7 +121,7 @@ COPY --from=tools /usr/bin/tini /usr/bin/tini
 COPY --from=composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c /usr/bin/composer /usr/local/bin/composer
 RUN apt-get update && apt-get install -y --no-install-recommends git unzip ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host HOME=/home/ci
+ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]

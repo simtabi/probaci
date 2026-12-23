@@ -542,6 +542,12 @@ func CacheRoot(dir string) string {
 	return ""
 }
 
+// proxyFor is the proxy's address for the job that tok stands for. The password says
+// nothing, but without one Python's requests leaves the name out too.
+func (e *engine) proxyFor(tok, addr string) string {
+	return "http://" + tok + ":x@" + e.hostAddr + ":" + portOf(addr)
+}
+
 // ProjectCaches is the folder in CacheRoot that holds one cache per project. The
 // user may choose CacheRoot, so the name cannot be mistaken for theirs.
 const ProjectCaches = "local-ci-projects"
@@ -740,7 +746,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			pol.Local = map[string]string{net.JoinHostPort(e.hostAddr, port): net.JoinHostPort("127.0.0.1", port)}
 		}
 		proxy.Register(tok, pol)
-		spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
+		spec.Proxy = e.proxyFor(tok, proxy.Addr())
 		e.tagJob(tok, j.Name)
 	}
 	if e.needsRelay(j) {
@@ -1011,7 +1017,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			tok := token()
 			e.tagJob(tok, "install")
 			proxy.Register(tok, egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts})
-			spec.Proxy = "http://" + tok + "@" + e.hostAddr + ":" + portOf(proxy.Addr())
+			spec.Proxy = e.proxyFor(tok, proxy.Addr())
 		}
 		e.workMu.Lock() // first, so waiting for a copy does not use up the install's time
 		ictx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))

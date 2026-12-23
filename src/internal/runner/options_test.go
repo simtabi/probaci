@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -173,5 +174,38 @@ func TestLeftoversGoBeforeTheRun(t *testing.T) {
 	calls, _ := os.ReadFile(log)
 	if !strings.HasPrefix(string(calls), "ps\nps\nnetwork\nnetwork\n") || !strings.Contains(string(calls), "\nrun\n") {
 		t.Errorf("calls %q", calls)
+	}
+}
+
+// Their databases take more than the 1 GiB a container's /tmp has.
+func TestScannersKeepTheirDatabaseInTheCache(t *testing.T) {
+	args := strings.Join(runner.Container{Bin: "docker"}.Args(runner.Spec{RunID: "r", Job: "a", Image: "x", Work: t.TempDir(), Out: t.TempDir(), Caches: t.TempDir()}), " ")
+	for _, want := range []string{"TRIVY_CACHE_DIR=/cache/trivy", "GRYPE_DB_CACHE_DIR=/cache/grype"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("no %s in %s", want, args)
+		}
+	}
+	for _, name := range config.Extras() {
+		var c config.Config
+		if !c.AddExtra(name) {
+			t.Fatal(name)
+		}
+		for _, j := range c.Jobs {
+			if strings.Contains(j.Run, "/tmp") {
+				t.Errorf("%s writes to /tmp: %s", j.Name, j.Run)
+			}
+		}
+	}
+}
+
+// Python's requests, and so pip and semgrep, signs in to a proxy only when its address
+// has a password as well as a name.
+func TestTheAddressOfTheProxyHasAPassword(t *testing.T) {
+	lines, _ := startedWith(t, "docker", "parallel: 1", ", install: 'true'")
+	if n := strings.Count(lines, "run --rm"); n != 2 {
+		t.Fatalf("%d containers, want one for the install and one for the job:\n%s", n, lines)
+	}
+	if n := len(regexp.MustCompile(`HTTPS_PROXY=http://\w+:\w+@`).FindAllString(lines, -1)); n != 2 {
+		t.Errorf("%d of 2 have a password:\n%s", n, lines)
 	}
 }

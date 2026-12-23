@@ -451,6 +451,7 @@ var cacheEnv = map[string]string{
 	"GOPATH": "/cache/go", "GOMODCACHE": "/cache/gomod", "GOCACHE": "/cache/gobuild", "CARGO_HOME": "/cache/cargo", "GRADLE_USER_HOME": "/cache/gradle",
 	"MAVEN_OPTS": "-Dmaven.repo.local=/cache/m2", "NUGET_PACKAGES": "/cache/nuget", "BUNDLE_PATH": "/cache/bundle", "PUB_CACHE": "/cache/pub",
 	"MIX_HOME": "/cache/mix", "HEX_HOME": "/cache/hex", "TF_PLUGIN_CACHE_DIR": "/cache/terraform",
+	"TRIVY_CACHE_DIR": "/cache/trivy", "GRYPE_DB_CACHE_DIR": "/cache/grype",
 }
 
 func (c Container) Exec(ctx context.Context, s Spec) (int, error) {

@@ -26,7 +26,7 @@ var extras = map[string]extra{
 	}},
 	"grype": {host: "grype.anchore.io", job: Job{
 		Name: "grype", Kind: "audit", Tool: "grype", Image: "tools", Tiers: []string{"pre-push", "full"},
-		Run: "GRYPE_CHECK_FOR_APP_UPDATE=false GRYPE_DB_CACHE_DIR=/tmp/grype grype dir:. --fail-on high",
+		Run: "GRYPE_CHECK_FOR_APP_UPDATE=false grype dir:. --fail-on high",
 	}},
 }
 
