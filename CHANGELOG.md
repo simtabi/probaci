@@ -42,6 +42,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a setup action's version chooses the image, and an `if:` that is false for a pull request leaves its step
   or job out. `timeout-minutes` of a step and `path` of `actions/checkout` are applied.
 - Workflows of Gitea and Forgejo are imported too.
+- A release carries its source and an SBOM for each archive.
+- `src/scripts/refresh-digests.sh` moves every pinned image to its tag's current digest.
+- The sandbox page maps its controls to the CIS Docker Benchmark and NIST SP 800-190.
 - `doctor` warns about `matrix:` in the configuration, which nothing has ever used.
 - `tui` uses ASCII marks where the locale is not UTF-8, and nothing is coloured with `TERM=dumb`.
 

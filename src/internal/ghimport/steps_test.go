@@ -138,7 +138,8 @@ func TestOneOddJobDoesNotLoseTheOthers(t *testing.T) {
 	}
 }
 
-func TestMatrixValuesAreFilledIn(t *testing.T) {
+// The first value, and since the whole matrix is imported, every other one too.
+func TestTheFirstMatrixValueIsUsed(t *testing.T) {
 	runs, images, reasons := importJobs(t, "  a:\n    timeout-minutes: '${{ matrix.t }}'\n    strategy: {matrix: {node: [22, 24], t: [5]}}\n    steps: [{run: 'echo v${{ matrix.node }}'}]\n"+
 		"  b:\n    strategy: {matrix: {include: [{dir: one}, {dir: two}]}}\n    steps: [{run: 'echo ${{ matrix.dir }}'}]\n"+
 		"  c:\n    steps: [{uses: golangci/golangci-lint-action@v9}]\n"+
