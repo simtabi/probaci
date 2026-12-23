@@ -1,0 +1,67 @@
+package src_test
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// build/targets.txt says what is released, and .goreleaser.yaml is what does it.
+func TestTheReleaseBuildsWhatTargetsSays(t *testing.T) {
+	raw, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Builds []struct {
+			GOOS, GOARCH, GOARM []string
+			Ignore              []struct{ GOOS, GOARCH string }
+		}
+		NFPMs []struct {
+			IDs     []string
+			Formats []string
+		}
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Builds) != 1 {
+		t.Fatalf("%d builds, want 1", len(cfg.Builds))
+	}
+	var built []string
+	b := cfg.Builds[0]
+	for _, goos := range b.GOOS {
+		for _, arch := range b.GOARCH {
+			switch {
+			case slices.ContainsFunc(b.Ignore, func(i struct{ GOOS, GOARCH string }) bool { return i.GOOS == goos && i.GOARCH == arch }):
+			case arch == "arm":
+				for _, v := range b.GOARM {
+					built = append(built, goos+" arm "+v)
+				}
+			default:
+				built = append(built, goos+" "+arch)
+			}
+		}
+	}
+	list, err := os.ReadFile("../build/targets.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, l := range strings.Split(strings.TrimSpace(string(list)), "\n") {
+		if !strings.HasPrefix(l, "#") {
+			said = append(said, l)
+		}
+	}
+	slices.Sort(built)
+	slices.Sort(said)
+	if len(said) < 6 || !slices.Equal(built, said) {
+		t.Errorf("targets.txt %v\nGoReleaser  %v", said, built)
+	}
+	if len(cfg.NFPMs) != 1 || !slices.Equal(cfg.NFPMs[0].Formats, []string{"deb", "rpm", "apk"}) {
+		t.Errorf("Linux packages: %+v", cfg.NFPMs)
+	}
+}
