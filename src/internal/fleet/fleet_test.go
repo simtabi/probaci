@@ -3,6 +3,7 @@ package fleet_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,10 +56,10 @@ func TestConnectionsAndPoolsAreKept(t *testing.T) {
 func TestWhatCannotBeAConnectionOrAPool(t *testing.T) {
 	testutil.Isolate(t)
 	good := fleet.Connection{Name: "widgets", Platform: "github", Repo: "acme/widgets", Token: "gh"}
-	secret := "ghp_" + testutil.Hex(t, 18)
+	secret := fmt.Sprintf("ghp_%s", testutil.Hex(t, 18))
 	for name, change := range map[string]func(*fleet.Connection){
 		"a token itself":         func(c *fleet.Connection) { c.Token = secret },
-		"a token after env":      func(c *fleet.Connection) { c.Token = "env:" + secret + "=" },
+		"a token after env":      func(c *fleet.Connection) { c.Token = fmt.Sprintf("env:%s=", secret) },
 		"no place":               func(c *fleet.Connection) { c.Repo = "" },
 		"two places":             func(c *fleet.Connection) { c.Org = "acme" },
 		"a path as a repository": func(c *fleet.Connection) { c.Repo = "acme/.." },
