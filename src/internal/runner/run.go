@@ -683,6 +683,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
+	if e.inContainer() && vmCfg == nil {
+		script = fetchNodeTools(e.work, j) + script
+	}
 	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
 	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
@@ -960,6 +963,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
 		if e.inContainer() {
 			spec.Caches = cache
+			spec.Script = fetchNodeTools(e.work, j) + j.Install
 		}
 		proxy, perr := e.installProxy()
 		if perr != nil && e.inContainer() {
