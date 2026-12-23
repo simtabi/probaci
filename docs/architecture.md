@@ -48,7 +48,10 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 - Aliases and merge keys are written out first.
 - Each combination of a matrix, after `exclude` and `include`, becomes a job, up to 32. Combinations that do the same here are imported once. Those for macOS or Windows are left out when others run on Linux. Values keep their YAML type, so `false` is false in an `if:`.
 - Setup actions choose the image, with the version they name. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
+- Every job has `GITHUB_ACTIONS`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS`, `RUNNER_TEMP` and the files behind `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`.
 - `needs` becomes `needs`. An `if:` that is false for a pull request leaves its step or job out. A workflow that others call is read as for a pull request.
+
+The jobs are a copy. When a workflow changes, `local-ci doctor` names the jobs that are new, gone or different; `local-ci detect --json` prints the new ones.
 
 Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, other `${{ }}` expressions, and macOS or Windows `runs-on`, which need a VM.
 
@@ -67,7 +70,7 @@ Every run starts clean:
 - **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.local-ci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
 - **Install once per package per run** with `network: registry` (through the egress proxy) and the shared cache lock; checks then run with `network: none` by default.
 - **A copy per job.** After its install a job gets its own copy of the snapshot and works there, as on a hosted CI service, so it cannot change what another job tests. On APFS, Btrfs and XFS the copy shares its disk blocks until something changes. Hand files over through `$LOCAL_CI_OUT` or build them again; a project whose jobs need one folder sets `runner.workspace: shared`.
-- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit`, CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
+- **Container.** Each job is a fresh `run --rm` named `lci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit` (1024 by default), CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$LOCAL_CI_OUT` at `/out`. The host runtime socket is never mounted. Services run on a per-run `--internal` network.
 - **VM.** Reset to the configured snapshot (`prlctl snapshot-switch`, `vmrun revertToSnapshot`, `vagrant snapshot restore`), start, copy the snapshot in over SSH as a tarball, run, copy outputs back, stop.
 - **Host.** Inside the local-ci image, or when configured; only the variables a job declares reach it.
 

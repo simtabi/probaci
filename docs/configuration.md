@@ -33,8 +33,8 @@
 | `pids` | 1024 | processes in one container, 16 to 65536 |
 | `registry_mirror` | none | a host, with an optional path, that Docker Hub's images are pulled from, such as `mirror.example/hub`. An image that names its own registry (`ghcr.io/…`) stays there |
 | `unpinned_images` | `warn` | `warn`: `doctor` lists images without a digest; `refuse`: a job or service with one is a config error (exit 3) |
-| `allow_unpinned` | none | images that `refuse` lets through, as `name` or `name:tag` |
-| `image_signer` | none | `{identity, issuer}`: every image must carry a [cosign](https://docs.sigstore.dev/cosign/) signature by that identity, checked once per run before anything of it starts. It needs `cosign` and a digest on every image; anything else is exit 4 |
+| `allow_unpinned` | none | images that need no digest and no signature, as `name`, `name:tag`, or a folder such as `ghcr.io/acme` |
+| `image_signer` | none | `{identity, issuer}`: every image must carry a [cosign](https://docs.sigstore.dev/cosign/) signature by that identity, checked once per run before anything of it starts. It needs `cosign` and a digest on every image that `allow_unpinned` does not list; anything else is exit 4 |
 | `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote |
 | `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
 
