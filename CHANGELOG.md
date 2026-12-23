@@ -44,6 +44,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `(( ))`, in backticks, a `case` or `$'...'`, and in a heredoc whose word has a dash.
 - `init`, `agent-docs`, `hooks install` and `config migrate` wrote through a link in the repository to a file
   outside it. They refuse now.
+- A private key printed in lines shorter than 40 characters could show in a log: a line without a digit, and
+  everything after the eighth line.
 - The Windows VM script takes Git from its own release, checked, since Windows Server Core has no winget.
 
 ### Added to finish the port of probaci and FlowForge

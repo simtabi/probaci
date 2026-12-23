@@ -27,8 +27,15 @@ func TestEveryPageOfTheDocumentationIsInGit(t *testing.T) {
 			t.Errorf("README links to %s: %v", m[1], err)
 		}
 	}
-	if !gitx.IsRepo("..") {
-		return // a source archive has no index to ask
+	// In a run's snapshot an ignored page is missing, which the links above show. Git
+	// is asked only in the checkout itself: it ignores the folder of a snapshot.
+	here, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := filepath.EvalSymlinks(gitx.Toplevel(".."))
+	if real, _ := filepath.EvalSymlinks(here); err != nil || top != real {
+		return
 	}
 	for _, p := range pages {
 		if out, err := gitx.Run("..", "check-ignore", "--no-index", filepath.ToSlash(p[3:])); err == nil {
