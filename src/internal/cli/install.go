@@ -13,16 +13,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/diag"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/settings"
 )
 
 func programName() string {
 	if runtime.GOOS == "windows" {
-		return "local-ci.exe"
+		return "probaci.exe"
 	}
-	return "local-ci"
+	return "probaci"
 }
 
 // programFolder is where install puts the program.
@@ -32,13 +32,13 @@ func programFolder(dir string, system bool) (string, error) {
 	}
 	if runtime.GOOS == "windows" {
 		if system {
-			return filepath.Join(cmp.Or(os.Getenv("ProgramFiles"), `C:\Program Files`), "local-ci"), nil
+			return filepath.Join(cmp.Or(os.Getenv("ProgramFiles"), `C:\Program Files`), "probaci"), nil
 		}
 		base := os.Getenv("LocalAppData")
 		if base == "" {
 			return "", errors.New("LocalAppData is not set; use --dir")
 		}
-		return filepath.Join(base, "Programs", "local-ci"), nil
+		return filepath.Join(base, "Programs", "probaci"), nil
 	}
 	if system {
 		return "/usr/local/bin", nil
@@ -57,10 +57,10 @@ func cmdInstall(g *globals) *cobra.Command {
 		Use:   "install",
 		Short: "Copy this program to a folder on your PATH",
 		Long: `install copies the program that is running to ~/.local/bin
-(%LocalAppData%\Programs\local-ci on Windows), or with --system to /usr/local/bin
-(%ProgramFiles%\local-ci). It never asks for more rights: run it with those the
+(%LocalAppData%\Programs\probaci on Windows), or with --system to /usr/local/bin
+(%ProgramFiles%\probaci). It never asks for more rights: run it with those the
 folder needs. A symbolic link of that name is left alone.`,
-		Example: "  local-ci install\n  local-ci install --dir ~/bin",
+		Example: "  probaci install\n  probaci install --dir ~/bin",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			self, err := os.Executable()
@@ -82,7 +82,7 @@ folder needs. A symbolic link of that name is left alone.`,
 			return printer(g).Emit(map[string]any{"installed": to, "on_path": onPath}, func(w io.Writer) {
 				fmt.Fprintf(w, "installed %s\n", to)
 				if !onPath {
-					fmt.Fprintf(w, "%s is not on your PATH; add it to run local-ci by name\n", folder)
+					fmt.Fprintf(w, "%s is not on your PATH; add it to run probaci by name\n", folder)
 				}
 			})
 		},
@@ -111,7 +111,7 @@ func installProgram(from, to string) error {
 		return err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(to), ".local-ci-*")
+	tmp, err := os.CreateTemp(filepath.Dir(to), ".probaci-*")
 	if err != nil {
 		return err
 	}
@@ -137,9 +137,9 @@ func cmdUninstall(g *globals) *cobra.Command {
 		Use:   "uninstall",
 		Short: "Remove the program that install copied",
 		Long: `uninstall removes the program from the folder install uses. --purge also removes
-your own settings file with its copies, and local-ci's log about itself. Your signing
-key, the dependency caches ("local-ci clean --caches") and everything in a project stay.`,
-		Example: "  local-ci uninstall --dry-run\n  local-ci uninstall --purge",
+your own settings file with its copies, and probaci's log about itself. Your signing
+key, the dependency caches ("probaci clean --caches") and everything in a project stay.`,
+		Example: "  probaci uninstall --dry-run\n  probaci uninstall --purge",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			folder, err := programFolder(dir, system)
@@ -194,7 +194,7 @@ key, the dependency caches ("local-ci clean --caches") and everything in a proje
 	}
 	c.Flags().BoolVar(&system, "system", false, "the copy for every user of this machine")
 	c.Flags().StringVar(&dir, "dir", "", "this folder instead")
-	c.Flags().BoolVar(&purge, "purge", false, "also remove your own settings and local-ci's log about itself")
+	c.Flags().BoolVar(&purge, "purge", false, "also remove your own settings and probaci's log about itself")
 	c.Flags().BoolVar(&dry, "dry-run", false, "say what would be removed")
 	return c
 }

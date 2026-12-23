@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // question is one yes-or-no answer; answer holds what an empty line means.
@@ -50,24 +50,24 @@ func ask(in io.Reader, out io.Writer, all []question) error {
 	return nil
 }
 
-const envExampleHead = "# local-ci settings for this checkout"
+const envExampleHead = "# probaci settings for this checkout"
 
-// envExampleText lists what a project's .env can say to local-ci.
+// envExampleText lists what a project's .env can say to probaci.
 const envExampleText = envExampleHead + `. Copy a line to .env and remove its #.
 # Speed only:
-# LOCAL_CI_RUNTIME=podman         # auto | docker | podman | nerdctl
-# LOCAL_CI_PULL=missing           # missing | always | never
-# LOCAL_CI_CPUS=4
-# LOCAL_CI_MEMORY=8g
-# LOCAL_CI_PARALLEL=4
-# LOCAL_CI_OCI_RUNTIME=runsc      # gVisor; kata-runtime for Kata
+# PROBACI_RUNTIME=podman         # auto | docker | podman | nerdctl
+# PROBACI_PULL=missing           # missing | always | never
+# PROBACI_CPUS=4
+# PROBACI_MEMORY=8g
+# PROBACI_PARALLEL=4
+# PROBACI_OCI_RUNTIME=runsc      # gVisor; kata-runtime for Kata
 # These change what is checked, so the run is partial and cannot be posted:
-# LOCAL_CI_NO_CONTAINER=1
-# LOCAL_CI_PROFILE=hardened       # standard | hardened
-# LOCAL_CI_NETWORK=none           # none | registry | open
-# LOCAL_CI_ALLOW_NETWORK=1        # keeps the network under the hardened profile
-# LOCAL_CI_TIMEOUT=20m
-# LOCAL_CI_VERIFY_IMAGES=on       # on | off
+# PROBACI_NO_CONTAINER=1
+# PROBACI_PROFILE=hardened       # standard | hardened
+# PROBACI_NETWORK=none           # none | registry | open
+# PROBACI_ALLOW_NETWORK=1        # keeps the network under the hardened profile
+# PROBACI_TIMEOUT=20m
+# PROBACI_VERIFY_IMAGES=on       # on | off
 `
 
 // ensureEnvExample adds the settings to .env.example, after what is there.

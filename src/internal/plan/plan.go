@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Request is what the caller asked for. Only selection lives here: nothing in a

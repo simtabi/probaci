@@ -18,7 +18,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 // Commander runs an external command; tests replace it.

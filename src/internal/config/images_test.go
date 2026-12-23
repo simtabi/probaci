@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 // The tools image's per-ecosystem stages (image/Dockerfile) and the job

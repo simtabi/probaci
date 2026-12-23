@@ -39,7 +39,7 @@ type Provider struct {
 	Suffix   string // appended to the base URL in EnvVar, e.g. /v1
 }
 
-// Providers are the SDK base-URL conventions local-ci knows. An SDK that reads none
+// Providers are the SDK base-URL conventions probaci knows. An SDK that reads none
 // of these still cannot reach a paid host: the egress guard blocks and records it.
 var Providers = []Provider{
 	{Name: "openai", Upstream: "https://api.openai.com", EnvVar: "OPENAI_BASE_URL", Suffix: "/v1"},
@@ -118,7 +118,7 @@ func (s *Server) Port() string {
 // Env returns the variables a job needs, for a server reachable at host.
 func (s *Server) Env(host string) map[string]string {
 	port := s.Port()
-	env := map[string]string{"LOCAL_CI_AI_MODE": s.opt.Mode}
+	env := map[string]string{"PROBACI_AI_MODE": s.opt.Mode}
 	prefix := ""
 	if s.opt.Token != "" {
 		prefix = "/" + s.opt.Token
@@ -184,7 +184,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.opt.Token != "" {
 		tok, rest, _ := strings.Cut(full, "/")
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.opt.Token)) != 1 {
-			fail(w, http.StatusForbidden, "local-ci ai proxy: use the base URL from the job's environment")
+			fail(w, http.StatusForbidden, "probaci ai proxy: use the base URL from the job's environment")
 			return
 		}
 		full = rest
@@ -197,7 +197,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if prov == nil {
-		fail(w, http.StatusNotFound, "local-ci ai proxy: unknown provider prefix "+parts[0])
+		fail(w, http.StatusNotFound, "probaci ai proxy: unknown provider prefix "+parts[0])
 		return
 	}
 	rest := "/"
@@ -220,7 +220,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch s.opt.Mode {
 	case "local":
 		if prov.Name != "openai" {
-			fail(w, http.StatusNotImplemented, "local-ci ai proxy: local mode serves the OpenAI-compatible API only; record "+prov.Name+" responses instead")
+			fail(w, http.StatusNotImplemented, "probaci ai proxy: local mode serves the OpenAI-compatible API only; record "+prov.Name+" responses instead")
 			return
 		}
 		s.forward(w, r, strings.TrimSuffix(s.opt.LocalURL, "/v1")+rest+query, rewriteModel(body, s.opt.LocalModel), nil, false)
@@ -243,7 +243,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.stats.Replayed++
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", c.Type)
-		w.Header().Set("X-Local-Ci-Replay", key)
+		w.Header().Set("X-Probaci-Replay", key)
 		w.WriteHeader(c.Status)
 		_, _ = io.WriteString(w, c.Body)
 		return
@@ -255,7 +255,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.stats.Missing = append(s.stats.Missing, prov.Name+" "+r.Method+" "+saved+" key="+key)
 	s.mu.Unlock()
-	fail(w, http.StatusNotImplemented, fmt.Sprintf("local-ci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, saved, key))
+	fail(w, http.StatusNotImplemented, fmt.Sprintf("probaci: no recording for %s %s (key %s). Tests run offline; ask a human to record it with ai.record: true, or mock the call.", r.Method, saved, key))
 }
 
 // checkCap reserves one request, or says why no more may be sent. The request is
@@ -267,17 +267,17 @@ func (s *Server) checkCap() string {
 	if s.opt.MaxRequests > 0 && s.stats.Forwarded >= s.opt.MaxRequests {
 		s.stats.Refused++
 		s.stats.CapHit = fmt.Sprintf("request cap %d reached", s.opt.MaxRequests)
-		return "local-ci: eval " + s.stats.CapHit
+		return "probaci: eval " + s.stats.CapHit
 	}
 	if s.opt.MaxUSD > 0 && s.stats.SpendUSD >= s.opt.MaxUSD {
 		s.stats.Refused++
 		s.stats.CapHit = fmt.Sprintf("spend cap $%.2f reached", s.opt.MaxUSD)
-		return "local-ci: eval " + s.stats.CapHit
+		return "probaci: eval " + s.stats.CapHit
 	}
 	if s.unmetered != "" {
 		s.stats.Refused++
 		s.stats.CapHit = "spend unknown: " + s.unmetered
-		return "local-ci: eval stopped, " + s.stats.CapHit
+		return "probaci: eval stopped, " + s.stats.CapHit
 	}
 	s.stats.Forwarded++
 	return ""
@@ -307,7 +307,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, bod
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		fail(w, http.StatusBadGateway, "local-ci ai proxy: "+err.Error())
+		fail(w, http.StatusBadGateway, "probaci ai proxy: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
@@ -457,7 +457,7 @@ func rewriteModel(body []byte, model string) []byte {
 func fail(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	b, _ := json.Marshal(map[string]any{"error": map[string]any{"type": "local_ci", "message": msg}})
+	b, _ := json.Marshal(map[string]any{"error": map[string]any{"type": "probaci", "message": msg}})
 	_, _ = w.Write(b)
 }
 

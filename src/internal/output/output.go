@@ -1,4 +1,4 @@
-// Package output decides how results are printed. local-ci never prompts and never
+// Package output decides how results are printed. probaci never prompts and never
 // pages; colour appears only when stdout is a terminal NO_COLOR is unset
 // and TERM is not dumb.
 package output

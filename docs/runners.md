@@ -1,12 +1,12 @@
 # Your own runners
 
-local-ci can keep the places your own GitHub Actions runners serve, list the runners there, and find workflows that would let a stranger run code on your computer. It does not start runners yet.
+probaci can keep the places your own GitHub Actions runners serve, list the runners there, and find workflows that would let a stranger run code on your computer. It does not start runners yet.
 
 ## Connect a repository
 
 ```bash
-local-ci runners connect github acme/widgets
-local-ci runners connections
+probaci runners connect github acme/widgets
+probaci runners connections
 ```
 
 `connect` asks GitHub whether the token may manage runners there, and keeps nothing if it may not. For an organisation, add `--org`.
@@ -31,8 +31,8 @@ Anyone can open a pull request against a public repository, and its code would r
 A pool is a number of equal runners for one connection:
 
 ```bash
-local-ci runners pool add fast --on widgets --max 2 --labels linux,arm64
-local-ci runners pools
+probaci runners pool add fast --on widgets --max 2 --labels linux,arm64
+probaci runners pools
 ```
 
 `--backend` says where a job runs:
@@ -48,7 +48,7 @@ All runners of a pool together cannot have more processors than the computer.
 ## Check your workflows
 
 ```bash
-local-ci runners check
+probaci runners check
 ```
 
 For each job that can reach a runner of your own, it reports:
@@ -59,9 +59,9 @@ For each job that can reach a runner of your own, it reports:
 
 A job counts as one of these unless the file names only runners of GitHub's: labels that begin with `ubuntu-`, `windows-` or `macos-`. So a runner chosen by a variable counts, and so does a larger GitHub runner with a name of its own. A workflow that others call is taken for one that a pull request starts.
 
-local-ci knows the usual forms of the condition and reports any other, even one that is right.
+probaci knows the usual forms of the condition and reports any other, even one that is right.
 
-`local-ci runners snippet fast` prints a job with the condition, the pool's labels and a time limit.
+`probaci runners snippet fast` prints a job with the condition, the pool's labels and a time limit.
 
 ## Where it is kept
 

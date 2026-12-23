@@ -1,6 +1,6 @@
 # Configuration
 
-`.local-ci.yml` at the project root, schema version 1. `local-ci init` generates it; every field can be edited. Editors validate it through the `yaml-language-server` comment `init` writes, against [`docs/schema/local-ci.schema.json`](schema/local-ci.schema.json).
+`.probaci.yml` at the project root, schema version 1. `probaci init` generates it; every field can be edited. Editors validate it through the `yaml-language-server` comment `init` writes, against [`docs/schema/probaci.schema.json`](schema/probaci.schema.json).
 
 ## Top level
 
@@ -60,7 +60,7 @@
 | `install` | dependency install, run once per package per run with registry network; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
 | `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
-| `junit`, `sarif` | report globs; `$LOCAL_CI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
+| `junit`, `sarif` | report globs; `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
 | `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |
@@ -75,11 +75,11 @@
 
 ### Checks that are off until you ask
 
-`local-ci init --with <name>` adds these to a new `.local-ci.yml`:
+`probaci init --with <name>` adds these to a new `.probaci.yml`:
 
 | Name | Job | Does | Why it is not on by itself |
 |---|---|---|---|
-| `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with local-ci |
+| `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with probaci |
 | `fs-scan` | `fs-scan`, tiers pre-push and full | trivy on the project's files: vulnerable packages and misconfiguration, without a Dockerfile | the audit jobs read the same lockfiles |
 | `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
 
@@ -94,14 +94,14 @@ secrets:
   SIGNING:         {from: sops, ref: signing_key, file: secrets.enc.yaml}  # sops --decrypt --extract
 ```
 
-A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$LOCAL_CI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not. With a `dotenv` secret, the other values of that file are masked as well when their name or shape is that of a credential. A short or plain word under such a name is masked only where it stands alone, and `true`, short numbers, names, paths and addresses without a password stay readable. Declare a value to have it masked everywhere.
+A secret reaches only the job that lists it, is held in memory only, and is masked in logs, test reports, the record and the files the job leaves in `$PROBACI_OUT`. Its XML and JSON escaped forms and each line of a multi-line value are masked too; other encodings, such as base64, are not. With a `dotenv` secret, the other values of that file are masked as well when their name or shape is that of a credential. A short or plain word under such a name is masked only where it stands alone, and `true`, short numbers, names, paths and addresses without a password stay readable. Declare a value to have it masked everywhere.
 
 ## `guardrails`
 
 | Field | Default | Meaning |
 |---|---|---|
-| `protected` | always includes the defaults (`.local-ci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
-| `approvals_file` | `.local-ci/approvals.yml` | human approvals |
+| `protected` | always includes the defaults (`.probaci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
+| `approvals_file` | `.probaci/approvals.yml` | human approvals |
 | `agent_identities` | none | git author names/emails whose commits cannot approve |
 | `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
 | `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
@@ -127,11 +127,11 @@ vms:
 
 ## `remote`
 
-`status_context` (default `local-ci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
+`status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
 
 ## <a name="your-own-settings"></a>Your own settings
 
-What is checked belongs to the project, in `.local-ci.yml`. How fast it runs on your machine, and with which programs, is yours. `local-ci config init` writes a file for that in which every line is a comment; `config edit`, `config reset` and `config restore` change it and keep copies.
+What is checked belongs to the project, in `.probaci.yml`. How fast it runs on your machine, and with which programs, is yours. `probaci config init` writes a file for that in which every line is a comment; `config edit`, `config reset` and `config restore` change it and keep copies.
 
 | Setting | Values |
 |---|---|
@@ -139,17 +139,17 @@ What is checked belongs to the project, in `.local-ci.yml`. How fast it runs on 
 | `oci_runtime` | `runsc`, `kata-runtime`, or another your runtime has |
 | `pull` | `missing`, `always`, `never` |
 | `cpus`, `memory`, `parallel` | as under `runner` |
-| `state_dir` | a full path that keeps runs there instead of in each project's `.local-ci/` |
+| `state_dir` | a full path that keeps runs there instead of in each project's `.probaci/` |
 | `vcs` | `git`, `hg`, `svn`, `fossil`, `bzr`, `sl`, `p4`, `cvs`: look for this one only |
 | `banner` | `false` leaves out the banner of the bare command |
 | `tui.theme`, `tui.refresh_hz` | `auto`, `mono` or `ascii`; 1 to 60 redraws a second |
 
 Later wins:
 
-1. the file for every user: `/etc/local-ci/config.yml`, `/Library/Application Support/local-ci/config.yml` on macOS, `%ProgramData%\local-ci\config.yml` on Windows;
-2. your file, whose path `local-ci config init` prints;
-3. the project's `.local-ci.yml`;
-4. the lines of the project's `.env` that begin with `LOCAL_CI_`;
+1. the file for every user: `/etc/probaci/config.yml`, `/Library/Application Support/probaci/config.yml` on macOS, `%ProgramData%\probaci\config.yml` on Windows;
+2. your file, whose path `probaci config init` prints;
+3. the project's `.probaci.yml`;
+4. the lines of the project's `.env` that begin with `PROBACI_`;
 5. the environment;
 6. a flag.
 
@@ -159,32 +159,32 @@ These set the same as your own settings. A run that uses them is an ordinary run
 
 | Variable | Sets |
 |---|---|
-| `LOCAL_CI_RUNTIME`, `LOCAL_CI_PULL`, `LOCAL_CI_CPUS`, `LOCAL_CI_MEMORY`, `LOCAL_CI_PARALLEL` | the setting of that name |
-| `LOCAL_CI_OCI_RUNTIME` | `oci_runtime`. If the project names another one, the run is partial, as with `LOCAL_CI_PULL` and `pull` |
-| `LOCAL_CI_STATE_DIR` | `state_dir`; not read from a project's `.env` |
+| `PROBACI_RUNTIME`, `PROBACI_PULL`, `PROBACI_CPUS`, `PROBACI_MEMORY`, `PROBACI_PARALLEL` | the setting of that name |
+| `PROBACI_OCI_RUNTIME` | `oci_runtime`. If the project names another one, the run is partial, as with `PROBACI_PULL` and `pull` |
+| `PROBACI_STATE_DIR` | `state_dir`; not read from a project's `.env` |
 
 These change what the reviewed configuration says. **A run that uses one is partial**: it says which, never counts as the last passing run, and cannot be posted as a commit status. The git and agent hooks refuse such a run (`run --reviewed-only`), so a push needs the run the file asks for.
 
 | Variable | Flag of `run` | Does |
 |---|---|---|
-| `LOCAL_CI_NO_CONTAINER=true` | `--no-container` | runs every job on this machine |
-| `LOCAL_CI_PROFILE` | `--profile` | `standard` or `hardened` |
-| `LOCAL_CI_NETWORK` | `--network` | `none`, `registry` or `open` for every job |
-| `LOCAL_CI_ALLOW_NETWORK=true` | `--allow-network` | keeps each job's network under `hardened` |
-| `LOCAL_CI_TIMEOUT` | | the timeout of jobs without their own |
-| `LOCAL_CI_VERIFY_IMAGES` | | `off` skips `image_signer` and `unpinned_images: refuse`; `on` makes a bad signature stop the run, and leaves it a full one |
+| `PROBACI_NO_CONTAINER=true` | `--no-container` | runs every job on this machine |
+| `PROBACI_PROFILE` | `--profile` | `standard` or `hardened` |
+| `PROBACI_NETWORK` | `--network` | `none`, `registry` or `open` for every job |
+| `PROBACI_ALLOW_NETWORK=true` | `--allow-network` | keeps each job's network under `hardened` |
+| `PROBACI_TIMEOUT` | | the timeout of jobs without their own |
+| `PROBACI_VERIFY_IMAGES` | | `off` skips `image_signer` and `unpinned_images: refuse`; `on` makes a bad signature stop the run, and leaves it a full one |
 
 Guardrails, coverage and spending limits are in the reviewed file only. `init --env-example` lists the variables, as comments, in `.env.example`.
 
-These say where local-ci looks or writes:
+These say where probaci looks or writes:
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `LOCAL_CI_PROJECTS` | none | the projects of a `run` without a path, separated as in `PATH` |
-| `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | holds `local-ci-projects`, one dependency cache per project; installs hold its lock |
-| `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key and your own settings live |
-| `LOCAL_CI_PACKER_DIR` | `share/local-ci/packer` beside the binary, else `vm/packer` | the Packer templates `local-ci vm build` uses |
-| `LOCAL_CI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside local-ci's own image (see [Installation](installation.md)) |
+| `PROBACI_PROJECTS` | none | the projects of a `run` without a path, separated as in `PATH` |
+| `PROBACI_CACHE_DIR` | the user cache dir plus `probaci` (`~/Library/Caches/probaci` on macOS) | holds `probaci-projects`, one dependency cache per project; installs hold its lock |
+| `PROBACI_CONFIG_DIR` | the user config dir plus `probaci` | where the run-record signing key and your own settings live |
+| `PROBACI_PACKER_DIR` | `share/probaci/packer` beside the binary, else `vm/packer` | the Packer templates `probaci vm build` uses |
+| `PROBACI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside probaci's own image (see [Installation](installation.md)) |
 
 ---
 

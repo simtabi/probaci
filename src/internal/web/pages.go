@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/doctor"
-	"github.com/simtabi/local-ci/src/internal/notices"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/notices"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 const (
@@ -154,7 +154,7 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stopServer(w http.ResponseWriter, r *http.Request) {
-	s.page(w, r, http.StatusOK, "error", "", "Stopped", failure{Status: http.StatusOK, Heading: "local-ci serve has stopped", Text: "You can close this tab. Run local-ci serve to open the pages again."})
+	s.page(w, r, http.StatusOK, "error", "", "Stopped", failure{Status: http.StatusOK, Heading: "probaci serve has stopped", Text: "You can close this tab. Run probaci serve to open the pages again."})
 	s.cancel()
 }
 
@@ -300,7 +300,7 @@ func (s *Server) find(w http.ResponseWriter, r *http.Request) (string, *report.R
 			}
 		}
 	}
-	s.fail(w, r, http.StatusNotFound, "No such run", "There is no record of this run. `local-ci clean` removes old ones.")
+	s.fail(w, r, http.StatusNotFound, "No such run", "There is no record of this run. `probaci clean` removes old ones.")
 	return "", nil, false
 }
 
@@ -327,7 +327,7 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="local-ci-record.json"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="probaci-record.json"`)
 	_, _ = w.Write(b)
 }
 
@@ -349,7 +349,7 @@ func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 	}
 	b, cut, err := readLog(store.New(root).RunDir(rec.ID), rec.Jobs[i].LogPath)
 	if err != nil {
-		s.failLink(w, r, http.StatusNotFound, "No log", "This job left no log, or `local-ci clean` removed it.", "/runs/"+rec.ID, "Back to the run")
+		s.failLink(w, r, http.StatusNotFound, "No log", "This job left no log, or `probaci clean` removed it.", "/runs/"+rec.ID, "Back to the run")
 		return
 	}
 	s.page(w, r, http.StatusOK, "log", "runs", "Log of "+report.Plain(name), logData{rec.ID, name, report.Plain(string(b)), cut})

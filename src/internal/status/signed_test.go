@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/status"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // Only a record this machine signed is evidence; the hash alone has no secret.
@@ -18,12 +18,12 @@ func TestOnlyThisMachinesSignatureCanBePosted(t *testing.T) {
 	dir := testutil.Repo(t, map[string]string{"a": "1"})
 	testutil.Git(t, dir, "remote", "add", "origin", "https://github.com/acme/app.git")
 	r := passing(testutil.Git(t, dir, "rev-parse", "HEAD"))
-	post := func() error { _, err := status.Prepare(dir, r, "local-ci/pre-push", ""); return err }
+	post := func() error { _, err := status.Prepare(dir, r, "probaci/pre-push", ""); return err }
 
 	if err := post(); err == nil || !strings.Contains(err.Error(), "signing key") {
 		t.Errorf("no key on this machine: %v", err)
 	}
-	mine, err := report.SigningKey(os.Getenv("LOCAL_CI_CONFIG_DIR"))
+	mine, err := report.SigningKey(os.Getenv("PROBACI_CONFIG_DIR"))
 	if err != nil {
 		t.Fatal(err)
 	}

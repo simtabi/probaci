@@ -12,48 +12,48 @@ import (
 )
 
 // GitHub runs each step in a shell of its own: bash if there is one, else sh.
-const pickShell = `lci_step=$(command -v bash || command -v sh)`
+const pickShell = `pbc_step=$(command -v bash || command -v sh)`
 
 // A step with timeout-minutes runs under timeout where the image has it. Without it
 // the job's own timeout is the limit.
-const findTimeout = `lci_limit=$(command -v timeout || true)`
+const findTimeout = `pbc_limit=$(command -v timeout || true)`
 
 // Steps hand values to later steps through files GitHub names in the environment.
 // runnerFiles creates the files, and the two functions of readFiles read them after
 // every step but the last: a step may write to them through a script it starts.
-const runnerFiles = `export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/local-ci.XXXXXX")"
+const runnerFiles = `export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/probaci.XXXXXX")"
 trap 'rm -rf "$RUNNER_TEMP"' EXIT
 export GITHUB_ENV="$RUNNER_TEMP/env" GITHUB_PATH="$RUNNER_TEMP/path" GITHUB_OUTPUT="$RUNNER_TEMP/output" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
 touch "$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"`
 
-// Its own variables begin with lci_, or a step that sets one called name would lose it.
+// Its own variables begin with pbc_, or a step that sets one called name would lose it.
 // A name that no shell variable can have is said and left out.
 const readFiles = `set_env() {
   case "$1" in
-    ''|[0-9]*|*[!A-Za-z0-9_]*) echo "local-ci: GITHUB_ENV: $1 cannot be set here" >&2 ;;
+    ''|[0-9]*|*[!A-Za-z0-9_]*) echo "probaci: GITHUB_ENV: $1 cannot be set here" >&2 ;;
     *) export "$1=$2" ;;
   esac
 }
 read_env() {
-  while IFS= read -r lci_line || [ -n "$lci_line" ]; do
-    lci_name=${lci_line%%<<*}
-    case "$lci_name" in
-      *=*) set_env "${lci_line%%=*}" "${lci_line#*=}" ;;
-      "$lci_line") ;;
+  while IFS= read -r pbc_line || [ -n "$pbc_line" ]; do
+    pbc_name=${pbc_line%%<<*}
+    case "$pbc_name" in
+      *=*) set_env "${pbc_line%%=*}" "${pbc_line#*=}" ;;
+      "$pbc_line") ;;
       *)
-        lci_end=${lci_line#*<<} lci_value=
-        while { IFS= read -r lci_line || [ -n "$lci_line" ]; } && [ "$lci_line" != "$lci_end" ]; do
-          lci_value="$lci_value${lci_value:+
-}$lci_line"
+        pbc_end=${pbc_line#*<<} pbc_value=
+        while { IFS= read -r pbc_line || [ -n "$pbc_line" ]; } && [ "$pbc_line" != "$pbc_end" ]; do
+          pbc_value="$pbc_value${pbc_value:+
+}$pbc_line"
         done
-        set_env "$lci_name" "$lci_value"
+        set_env "$pbc_name" "$pbc_value"
         ;;
     esac
   done <"$GITHUB_ENV"
   : >"$GITHUB_ENV"
 }
 read_path() {
-  while IFS= read -r lci_line || [ -n "$lci_line" ]; do PATH="$lci_line:$PATH"; done <"$GITHUB_PATH"
+  while IFS= read -r pbc_line || [ -n "$pbc_line" ]; do PATH="$pbc_line:$PATH"; done <"$GITHUB_PATH"
   export PATH
   : >"$GITHUB_PATH"
 }`
@@ -62,7 +62,7 @@ read_path() {
 func jobScript(exports, cmds []string, dir, system string) string {
 	lines := append([]string{"set -e", pickShell}, exports...)
 	body := strings.Join(cmds, "\n")
-	if strings.Contains(body, "${lci_limit:+") {
+	if strings.Contains(body, "${pbc_limit:+") {
 		lines = append(lines, findTimeout)
 	}
 	if !strings.Contains(body, "RUNNER_OS") {
@@ -234,9 +234,9 @@ func stepScript(s step, jobDir string, lost func(what string)) string {
 	minutes, err := strconv.ParseFloat(s.TimeoutMinutes, 64)
 	limited := err == nil && minutes > 0
 	if limited {
-		fmt.Fprintf(&b, `${lci_limit:+"$lci_limit" %d} `, max(1, int(math.Round(minutes*60))))
+		fmt.Fprintf(&b, `${pbc_limit:+"$pbc_limit" %d} `, max(1, int(math.Round(minutes*60))))
 	}
-	b.WriteString(`"$lci_step" ` + flags + " -c " + quote(run))
+	b.WriteString(`"$pbc_step" ` + flags + " -c " + quote(run))
 	if limited {
 		b.WriteString(` || { code=$?; [ "$code" != 124 ] || echo "the step was stopped by timeout-minutes: ` + s.TimeoutMinutes + `"; exit "$code"; }`)
 	}

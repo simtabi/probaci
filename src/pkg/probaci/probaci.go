@@ -1,23 +1,23 @@
-// Package localci runs a project's checks from another Go program, as the local-ci
-// command does: the same .local-ci.yml, the same sandbox, records and guardrails.
+// Package probaci runs a project's checks from another Go program, as the probaci
+// command does: the same .probaci.yml, the same sandbox, records and guardrails.
 //
-//	rep, err := localci.Run(ctx, localci.Options{Path: "../shop", Tier: "pre-commit"})
+//	rep, err := probaci.Run(ctx, probaci.Options{Path: "../shop", Tier: "pre-commit"})
 //	if err != nil { ... }          // it could not run
 //	if rep.ExitCode != 0 { ... }   // a check failed; rep.Failures says which
-package localci
+package probaci
 
 import (
 	"context"
 	"sync"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/settings"
 )
 
-// Options choose what runs, as the flags of `local-ci run` do. What a check demands is
+// Options choose what runs, as the flags of `probaci run` do. What a check demands is
 // only in the project's configuration.
 type Options struct {
 	Path        string   // the project; the current directory when empty
@@ -32,7 +32,7 @@ type Options struct {
 	// These change a run from outside the reviewed configuration. All but Pull, where the
 	// project does not set it, make it partial.
 	ConfigFile  string // instead of the project's own
-	Detect      bool   // without a configuration, run what `local-ci init` would write
+	Detect      bool   // without a configuration, run what `probaci init` would write
 	NoContainer bool
 	Pull        string // missing | always | never
 	// Events, when set, is called as jobs start, print and end.
@@ -40,7 +40,7 @@ type Options struct {
 }
 
 type (
-	// Report is the compact report `local-ci run --json` prints.
+	// Report is the compact report `probaci run --json` prints.
 	Report = report.AgentReport
 	// Failure is one failed check of a Report.
 	Failure = report.Failure

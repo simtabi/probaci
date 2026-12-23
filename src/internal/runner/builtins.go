@@ -20,16 +20,16 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/aiproxy"
-	"github.com/simtabi/local-ci/src/internal/commitlint"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/status"
-	"github.com/simtabi/local-ci/src/internal/vcs"
+	"github.com/simtabi/probaci/src/internal/aiproxy"
+	"github.com/simtabi/probaci/src/internal/commitlint"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/vcs"
 )
 
 // builtin runs an in-process check. Builtins run on the host against the run
@@ -133,7 +133,7 @@ func (e *engine) guardrails(r *report.JobResult, log *bytes.Buffer) {
 		if v.Approved {
 			continue
 		}
-		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "guardrail", File: v.File, Line: v.Line, Rule: v.Rule, Message: v.Message, Next: "local-ci explain " + v.Rule})
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "guardrail", File: v.File, Line: v.Line, Rule: v.Rule, Message: v.Message, Next: "probaci explain " + v.Rule})
 	}
 	if len(r.Failures) > 0 {
 		r.Status, r.Reason = report.StatusGuardrail, fmt.Sprintf("%d unapproved weakening(s)", len(r.Failures))
@@ -169,7 +169,7 @@ func (e *engine) commitlint(r *report.JobResult, log *bytes.Buffer) {
 	}
 	r.Warnings = cfg.Notes
 	if cfg.Rules() == 0 {
-		r.Status, r.Reason = report.StatusSkipped, "not checked: "+name+" turns on no rule that local-ci reads"
+		r.Status, r.Reason = report.StatusSkipped, "not checked: "+name+" turns on no rule that probaci reads"
 		r.Warnings = append(r.Warnings, r.Reason)
 		return
 	}
@@ -192,7 +192,7 @@ func (e *engine) commitlint(r *report.JobResult, log *bytes.Buffer) {
 				r.Warnings = append(r.Warnings, msg)
 				continue
 			}
-			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: r.Kind, Rule: p.Rule, Message: msg, Next: "local-ci explain commitlint"})
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: r.Kind, Rule: p.Rule, Message: msg, Next: "probaci explain commitlint"})
 		}
 	}
 }
@@ -222,7 +222,7 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 		fmt.Fprintln(log, "not read: "+u)
 	}
 	for _, f := range found {
-		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "secrets", File: f.File, Line: f.Line, Rule: f.Rule, Message: "possible committed secret (" + f.Rule + "); remove it and rotate the credential", Next: "local-ci explain secret-scan"})
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "secrets", File: f.File, Line: f.Line, Rule: f.Rule, Message: "possible committed secret (" + f.Rule + "); remove it and rotate the credential", Next: "probaci explain secret-scan"})
 	}
 	// gitleaks, when present, runs too; both must pass.
 	if p, err := LookPath("gitleaks"); err == nil {
@@ -238,7 +238,7 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 			fs := report.Parse("sarif", report.ParseInput{Job: r.Name, Kind: "secrets", SARIF: []string{rep}}, true).Failures
 			for i := range fs {
 				fs[i].File = strings.TrimPrefix(strings.TrimPrefix(fs[i].File, e.work), "/")
-				fs[i].Next = "local-ci explain secret-scan"
+				fs[i].Next = "probaci explain secret-scan"
 			}
 			r.Failures = append(r.Failures, fs...)
 		}
@@ -286,7 +286,7 @@ func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
 	paths := e.findOut(filepath.Base(c.Report))
 	if len(paths) == 0 {
 		r.Status, r.Reason = report.StatusFail, "no coverage report found"
-		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced by a job of this run; the test job must run and write it", Next: "local-ci explain coverage"}}
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: "coverage report " + c.Report + " was not produced by a job of this run; the test job must run and write it", Next: "probaci explain coverage"}}
 		return
 	}
 	// Several packages can each write one. The threshold holds for all, so the
@@ -307,7 +307,7 @@ func (e *engine) coverage(r *report.JobResult, log *bytes.Buffer) {
 	r.Coverage = &pct
 	fmt.Fprintf(log, "coverage %.2f%% (min %.2f%%) from %s\n", pct, c.Min, path)
 	if pct+1e-9 < c.Min {
-		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: fmt.Sprintf("coverage %.1f%% is below the %.1f%% threshold; add tests (the threshold is protected)", pct, c.Min), Next: "local-ci explain coverage"}}
+		r.Failures = []report.Failure{{Job: r.Name, Check: "coverage", Message: fmt.Sprintf("coverage %.1f%% is below the %.1f%% threshold; add tests (the threshold is protected)", pct, c.Min), Next: "probaci explain coverage"}}
 	}
 }
 
@@ -330,7 +330,7 @@ func (e *engine) sbom(ctx context.Context, r *report.JobResult, out string, log 
 		return
 	}
 	comps := builtinComponents(e.work)
-	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "metadata": map[string]any{"tools": []any{map[string]any{"name": "local-ci"}}}, "components": comps}
+	doc := map[string]any{"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "metadata": map[string]any{"tools": []any{map[string]any{"name": "probaci"}}}, "components": comps}
 	b, _ := json.MarshalIndent(doc, "", "  ")
 	if err := os.WriteFile(dest, b, 0o644); err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
@@ -340,7 +340,7 @@ func (e *engine) sbom(ctx context.Context, r *report.JobResult, out string, log 
 }
 
 // builtinComponents reads go.sum, package-lock.json and composer.lock. It is a
-// fallback; syft (in the local-ci image) covers every ecosystem and licences.
+// fallback; syft (in the probaci image) covers every ecosystem and licences.
 func builtinComponents(root string) []map[string]any {
 	var out []map[string]any
 	seen := map[string]bool{}
@@ -435,7 +435,7 @@ func (e *engine) license(r *report.JobResult, log *bytes.Buffer) {
 		}
 	}
 	if !found {
-		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", File: "LICENSE", Message: "the project has no LICENSE file", Next: "local-ci explain license"})
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", File: "LICENSE", Message: "the project has no LICENSE file", Next: "probaci explain license"})
 	}
 	// Only the SBOM job's own file counts; any job can write one of this name.
 	sbom := ""
@@ -477,7 +477,7 @@ func (e *engine) license(r *report.JobResult, log *bytes.Buffer) {
 			checked++
 			id := l.License.ID + l.License.Name + l.Expression
 			if deniedLicences.MatchString(id) {
-				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", Rule: id, Message: fmt.Sprintf("dependency %s@%s is licensed %s", c.Name, c.Version, id), Next: "local-ci explain license"})
+				r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "license", Rule: id, Message: fmt.Sprintf("dependency %s@%s is licensed %s", c.Name, c.Version, id), Next: "probaci explain license"})
 			}
 		}
 	}
@@ -489,7 +489,7 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 		st := e.ai.Stats()
 		fmt.Fprintf(log, "ai proxy: %d replayed, %d recorded, %d missing\n", st.Replayed, st.Recorded, len(st.Missing))
 		for _, m := range st.Missing {
-			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: "missing-recording", Message: "a test called a paid API with no recording: " + m, Next: "local-ci explain egress"})
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: "missing-recording", Message: "a test called a paid API with no recording: " + m, Next: "probaci explain egress"})
 		}
 	}
 	if e.proxy == nil {
@@ -507,7 +507,7 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 			e.mu.Lock()
 			e.rec.Guardrails = append(e.rec.Guardrails, report.Violation{Rule: guard.RulePaidEgress, Message: msg})
 			e.mu.Unlock()
-			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: guard.RulePaidEgress, Message: msg, Next: "local-ci explain egress"})
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: guard.RulePaidEgress, Message: msg, Next: "probaci explain egress"})
 		case "warn":
 			r.Warnings = append(r.Warnings, msg+"; the call was refused")
 		}
@@ -747,7 +747,7 @@ func (rb Rubric) Score(text string) (float64, []string) {
 func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, out string, log *bytes.Buffer) {
 	ev := e.cfg.AI.Eval
 	if ev == nil || !ev.Enabled {
-		r.Status, r.Reason = report.StatusSkipped, "ai.eval.enabled is false (a human sets it in .local-ci.yml)"
+		r.Status, r.Reason = report.StatusSkipped, "ai.eval.enabled is false (a human sets it in .probaci.yml)"
 		return
 	}
 	// The script runs on this machine with live credentials, in a folder that every

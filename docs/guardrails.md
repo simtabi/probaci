@@ -10,7 +10,7 @@ Guardrails run in every run, even when the config declares no `guardrails` job o
 
 ### The change does not set its own rules
 
-The settings under `guardrails` are read from the fork point, not from the change being checked, and `base_branch` from the config on the default branch (origin's default, else `main` or `master`). A change to these settings therefore takes effect once it is merged. Until the first `.local-ci.yml` is merged, the working one is used.
+The settings under `guardrails` are read from the fork point, not from the change being checked, and `base_branch` from the config on the default branch (origin's default, else `main` or `master`). A change to these settings therefore takes effect once it is merged. Until the first `.probaci.yml` is merged, the working one is used.
 
 ### When there is nothing to compare with
 
@@ -20,7 +20,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 
 | Rule | Fires when |
 |---|---|
-| `config-weakened` | `.local-ci.yml` changes in any way not known to be harmless or stricter (see below) |
+| `config-weakened` | `.probaci.yml` changes in any way not known to be harmless or stricter (see below) |
 | `test-file-deleted` | a test file is deleted |
 | `tests-removed` | a test file has fewer test declarations |
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
@@ -50,7 +50,7 @@ Files under `testdata/` are fixtures and are not scanned for markers, nor are Ma
 
 ## Approving a legitimate change
 
-Some weakenings are right (a feature is removed, so are its tests). A person adds an entry to `.local-ci/approvals.yml` and commits it:
+Some weakenings are right (a feature is removed, so are its tests). A person adds an entry to `.probaci/approvals.yml` and commits it:
 
 ```yaml
 approvals:
@@ -59,7 +59,7 @@ approvals:
     sha256: deleted              # the file's sha256, or "deleted"
     reason: importer removed in #142
     by: Dana Reviewer
-  - path: .local-ci.yml
+  - path: .probaci.yml
     rule: config-weakened
     sha256: 3b1f...e9            # sha256 of the approved file content
     reason: e2e moved to the full tier

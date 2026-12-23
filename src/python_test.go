@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestThePythonModule(t *testing.T) {
@@ -16,13 +16,13 @@ func TestThePythonModule(t *testing.T) {
 		return
 	}
 	testutil.Isolate(t)
-	bin := filepath.Join(t.TempDir(), "local-ci")
-	if out, err := exec.Command("go", "build", "-o", bin, "./cmd/local-ci").CombinedOutput(); err != nil {
+	bin := filepath.Join(t.TempDir(), "probaci")
+	if out, err := exec.Command("go", "build", "-o", bin, "./cmd/probaci").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	cmd := exec.Command(python, "-B", "-m", "unittest", "-v", "test_local_ci")
+	cmd := exec.Command(python, "-B", "-m", "unittest", "-v", "test_probaci")
 	cmd.Dir = "python"
-	cmd.Env = append(os.Environ(), "LOCAL_CI_BIN="+bin)
+	cmd.Env = append(os.Environ(), "PROBACI_BIN="+bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
 	}

@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestServePrintsOneDocumentAndServes(t *testing.T) {
 	testutil.Isolate(t)
 	testutil.RequireListen(t)
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("true"), "sub/a": "1"})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("true"), "sub/a": "1"})
 	cmd := exec.Command(bin, "serve", ".", "sub", "--json", "--read-only") // the same project twice
 	cmd.Dir = dir
 	pipe, err := cmd.StdoutPipe()
@@ -59,7 +59,7 @@ func TestServePrintsOneDocumentAndServes(t *testing.T) {
 	}
 }
 
-// serve starts "local-ci serve" and returns what it prints until the address is there.
+// serve starts "probaci serve" and returns what it prints until the address is there.
 func serve(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, append([]string{"serve", "--no-open"}, args...)...)
@@ -86,7 +86,7 @@ func serve(t *testing.T, dir string, args ...string) string {
 func TestServeTakesAnAddressWithAPortAndSaysWhenItMoved(t *testing.T) {
 	testutil.Isolate(t)
 	testutil.RequireListen(t)
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("true")})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("true")})
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -117,20 +117,20 @@ func TestServeRefusesOtherMachinesAndBadPaths(t *testing.T) {
 		{"--addr", "127.0.0.1:70000"}, {"--addr", "127.0.0.1:http"}, {"--addr", "127.0.0.1:7850", "--port", "7851"},
 		{"--port", "70000"}, {"--port", "-1"}, {"no-such-folder"},
 	} {
-		if out, code := lci(t, t.TempDir(), append([]string{"serve", "--json"}, args...)...); code != 2 {
+		if out, code := pbc(t, t.TempDir(), append([]string{"serve", "--json"}, args...)...); code != 2 {
 			t.Errorf("%v: exit %d %s", args, code, out)
 		}
 	}
 }
 
 func TestTUINeedsATerminal(t *testing.T) {
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("touch ran")})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("touch ran")})
 	for _, args := range [][]string{{"tui"}, {"tui", "--json"}} {
-		if out, code := lci(t, dir, args...); code != 2 {
+		if out, code := pbc(t, dir, args...); code != 2 {
 			t.Errorf("%v: exit %d %s", args, code, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".local-ci")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, ".probaci")); err == nil {
 		t.Error("something ran")
 	}
 }

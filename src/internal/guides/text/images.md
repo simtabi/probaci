@@ -36,9 +36,9 @@ Debian slim (glibc) is the default build image. Alpine (musl) is smaller but is 
 
 For runtime images, `init` recommends the final stage of a multi-stage build on distroless: `gcr.io/distroless/static-debian13:nonroot` for static binaries and `gcr.io/distroless/base-debian13:nonroot` for glibc programs (both digest-pinned in `RuntimeImages`). Build and runtime images stay separate.
 
-## The local-ci image
+## The probaci image
 
-`image/Dockerfile` (multi-stage): local-ci cross-compiled on the build platform; gitleaks 8.30.1, syft 1.54.1, trivy 0.76.1, grype 0.124.0, hadolint 2.15.1, shfmt 3.14.1 and actionlint 1.7.12 downloaded per architecture and checked against SHA-256 values taken from each release; git, jq, shellcheck, yamllint and openssh from Debian. It runs as uid 10001. `--target go|node|python|php` builds the ecosystem variants, `--target socket` (`make socket-image`) one with the Docker client that starts jobs through the host's daemon ([Sandbox](sandbox.md#jobs-that-need-containers)), which put the same tools on that ecosystem's pinned image so a Go project does not carry Node. Those pins and the job defaults in `src/internal/config/images.go` are the same images; `TestToolsImageStagesMatchTheJobDefaults` fails when they differ.
+`image/Dockerfile` (multi-stage): probaci cross-compiled on the build platform; gitleaks 8.30.1, syft 1.54.1, trivy 0.76.1, grype 0.124.0, hadolint 2.15.1, shfmt 3.14.1 and actionlint 1.7.12 downloaded per architecture and checked against SHA-256 values taken from each release; git, jq, shellcheck, yamllint and openssh from Debian. It runs as uid 10001. `--target go|node|python|php` builds the ecosystem variants, `--target socket` (`make socket-image`) one with the Docker client that starts jobs through the host's daemon ([Sandbox](sandbox.md#jobs-that-need-containers)), which put the same tools on that ecosystem's pinned image so a Go project does not carry Node. Those pins and the job defaults in `src/internal/config/images.go` are the same images; `TestToolsImageStagesMatchTheJobDefaults` fails when they differ.
 
 ## Multi-architecture on Apple Silicon
 

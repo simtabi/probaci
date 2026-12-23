@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 type asset struct {
@@ -150,7 +150,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, status int, name, 
 	}
 	var buf bytes.Buffer // so an error is an error and not half a page
 	if err := s.pages[name].ExecuteTemplate(&buf, "layout", v); err != nil {
-		http.Error(w, "local-ci could not draw this page: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "probaci could not draw this page: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

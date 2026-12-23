@@ -19,18 +19,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/aiproxy"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/diag"
-	"github.com/simtabi/local-ci/src/internal/egress"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/store"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/aiproxy"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/egress"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 // Options configure one run.
@@ -162,10 +162,10 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		e.rec.Dirty = true
 	}
 	if fileExists(filepath.Join(opt.Root, ".gitmodules")) {
-		fmt.Fprintln(os.Stderr, "local-ci: git submodules are not part of a run; jobs do not see their files")
+		fmt.Fprintln(os.Stderr, "probaci: git submodules are not part of a run; jobs do not see their files")
 	}
 	if opt.Request.Relaxed != nil {
-		fmt.Fprintf(os.Stderr, "local-ci: this run is partial and cannot be posted: %s\n", strings.Join(opt.Request.Relaxed, "; "))
+		fmt.Fprintf(os.Stderr, "probaci: this run is partial and cannot be posted: %s\n", strings.Join(opt.Request.Relaxed, "; "))
 	}
 	if err := e.markOldReports(cfg.Jobs); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "read the snapshot: %v", err)
@@ -187,7 +187,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if c, ok := e.exec.(Container); ok && cfg.Runner.Clean {
 		_, notes := PruneContainers(rctx, RuntimeCommand(c.Bin), false, false)
 		for _, n := range notes {
-			fmt.Fprintln(os.Stderr, "local-ci: leftover containers: "+n)
+			fmt.Fprintln(os.Stderr, "probaci: leftover containers: "+n)
 		}
 	}
 	if err := e.startServers(items); err != nil {
@@ -295,7 +295,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if !opt.NoSign {
 		key, err := report.SigningKey(firstNonEmpty(opt.SigningDir, report.KeyDir()))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "local-ci: the run record is not signed, so it cannot be posted: %v\n", err)
+			fmt.Fprintf(os.Stderr, "probaci: the run record is not signed, so it cannot be posted: %v\n", err)
 		}
 		report.Finalize(e.rec, key)
 	} else {
@@ -424,17 +424,17 @@ func (e *engine) lastPassing(base string) *report.Record {
 			if store.ReadJSON(filepath.Join(e.st.RunDir(id), "record.json"), &r) == nil {
 				return &r
 			}
-			fmt.Fprintf(os.Stderr, "local-ci: test counts were not compared: run %s, the last to pass on %s, is gone\n", id, branch)
+			fmt.Fprintf(os.Stderr, "probaci: test counts were not compared: run %s, the last to pass on %s, is gone\n", id, branch)
 		}
 	}
 	return nil
 }
 
 // OnHost reports whether jobs without a VM run as processes on this machine. Inside
-// local-ci's own image the image is the sandbox, and there is no container runtime to
+// probaci's own image the image is the sandbox, and there is no container runtime to
 // nest into, so the override is honoured only there.
 func OnHost(cfg *config.Config) bool {
-	return cfg.Runner.Isolation == "host" || os.Getenv("LOCAL_CI_ISOLATION") == "host" && insideContainer()
+	return cfg.Runner.Isolation == "host" || os.Getenv("PROBACI_ISOLATION") == "host" && insideContainer()
 }
 
 func (e *engine) pickExecutor(items []plan.Item) {
@@ -531,13 +531,13 @@ func token() string {
 }
 
 // CacheRoot is where dependency caches live on this machine: dir, else
-// $LOCAL_CI_CACHE_DIR, else the user's cache folder.
+// $PROBACI_CACHE_DIR, else the user's cache folder.
 func CacheRoot(dir string) string {
-	if d := firstNonEmpty(dir, os.Getenv("LOCAL_CI_CACHE_DIR")); d != "" {
+	if d := firstNonEmpty(dir, os.Getenv("PROBACI_CACHE_DIR")); d != "" {
 		return d
 	}
 	if d, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(d, "local-ci")
+		return filepath.Join(d, "probaci")
 	}
 	return ""
 }
@@ -550,7 +550,7 @@ func (e *engine) proxyFor(tok, addr string) string {
 
 // ProjectCaches is the folder in CacheRoot that holds one cache per project. The
 // user may choose CacheRoot, so the name cannot be mistaken for theirs.
-const ProjectCaches = "local-ci-projects"
+const ProjectCaches = "probaci-projects"
 
 // cacheDir is this project's cache. Every job can write to it, so another project
 // must not read from it.
@@ -603,7 +603,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	}
 	if ex == nil {
 		r.Status, r.Runner, r.Reason = report.StatusError, "-", e.execErr.Error()
-		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.execErr.Error(), Next: "local-ci doctor"}}
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.execErr.Error(), Next: "probaci doctor"}}
 		return r
 	}
 	r.Runner = ex.Name()
@@ -617,7 +617,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 			r.Warnings = append(r.Warnings, why)
 		} else if why != "" {
 			r.Status, r.Reason = report.StatusError, why
-			r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
+			r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "probaci doctor"}}
 			return r
 		}
 	}
@@ -634,13 +634,13 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 				r.Status = report.StatusError
 			}
 			r.Reason = "dependency install failed"
-			r.Failures = []report.Failure{{Job: j.Name, Check: "install", Message: msg, Next: "local-ci explain install"}}
+			r.Failures = []report.Failure{{Job: j.Name, Check: "install", Message: msg, Next: "probaci explain install"}}
 			return r
 		}
 	}
 	if why := e.serviceProblem(j); why != "" {
 		r.Status, r.Reason = report.StatusError, why
-		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "probaci doctor"}}
 		return r
 	}
 	work, drop, err := e.workspace(filepath.Base(filepath.Dir(out)))
@@ -652,7 +652,7 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	env, secretEnv, err := e.jobEnv(j)
 	if err != nil {
 		r.Status, r.Reason = report.StatusError, err.Error()
-		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "local-ci explain secrets"}}
+		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: err.Error(), Next: "probaci explain secrets"}}
 		return r
 	}
 	start := time.Now()
@@ -705,7 +705,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		return -1, report.Parsed{}, report.StatusError, err.Error()
 	}
 	if n > 1 {
-		fmt.Fprintf(f, "\n----- local-ci: retry (attempt %d) -----\n", n)
+		fmt.Fprintf(f, "\n----- probaci: retry (attempt %d) -----\n", n)
 	}
 	mw, flush := e.output(f, j.Name)
 	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
@@ -713,15 +713,15 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	script := j.Run
 	if j.Install != "" && vmCfg != nil {
 		// The guest is reset for every job, so dependencies are installed each time.
-		script = "{\n" + j.Install + "\n} || { echo 'local-ci: install failed' >&2; exit 1; }\n" + script
+		script = "{\n" + j.Install + "\n} || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
 	}
 	if j.Tool != "" {
-		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'local-ci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
+		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
 	if e.inContainer() && vmCfg == nil {
 		script = fetchNodeTools(e.work, j) + script
 	}
-	// Every executor sets $LOCAL_CI_OUT for the place the job runs in. The script
+	// Every executor sets $PROBACI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
 	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
@@ -758,15 +758,15 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	logBytes := readTail(logPath, maxLog)
 	logText := report.StripANSI(string(logBytes))
 	if n > 1 {
-		if i := strings.LastIndex(logText, "----- local-ci: retry"); i >= 0 {
+		if i := strings.LastIndex(logText, "----- probaci: retry"); i >= 0 {
 			logText = logText[i:]
 		}
 	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
 	var maskErr error
-	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$LOCAL_CI_OUT", out)}), work, out); maskErr == nil {
-		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$LOCAL_CI_OUT", out)}), work, out)
+	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$PROBACI_OUT", out)}), work, out); maskErr == nil {
+		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$PROBACI_OUT", out)}), work, out)
 	}
 	if maskErr == nil && work != e.work {
 		maskErr = e.keepResults(work, out)
@@ -788,14 +788,14 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	switch {
 	case errors.Is(jctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
 		p := report.Parse(j.Parser, in, true)
-		p.Failures = append([]report.Failure{{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .local-ci.yml (a human edit)"}}, p.Failures...)
+		p.Failures = append([]report.Failure{{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .probaci.yml (a human edit)"}}, p.Failures...)
 		return -1, p, report.StatusTimeout, "timed out"
 	case ctx.Err() != nil:
 		return -1, report.Parsed{}, report.StatusCancelled, "run cancelled or tier budget exhausted"
 	case err != nil:
-		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.masker.String(err.Error()), Next: "local-ci doctor"}}}, report.StatusError, e.masker.String(err.Error())
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.masker.String(err.Error()), Next: "probaci doctor"}}}, report.StatusError, e.masker.String(err.Error())
 	case code == 127:
-		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "command or tool not found: " + lastLine(logText), Next: "local-ci doctor; install the tool in the image, or set image:"}}}, report.StatusError, "tool not found"
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "command or tool not found: " + lastLine(logText), Next: "probaci doctor; install the tool in the image, or set image:"}}}, report.StatusError, "tool not found"
 	}
 	failed := code != 0
 	p := report.Parse(j.Parser, in, failed)
@@ -807,7 +807,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	if failed && e.needsRoute(j) && networkFailure(logText) {
 		// The job could not reach the network it was allowed; fixing code will not help.
-		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "network unreachable: " + networkLine(logText), Next: "local-ci doctor; check the proxy, DNS and certificates"}}}, report.StatusError, "network unreachable"
+		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "network unreachable: " + networkLine(logText), Next: "probaci doctor; check the proxy, DNS and certificates"}}}, report.StatusError, "network unreachable"
 	}
 	if failed {
 		return code, p, report.StatusFail, fmt.Sprintf("exit %d", code)
@@ -933,7 +933,7 @@ func (e *engine) jobEnv(j config.Job) (env, secretEnv map[string]string, err err
 		}
 	}
 	if len(j.Services) > 0 {
-		secretEnv["LOCAL_CI_SERVICE_PASSWORD"] = e.servicePassword()
+		secretEnv["PROBACI_SERVICE_PASSWORD"] = e.servicePassword()
 		for _, s := range j.Services {
 			env[strings.ToUpper(s)+"_HOST"] = s
 		}
@@ -1128,7 +1128,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		}
 		return c.Bin + " " + args[0] + ": " + why
 	}
-	net := "lci-" + strings.ToLower(e.rec.ID)
+	net := "probaci-" + strings.ToLower(e.rec.ID)
 	if why := try(append(append([]string{"network", "create"}, Labels(e.rec.ID)...), "--internal", net)...); why != "" {
 		for s := range need {
 			e.svcErr[s] = why
@@ -1149,7 +1149,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		svc := e.cfg.Service(s)
 		image := e.cfg.Mirrored(svc.Image)
 		if why := e.unsigned(ctx, svc.Image); why != "" && e.cfg.Runner.Signer.Advice {
-			fmt.Fprintln(os.Stderr, "local-ci: "+why)
+			fmt.Fprintln(os.Stderr, "probaci: "+why)
 		} else if why != "" {
 			e.svcErr[s] = why
 			continue
@@ -1192,7 +1192,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 }
 
 // servicePasswordVar is replaced in a service's env and set in the job's.
-const servicePasswordVar = "LOCAL_CI_SERVICE_PASSWORD"
+const servicePasswordVar = "PROBACI_SERVICE_PASSWORD"
 
 // serviceReady bounds how long a service may take to answer its probe.
 const serviceReady = 60 * time.Second
@@ -1216,7 +1216,7 @@ func (e *engine) stopServices() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var out strings.Builder
-	_, _ = run(ctx, &out, c.Bin, "ps", "-q", "--filter", "label=local-ci.run="+e.rec.ID)
+	_, _ = run(ctx, &out, c.Bin, "ps", "-q", "--filter", "label=probaci.run="+e.rec.ID)
 	for _, id := range strings.Fields(out.String()) {
 		_, _ = run(ctx, io.Discard, c.Bin, "rm", "-f", "-v", id)
 	}
@@ -1301,7 +1301,7 @@ func insideContainer() bool {
 
 // networkErrors are transport failures, not check results. Matched only on jobs
 // that were granted network access, and only against the last lines of the log.
-var networkErrors = []string{"x509: ", "no such host", "connection refused", "network is unreachable", "i/o timeout", "TLS handshake timeout", "Could not resolve host", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "Temporary failure in name resolution", "local-ci egress blocked"}
+var networkErrors = []string{"x509: ", "no such host", "connection refused", "network is unreachable", "i/o timeout", "TLS handshake timeout", "Could not resolve host", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "Temporary failure in name resolution", "probaci egress blocked"}
 
 func networkFailure(log string) bool { return networkLine(log) != "" }
 

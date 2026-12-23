@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
 )
 
 // maxLines is how much output the live page keeps. The job logs have it all.

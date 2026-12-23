@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/runner"
 )
 
 func TestATerminalWithoutUnicodeGetsPlainMarks(t *testing.T) {

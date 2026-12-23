@@ -16,7 +16,7 @@ func TestTheBannerIsForAPersonWhoWantsIt(t *testing.T) {
 		want bool
 	}{
 		"terminal": {tty: true, want: true}, "pipe": {}, "turned off": {tty: true, set: &off},
-		"variable": {tty: true, env: map[string]string{"LOCAL_CI_NO_BANNER": "1"}}, "CI": {tty: true, env: map[string]string{"CI": "true"}}, "dumb": {tty: true, env: map[string]string{"TERM": "dumb"}},
+		"variable": {tty: true, env: map[string]string{"PROBACI_NO_BANNER": "1"}}, "CI": {tty: true, env: map[string]string{"CI": "true"}}, "dumb": {tty: true, env: map[string]string{"TERM": "dumb"}},
 	} {
 		if got := showBanner(env(tt.env), tt.tty, tt.set); got != tt.want {
 			t.Errorf("%s: %v", name, got)

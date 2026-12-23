@@ -14,7 +14,7 @@ import (
 //     the whole reason the vulncheck job no longer fetches it through the
 //     egress proxy, where reaching sum.golang.org failed intermittently and
 //     took the pipeline red with it.
-//   - .local-ci.yml runs `go run golang.org/x/vuln/cmd/govulncheck@<version>`.
+//   - .probaci.yml runs `go run golang.org/x/vuln/cmd/govulncheck@<version>`.
 //     That command is kept byte-identical on purpose: the config-weakened
 //     guardrail flags ANY change to a job's command, with no approval path, so
 //     editing it would fail every run until the change reached main.
@@ -41,16 +41,16 @@ func TestGovulncheckVersionAgreesBetweenGoModAndLocalCIConfig(t *testing.T) {
 		t.Errorf("go.mod no longer declares %s/cmd/govulncheck as a tool; without it x/vuln drops out of go.sum, the cache stops being warmed, and the vulncheck job silently fetches through the egress proxy again", module)
 	}
 
-	cfg := readOrFail(t, "../.local-ci.yml")
+	cfg := readOrFail(t, "../.probaci.yml")
 	ymlRe := regexp.MustCompile(regexp.QuoteMeta(module+"/cmd/govulncheck@") + `(v[0-9][^\s]*)`)
 	yml := ymlRe.FindStringSubmatch(cfg)
 	if yml == nil {
-		t.Fatalf(".local-ci.yml does not run %s/cmd/govulncheck@<version>; if the command changed, this test and the comment above it need changing with it", module)
+		t.Fatalf(".probaci.yml does not run %s/cmd/govulncheck@<version>; if the command changed, this test and the comment above it need changing with it", module)
 	}
 	ymlVersion := yml[1]
 
 	if modVersion != ymlVersion {
-		t.Errorf("govulncheck pinned at %s in go.mod but %s in .local-ci.yml; the cache is warmed for one version and the job asks for the other, so it will fetch through the egress proxy", modVersion, ymlVersion)
+		t.Errorf("govulncheck pinned at %s in go.mod but %s in .probaci.yml; the cache is warmed for one version and the job asks for the other, so it will fetch through the egress proxy", modVersion, ymlVersion)
 	}
 }
 

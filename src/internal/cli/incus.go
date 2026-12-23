@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/incus"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/incus"
 )
 
 func cmdVMIncus(g *globals) *cobra.Command {
@@ -26,7 +26,7 @@ func cmdVMIncus(g *globals) *cobra.Command {
 SSH, the account's groups) as root through VMPal, and ranks them. It changes nothing in
 any VM; only --start, with --vm, starts that VM when it is off.
 A VM that already runs Incus and Docker ranks first; a name containing "incus" breaks ties.`,
-		Example: "  local-ci vm incus find --json",
+		Example: "  probaci vm incus find --json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if !incus.Available() {
@@ -80,7 +80,7 @@ the command that fixes it (authama's when authama is installed) and the exit sta
 is 4. --dry-run prints the plan and changes nothing: it never starts a VM, even with
 --start. Running setup twice changes
 nothing the second time.`,
-		Example: "  local-ci vm incus setup --alias incus\n  local-ci vm incus setup --vm 'Incus Test (Ubuntu)' --start --dry-run --json",
+		Example: "  probaci vm incus setup --alias incus\n  probaci vm incus setup --vm 'Incus Test (Ubuntu)' --start --dry-run --json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if !incus.Available() {

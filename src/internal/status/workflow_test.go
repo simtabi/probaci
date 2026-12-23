@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/status"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 type step struct {
@@ -52,7 +52,7 @@ func namedStep(t *testing.T, list []step, prefix string) step {
 // checked-out branch, with the pull request's base as origin/main.
 func runStep(t *testing.T, dir, prefix string) (string, bool) {
 	t.Helper()
-	cmd := exec.Command("bash", "-e", "-c", namedStep(t, steps(t, "local-ci/pre-push", ""), prefix).Run)
+	cmd := exec.Command("bash", "-e", "-c", namedStep(t, steps(t, "probaci/pre-push", ""), prefix).Run)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GITHUB_BASE_REF=main", "RUNNER_TEMP="+t.TempDir())
 	out, err := cmd.CombinedOutput()
@@ -127,11 +127,11 @@ func TestWorkflowAcceptsApprovedWeakenings(t *testing.T) {
 	if out, ok := runStep(t, dir, name); ok {
 		t.Fatalf("an unapproved skip must fail: %s", out)
 	}
-	commit(t, dir, map[string]string{".local-ci/approvals.yml": "approvals: []\n"})
+	commit(t, dir, map[string]string{".probaci/approvals.yml": "approvals: []\n"})
 	if out, ok := runStep(t, dir, name); ok {
 		t.Fatalf("an approvals file that does not name this content must not help: %s", out)
 	}
-	commit(t, dir, map[string]string{".local-ci/approvals.yml": approve(skip)})
+	commit(t, dir, map[string]string{".probaci/approvals.yml": approve(skip)})
 	if out, ok := runStep(t, dir, name); !ok || !strings.Contains(out, "::warning::") {
 		t.Fatalf("an approved skip must pass with a warning: %s", out)
 	}
@@ -139,14 +139,14 @@ func TestWorkflowAcceptsApprovedWeakenings(t *testing.T) {
 	if out, ok := runStep(t, dir, name); ok {
 		t.Fatalf("the approval covers one version of the file: %s", out)
 	}
-	commit(t, dir, map[string]string{".local-ci/approvals.yml": approve(skip + skip), "c d.js": skip})
+	commit(t, dir, map[string]string{".probaci/approvals.yml": approve(skip + skip), "c d.js": skip})
 	if out, ok := runStep(t, dir, name); ok {
 		t.Fatalf("approving one file must not cover another: %s", out)
 	}
 }
 
 func TestWorkflowQuotesConfigValues(t *testing.T) {
-	for _, context := range []string{"local-ci/pre-push", "a: b", "it's # \"x\"", "@at", "*star", "yes"} {
+	for _, context := range []string{"probaci/pre-push", "a: b", "it's # \"x\"", "@at", "*star", "yes"} {
 		if got := namedStep(t, steps(t, context, "true"), "Local run").Env["CONTEXT"]; got != context {
 			t.Errorf("status context %q came back as %q", context, got)
 		}

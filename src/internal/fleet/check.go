@@ -11,7 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
 // Finding is one thing about a job that uses a runner of one's own.
@@ -103,7 +103,7 @@ func (r *Report) read(file string, w workflow, pools []Pool) error {
 			r.Findings = append(r.Findings, Finding{File: file, Line: node.Line, Job: id, Kind: kind, Problem: problem, Text: text})
 		}
 		if !guarded(j.If, events) {
-			add("fork", true, "a pull request from a fork could run its code on this runner; add the condition that `local-ci runners snippet` prints")
+			add("fork", true, "a pull request from a fork could run its code on this runner; add the condition that `probaci runners snippet` prints")
 		}
 		if len(labels) > 0 && len(pools) > 0 && !slices.ContainsFunc(pools, func(p Pool) bool { return p.takes(labels) }) {
 			add("labels", true, "no pool has all of its labels ("+strings.Join(labels, ", ")+"), so it would wait")

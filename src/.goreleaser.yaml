@@ -1,4 +1,4 @@
-# GoReleaser config for the GitHub release, the only place local-ci's binaries
+# GoReleaser config for the GitHub release, the only place probaci's binaries
 # are published. simtabi/.github's shared go-release.yml runs it from the
 # repository root on a pushed vX.Y.Z tag or a dispatch naming one
 # (.github/workflows/release.yml):
@@ -8,7 +8,7 @@
 # shared workflow refuses one at release time. The Homebrew cask this config
 # carried until 2026-11-13 was never published, and stays frozen.
 version: 2
-project_name: local-ci
+project_name: probaci
 # A scratch directory, ignored, never build/: a release uploads straight from
 # it, and `make cross` / `make snapshot` copy only the binaries (and archives)
 # out of it into build/{os}/ and build/archives/ (src/internal/tools/flatdist).
@@ -19,14 +19,14 @@ before:
     - go -C src mod verify
 
 builds:
-  - id: local-ci
+  - id: probaci
     dir: src
-    main: ./cmd/local-ci
-    binary: local-ci
+    main: ./cmd/probaci
+    binary: probaci
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
     ldflags:
-      - -s -w -X github.com/simtabi/local-ci/src/internal/version.Version={{ .Version }}
+      - -s -w -X github.com/simtabi/probaci/src/internal/version.Version={{ .Version }}
     goos: [darwin, linux, windows]
     goarch: [amd64, arm64, "386", arm]
     goarm: ["6", "7"]
@@ -36,17 +36,17 @@ builds:
       - {goos: windows, goarch: arm}
 
 universal_binaries:
-  - id: local-ci-macos
-    ids: [local-ci]
+  - id: probaci-macos
+    ids: [probaci]
     replace: false
 
 archives:
   - id: bare
-    ids: [local-ci, local-ci-macos]  # the universal binary is its own id
+    ids: [probaci, probaci-macos]  # the universal binary is its own id
     formats: [binary]
     name_template: '{{ .ProjectName }}_{{ if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_{{ if eq .Arch "all" }}universal{{ else if eq .Arch "arm" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}'
   - id: archive
-    ids: [local-ci, local-ci-macos]  # the universal binary is its own id
+    ids: [probaci, probaci-macos]  # the universal binary is its own id
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -56,7 +56,7 @@ archives:
       - LICENSE
       - README.md
       - CHANGELOG.md
-      # The licences of everything linked into the binary; `local-ci licenses` prints them too.
+      # The licences of everything linked into the binary; `probaci licenses` prints them too.
       - src: src/internal/notices/THIRD_PARTY_NOTICES.txt
         strip_parent: true
       # What the web UI embeds: Tabler, Bootstrap, Popper and Tabler Icons.
@@ -64,27 +64,27 @@ archives:
         dst: LICENSES
         strip_parent: true
       - src: vm/packer/**/*
-        dst: share/local-ci/packer
+        dst: share/probaci/packer
 
 # Linux packages, which are files of the release like the others: no apt, dnf or apk
 # repository serves them.
 nfpms:
   - id: packages
-    ids: [local-ci]
-    package_name: local-ci
+    ids: [probaci]
+    package_name: probaci
     formats: [deb, rpm, apk]
     vendor: Simtabi LLC
     maintainer: Simtabi LLC <opensource@simtabi.com>
-    homepage: https://opensource.simtabi.com/products/simtabi/local-ci
+    homepage: https://opensource.simtabi.com/products/simtabi/probaci
     description: Runs a project's CI checks on this machine before anything is pushed.
     license: MIT
     bindir: /usr/bin
     file_name_template: '{{ .ProjectName }}_{{ .Os }}_{{ if eq .Arch "arm" }}armv{{ .Arm }}{{ else }}{{ .Arch }}{{ end }}'
     contents:
-      - {src: LICENSE, dst: /usr/share/doc/local-ci/LICENSE}
-      - {src: src/internal/notices/THIRD_PARTY_NOTICES.txt, dst: /usr/share/doc/local-ci/THIRD_PARTY_NOTICES.txt}
-      - {src: src/internal/web/assets/vendor/LICENSES/, dst: /usr/share/doc/local-ci/LICENSES/, type: tree}
-      - {src: vm/packer/, dst: /usr/share/local-ci/packer/, type: tree}
+      - {src: LICENSE, dst: /usr/share/doc/probaci/LICENSE}
+      - {src: src/internal/notices/THIRD_PARTY_NOTICES.txt, dst: /usr/share/doc/probaci/THIRD_PARTY_NOTICES.txt}
+      - {src: src/internal/web/assets/vendor/LICENSES/, dst: /usr/share/doc/probaci/LICENSES/, type: tree}
+      - {src: vm/packer/, dst: /usr/share/probaci/packer/, type: tree}
 
 # The source as it was at the tag. GitHub's own archives of a tag are made on request,
 # and their checksums are not promised to stay the same.
@@ -114,7 +114,7 @@ signs:
 release:
   github:
     owner: simtabi
-    name: local-ci
+    name: probaci
   mode: replace
   # A tag with a pre-release suffix (v0.2.0-rc.1) is published as a pre-release, not as the latest release.
   prerelease: auto

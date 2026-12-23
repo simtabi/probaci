@@ -3,7 +3,7 @@ package app_test
 import (
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/app"
 )
 
 func TestProjectsOfOneNameGetANumber(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/fleet"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/fleet"
 )
 
 func cmdRunners(g *globals) *cobra.Command {
@@ -40,7 +40,7 @@ token may manage its runners. A public repository is refused, because anyone cou
 run code on this computer with a pull request.
 
 Only where the token is gets kept, never the token.`,
-		Example: "  local-ci runners connect github acme/widgets\n  local-ci runners connect github acme --org --token-from keychain:acme-runners",
+		Example: "  probaci runners connect github acme/widgets\n  probaci runners connect github acme --org --token-from keychain:acme-runners",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
 			conn.Platform = "github"
@@ -101,7 +101,7 @@ func columns(w io.Writer, rows func(io.Writer)) {
 func runnersConnections(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "connections", Short: "List the places, and whether each token still works",
-		Example: "  local-ci runners connections --json",
+		Example: "  probaci runners connections --json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			s, err := fleet.Load()
@@ -128,7 +128,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; local-ci runners connect github OWNER/NAME adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {
@@ -156,7 +156,7 @@ func runnersConnections(g *globals) *cobra.Command {
 func runnersDisconnect(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "disconnect <name>", Short: "Remove a place that has no pool; nothing changes at GitHub",
-		Example: "  local-ci runners disconnect widgets",
+		Example: "  probaci runners disconnect widgets",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			if err := fleet.Update(c.Context(), func(s *fleet.Setup) error { return s.Disconnect(args[0]) }); err != nil {
@@ -176,7 +176,7 @@ func runnersPool(g *globals) *cobra.Command {
 		Long: `add describes a pool of equal runners. Each job gets a new VM or container; a VM keeps a
 job further from this computer than a container does. Without --backend it is a VM
 where vmpal is installed, else a container.`,
-		Example: "  local-ci runners pool add fast --on widgets --max 2\n  local-ci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
+		Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
 			p.Name = args[0]
@@ -221,7 +221,7 @@ where vmpal is installed, else a container.`,
 	_ = add.MarkFlagRequired("on")
 	remove := &cobra.Command{
 		Use: "remove <name>", Short: "Remove a pool",
-		Example: "  local-ci runners pool remove fast",
+		Example: "  probaci runners pool remove fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
 			if err := fleet.Update(cc.Context(), func(s *fleet.Setup) error { return s.RemovePool(args[0]) }); err != nil {
@@ -237,7 +237,7 @@ where vmpal is installed, else a container.`,
 func runnersPools(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "pools", Short: "List the pools",
-		Example: "  local-ci runners pools",
+		Example: "  probaci runners pools",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			s, err := fleet.Load()
@@ -247,7 +247,7 @@ func runnersPools(g *globals) *cobra.Command {
 			pools := append([]fleet.Pool{}, s.Pools...)
 			return printer(g).Emit(map[string]any{"pools": pools}, func(w io.Writer) {
 				if len(pools) == 0 {
-					fmt.Fprintln(w, "none yet; local-ci runners pool add NAME --on CONNECTION adds one")
+					fmt.Fprintln(w, "none yet; probaci runners pool add NAME --on CONNECTION adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, p := range pools {
@@ -261,8 +261,8 @@ func runnersPools(g *globals) *cobra.Command {
 
 func runnersList(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use: "list [connection]", Short: "List every runner registered at your places, local-ci's and others",
-		Example: "  local-ci runners list widgets --json",
+		Use: "list [connection]", Short: "List every runner registered at your places, probaci's and others",
+		Example: "  probaci runners list widgets --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			s, err := fleet.Load()
@@ -301,12 +301,12 @@ func runnersList(g *globals) *cobra.Command {
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {
-						state, whose := r.Status, "not local-ci's"
+						state, whose := r.Status, "not probaci's"
 						if r.Busy {
 							state = "busy"
 						}
 						if r.Ours {
-							whose = "local-ci's"
+							whose = "probaci's"
 						}
 						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.On, state, r.OS, whose, strings.Join(r.Labels, ","))
 					}
@@ -323,7 +323,7 @@ func runnersCheck(g *globals) *cobra.Command {
 own: no condition that keeps a fork's pull request away, labels no pool of yours has,
 and no time limit. It knows the usual forms of the condition and reports any other.
 The first two make it exit 1.`,
-		Example: "  local-ci runners check\n  local-ci runners check ../widgets --json",
+		Example: "  probaci runners check\n  probaci runners check ../widgets --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			s, err := fleet.Load()
@@ -361,7 +361,7 @@ The first two make it exit 1.`,
 func runnersSnippet(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "snippet <pool>", Short: "Print a workflow job that uses a pool and keeps forks away",
-		Example: "  local-ci runners snippet fast",
+		Example: "  probaci runners snippet fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			s, err := fleet.Load()

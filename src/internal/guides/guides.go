@@ -1,4 +1,4 @@
-// Package guides holds the documentation in docs/, so that `local-ci docs` prints it
+// Package guides holds the documentation in docs/, so that `probaci docs` prints it
 // without a network. The files are copies made by `make guides`; a test compares them.
 package guides
 

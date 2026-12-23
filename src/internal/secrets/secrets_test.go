@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/secrets"
 )
 
 // gen returns a fresh random value per call: test credentials are never literals.
@@ -56,10 +56,10 @@ func TestResolver(t *testing.T) {
 	dot := gen("", 8)
 	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("# c\nexport FROM_DOTENV=\""+dot+"\"\n"), 0o600)
 	envVal := gen("", 8)
-	t.Setenv("LCI_TEST_SECRET", envVal)
+	t.Setenv("PBC_TEST_SECRET", envVal)
 	var calls []string
 	r := &secrets.Resolver{Root: dir, Defs: map[string]config.Secret{
-		"A": {From: "env", Ref: "LCI_TEST_SECRET"},
+		"A": {From: "env", Ref: "PBC_TEST_SECRET"},
 		"B": {From: "dotenv", Ref: "FROM_DOTENV"},
 		"C": {From: "1password", Ref: "op://vault/item/field"},
 		"D": {From: "keychain", Ref: "svc"},
@@ -93,7 +93,7 @@ func TestScan(t *testing.T) {
 	files := map[string]string{
 		"leak.env":    "AWS_KEY=AKIA" + strings.ToUpper(gen("", 8)) + "\n",
 		"ok.txt":      "nothing to see\n",
-		"allowed.txt": "# local-ci:allow-secret\nAKIA" + strings.ToUpper(gen("", 8)) + "\n",
+		"allowed.txt": "# probaci:allow-secret\nAKIA" + strings.ToUpper(gen("", 8)) + "\n",
 		"example.md":  "key: sk-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n",
 		"pk.pem":      "-----BEGIN " + "PRIVATE KEY-----\nabc\n",
 	}

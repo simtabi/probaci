@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/status"
 )
 
-// prefix begins the name of every runner local-ci registers.
-const prefix = "lci-"
+// prefix begins the name of every runner probaci registers.
+const prefix = "probaci-"
 
 // Runner is one registered at the platform.
 type Runner struct {
@@ -23,7 +23,7 @@ type Runner struct {
 	Status string   `json:"status"` // online | offline
 	Busy   bool     `json:"busy"`
 	Labels []string `json:"labels"`
-	Ours   bool     `json:"ours"` // local-ci registered it
+	Ours   bool     `json:"ours"` // probaci registered it
 }
 
 // GitHub asks GitHub about runners.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 func TestRunIDsAndDirsAreUnique(t *testing.T) {

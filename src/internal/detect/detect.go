@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/vcs"
+	"github.com/simtabi/probaci/src/internal/vcs"
 )
 
 // Tier names. They are fixed: tier membership is configured, the names are not.
@@ -45,7 +45,7 @@ const (
 	KindSAST      = "sast"
 )
 
-// Check is a suggested job. init turns these into .local-ci.yml jobs.
+// Check is a suggested job. init turns these into .probaci.yml jobs.
 type Check struct {
 	Name    string   `json:"name" yaml:"name"`
 	Kind    string   `json:"kind" yaml:"kind"`
@@ -181,7 +181,7 @@ var defaultSkip = map[string]bool{
 	".git": true, "node_modules": true, "vendor": true, "dist": true, "build": true, "target": true,
 	".venv": true, "venv": true, "__pycache__": true, ".terraform": true, "Pods": true, ".gradle": true,
 	".dart_tool": true, "_build": true, "deps": true, ".next": true, ".nuxt": true, "coverage": true,
-	"testdata": true, "fixtures": true, ".local-ci": true, ".idea": true, ".vscode": true, "bin": true, "obj": true,
+	"testdata": true, "fixtures": true, ".probaci": true, ".idea": true, ".vscode": true, "bin": true, "obj": true,
 }
 
 // Run walks root and applies every registered detector to every directory.

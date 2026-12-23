@@ -1,4 +1,4 @@
-// Package gitx wraps the few git queries local-ci needs. It shells out to git so
+// Package gitx wraps the few git queries probaci needs. It shells out to git so
 // it behaves exactly like the user's git (worktrees, config, hooks path).
 package gitx
 
@@ -59,7 +59,7 @@ func Branch(dir string) string {
 	return out
 }
 
-// Dirty reports uncommitted changes (tracked or untracked), ignoring local-ci's
+// Dirty reports uncommitted changes (tracked or untracked), ignoring probaci's
 // own run state, which is not part of the project. Edits hidden from git status
 // count, and so does a git status that fails: only a proven clean tree is clean.
 func Dirty(dir string) bool {
@@ -82,7 +82,7 @@ func Dirty(dir string) bool {
 			i++ // the next entry is the name it came from
 		}
 		p := strings.TrimPrefix(l[3:], prefix)
-		if strings.HasPrefix(p, ".local-ci/runs/") || strings.HasPrefix(p, ".local-ci/passing/") || strings.HasPrefix(p, ".local-ci/locks/") || p == ".local-ci/last" || p == ".local-ci/hook-state" {
+		if strings.HasPrefix(p, ".probaci/runs/") || strings.HasPrefix(p, ".probaci/passing/") || strings.HasPrefix(p, ".probaci/locks/") || p == ".probaci/last" || p == ".probaci/hook-state" {
 			continue
 		}
 		return true

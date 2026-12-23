@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // RemoteRun is a hosted workflow run that did not succeed.

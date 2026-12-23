@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 func TestNothingIsWrittenThroughALinkOutOfTheProject(t *testing.T) {

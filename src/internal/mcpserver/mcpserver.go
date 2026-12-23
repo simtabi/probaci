@@ -1,4 +1,4 @@
-// Package mcpserver exposes local-ci over the Model Context Protocol (stdio), with
+// Package mcpserver exposes probaci over the Model Context Protocol (stdio), with
 // the official Go SDK. Tool inputs and outputs are the same structs as the CLI's
 // --json output, so schemas cannot drift between the two interfaces.
 package mcpserver
@@ -9,11 +9,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/doctor"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 // RunOutput adds the exit code to the compact report, so a client can branch on
@@ -24,7 +24,7 @@ type RunOutput struct {
 
 // New builds the server. Exposed for in-memory tests.
 func New() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "local-ci", Title: "local-ci", Version: version.Version}, &mcp.ServerOptions{
+	s := mcp.NewServer(&mcp.Implementation{Name: "probaci", Title: "probaci", Version: version.Version}, &mcp.ServerOptions{
 		Instructions: "Run the project's CI locally. Use run with tier pre-commit after edits and pre-push before claiming work is done. " +
 			"Branch on exit_code (0 pass, 1 check failed, 3 config invalid, 4 environment, 5 guardrail violation, 6 timeout, 7 cancelled). " +
 			"Fix failures, then run with only_failed. Use explain for any job or rule. Never weaken checks; guardrails detect it.",

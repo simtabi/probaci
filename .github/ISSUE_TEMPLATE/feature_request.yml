@@ -1,5 +1,5 @@
 name: Feature request
-description: A detector, check, runner or agent integration local-ci should have
+description: A detector, check, runner or agent integration probaci should have
 labels: [enhancement]
 body:
   - type: textarea

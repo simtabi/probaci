@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Commands write machine-readable reports under $LOCAL_CI_OUT, which the runner
+// Commands write machine-readable reports under $PROBACI_OUT, which the runner
 // creates per job, so two jobs never share a report path.
 
 var (
@@ -149,8 +149,8 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
 		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
 		if contains(p.TestFrameworks, "vitest") {
-			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=\"$LOCAL_CI_OUT/junit.xml\""
-			c.JUnit = "$LOCAL_CI_OUT/junit.xml"
+			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=\"$PROBACI_OUT/junit.xml\""
+			c.JUnit = "$PROBACI_OUT/junit.xml"
 		}
 		p.Checks = append(p.Checks, c)
 	}
@@ -285,10 +285,10 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	} else if _, ok := all["phpunit/phpunit"]; ok || t.Exists(join(dir, "phpunit.xml")) || t.Exists(join(dir, "phpunit.xml.dist")) {
 		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
 	if contains(p.Frameworks, "laravel") && t.Exists(join(dir, "database/migrations")) {
 		p.Checks = append(p.Checks, Check{Name: "migrations", Kind: KindMigration, Run: "php artisan migrate:fresh --force && php artisan migrate:rollback --force", Tiers: full, Paths: []string{"database/**"}})
@@ -419,7 +419,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "tests")) {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$LOCAL_CI_OUT/junit.xml\"", JUnit: "$LOCAL_CI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
 	for fw, mark := range map[string]string{"django": "django", "fastapi": "fastapi", "flask": "flask", "airflow": "apache-airflow", "dbt": "dbt-core"} {
 		if has(strings.ToLower(text), mark) {
@@ -435,7 +435,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 // venvAudit checks the packages installed in the project's virtualenv; pip-audit
 // alone checks the ones it is itself installed with.
 const venvAudit = `if ! command -v pip-audit >/dev/null 2>&1; then
-  tools=$(mktemp -d "${TMPDIR:-/tmp}/local-ci.XXXXXX")
+  tools=$(mktemp -d "${TMPDIR:-/tmp}/probaci.XXXXXX")
   trap 'rm -rf "$tools"' EXIT
   python3 -m venv "$tools" && "$tools/bin/pip" install -q pip-audit==2.10.1
   PATH="$tools/bin:$PATH"
@@ -499,7 +499,7 @@ func (goDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: goRun("golangci-lint", module, "run"), Tiers: pc, Network: "registry", Paths: paths})
 	}
 	p.Checks = append(p.Checks,
-		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$LOCAL_CI_OUT/coverage.out\" ./...", Parser: "go-test", Tiers: pp, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$PROBACI_OUT/coverage.out\" ./...", Parser: "go-test", Tiers: pp, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "go build ./...", Tiers: pp, Paths: paths},
 		Check{Name: "vulncheck", Kind: KindAudit, Run: goRun("govulncheck", govulncheck, "./..."), Tiers: pp, Network: "registry", Paths: paths})
 	p.BuildCommands = []string{"go build ./..."}
@@ -541,7 +541,7 @@ func (goDetector) DetectWorkspace(t Tree, dir string) []Workspace {
 // cargoAudit builds cargo-audit once, in cargo's own folder, where nothing has it.
 // A container's /tmp is too small for the build.
 const cargoAudit = `if ! cargo audit --version >/dev/null 2>&1; then
-  CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/local-ci-build" cargo install --quiet --locked cargo-audit@0.23.0
+  CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/probaci-build" cargo install --quiet --locked cargo-audit@0.23.0
 fi
 cargo audit`
 

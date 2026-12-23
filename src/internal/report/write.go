@@ -95,11 +95,11 @@ func Compact(r *Record, maxBytes int) AgentReport {
 	case r.ExitCode == 0:
 		a.Next = nil
 	case r.ExitName == "guardrail_violation":
-		a.Next = []string{"undo the weakening listed under guardrails, or ask a human to approve it (local-ci explain guardrails)", "local-ci run --tier " + r.Tier}
+		a.Next = []string{"undo the weakening listed under guardrails, or ask a human to approve it (probaci explain guardrails)", "probaci run --tier " + r.Tier}
 	case r.ExitName == "environment":
-		a.Next = []string{"local-ci doctor"}
+		a.Next = []string{"probaci doctor"}
 	default:
-		a.Next = []string{"fix the failures above", "local-ci run --only-failed", "local-ci explain <job>"}
+		a.Next = []string{"fix the failures above", "probaci run --only-failed", "probaci explain <job>"}
 	}
 	fits := func() bool { b, _ := json.Marshal(a); return len(b) <= maxBytes }
 	for i := len(a.Failures) - 1; i >= 0 && !fits(); i-- {
@@ -165,7 +165,7 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 		}
 		for i, f := range j.Failures {
 			if i == 5 {
-				fmt.Fprintf(w, "       ... %d more (local-ci failures)\n", len(j.Failures)-5)
+				fmt.Fprintf(w, "       ... %d more (probaci failures)\n", len(j.Failures)-5)
 				break
 			}
 			loc := f.File
@@ -198,7 +198,7 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 	}
 	fmt.Fprintf(w, "%s  tier=%s run=%s %.1fs, %d tests\n", verdict, r.Tier, r.ID, float64(r.DurationMS)/1000, r.TestCount)
 	if r.ExitCode != 0 {
-		fmt.Fprintf(w, "details: local-ci failures   record: %s\n", filepath.Join(r.Dir, "record.json"))
+		fmt.Fprintf(w, "details: probaci failures   record: %s\n", filepath.Join(r.Dir, "record.json"))
 	}
 }
 
@@ -230,7 +230,7 @@ func JUnit(path string, r *Record) error {
 		Name    string   `xml:"name,attr"`
 		Suites  []ts
 	}
-	out := suites{Name: "local-ci " + r.Tier}
+	out := suites{Name: "probaci " + r.Tier}
 	for _, j := range r.Jobs {
 		if notRun(j) {
 			out.Suites = append(out.Suites, ts{Name: j.Name, Tests: 1, Time: "0.000", Cases: []tc{{Name: j.Name, Classname: j.Kind, Skipped: &struct{}{}}}})
@@ -340,7 +340,7 @@ func SARIF(path string, r *Record, toolVersion string) error {
 		"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
 		"version": "2.1.0",
 		"runs": []any{map[string]any{
-			"tool":    map[string]any{"driver": map[string]any{"name": "local-ci", "version": toolVersion, "informationUri": "https://github.com/simtabi/local-ci"}},
+			"tool":    map[string]any{"driver": map[string]any{"name": "probaci", "version": toolVersion, "informationUri": "https://github.com/simtabi/probaci"}},
 			"results": results,
 		}},
 	}
@@ -476,14 +476,14 @@ func Verify(r Record) error {
 // KeyDir is where this user's signing key lives: outside every project, so an
 // agent sandbox that mounts only the project cannot read it. "" if there is none.
 func KeyDir() string {
-	if d := os.Getenv("LOCAL_CI_CONFIG_DIR"); d != "" {
+	if d := os.Getenv("PROBACI_CONFIG_DIR"); d != "" {
 		return d
 	}
 	d, err := os.UserConfigDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(d, "local-ci")
+	return filepath.Join(d, "probaci")
 }
 
 func keyFile(dir string) string { return filepath.Join(dir, "signing.key") }

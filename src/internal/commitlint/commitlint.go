@@ -91,7 +91,7 @@ func Load(root, name string) (*Config, error) {
 	}
 	if slices.Contains([]string{".js", ".cjs", ".mjs", ".ts", ".cts"}, filepath.Ext(name)) {
 		c.rules = conventional()
-		c.Notes = append(c.Notes, name+" is code, which local-ci does not run: only the rules of config-conventional are checked; move it to .commitlintrc.yml to have its own rules applied")
+		c.Notes = append(c.Notes, name+" is code, which probaci does not run: only the rules of config-conventional are checked; move it to .commitlintrc.yml to have its own rules applied")
 		return c, nil
 	}
 	if name == "package.json" {
@@ -114,7 +114,7 @@ func Load(root, name string) (*Config, error) {
 		if s := fmt.Sprint(e); s == "@commitlint/config-conventional" || s == "conventional" {
 			c.rules = conventional()
 		} else {
-			c.Notes = append(c.Notes, fmt.Sprintf("%s extends %q, which local-ci does not read", name, s))
+			c.Notes = append(c.Notes, fmt.Sprintf("%s extends %q, which probaci does not read", name, s))
 		}
 	}
 	for n, v := range doc.Rules {
@@ -137,7 +137,7 @@ func Load(root, name string) (*Config, error) {
 		}
 	}
 	if sort.Strings(names); len(names) > 0 {
-		c.Notes = append(c.Notes, name+": not checked by local-ci: "+strings.Join(names, ", "))
+		c.Notes = append(c.Notes, name+": not checked by probaci: "+strings.Join(names, ", "))
 	}
 	return c, nil
 }

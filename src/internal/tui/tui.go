@@ -1,6 +1,6 @@
 // Package tui is the `tui` command: one run, shown full screen in a terminal. It
 // follows the same events as the web UI and leaves the same record as
-// `local-ci run`.
+// `probaci run`.
 package tui
 
 import (
@@ -19,10 +19,10 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
 )
 
 // maxLines is how much output is kept on screen. The job logs have it all.
@@ -267,7 +267,7 @@ func (m model) mark(status string) string {
 func (m model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
-	v.WindowTitle = "local-ci " + m.project
+	v.WindowTitle = "probaci " + m.project
 	return v
 }
 
@@ -299,7 +299,7 @@ func (m model) render() string {
 	}
 	body := lipgloss.JoinHorizontal(lipgloss.Top, pane(left, jobs), "  ", pane(max(m.w-left-2, 1), out))
 	one := lipgloss.NewStyle().MaxWidth(m.w).Inline(true)
-	return one.Render(bold.Render("local-ci")+" "+m.project+dim.Render(" "+m.tier)) + "\n\n" + body + "\n" + one.Render(m.footer())
+	return one.Render(bold.Render("probaci")+" "+m.project+dim.Render(" "+m.tier)) + "\n\n" + body + "\n" + one.Render(m.footer())
 }
 
 func (m model) choice(i int, text string) string {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 func TestAJobHasNoNetworkUnlessItAsksForOne(t *testing.T) {
@@ -29,7 +29,7 @@ func TestAJobIsWhoeverStartedIt(t *testing.T) {
 }
 
 func TestTheCacheFolderCanBeNamed(t *testing.T) {
-	t.Setenv("LOCAL_CI_CACHE_DIR", "/named")
+	t.Setenv("PROBACI_CACHE_DIR", "/named")
 	if got := CacheRoot(""); got != "/named" {
 		t.Error(got)
 	}

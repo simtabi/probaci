@@ -1,12 +1,12 @@
 package detect
 
-import "github.com/simtabi/local-ci/src/internal/commitlint"
+import "github.com/simtabi/probaci/src/internal/commitlint"
 
 // CIPlatform is a hosted CI system the project has files for.
 type CIPlatform struct {
 	Name  string   `json:"name"`
 	Files []string `json:"files"`
-	// Lint is how local-ci checks those files: "actionlint" reads the workflow,
+	// Lint is how probaci checks those files: "actionlint" reads the workflow,
 	// "syntax" only proves the YAML parses, "none" means they are only detected.
 	Lint string `json:"lint"`
 }
@@ -89,7 +89,7 @@ func (repoDetector) Detect(t Tree, dir string) (*Package, bool) {
 }
 
 // semgrepDetector adds static security analysis where the project has its own
-// Semgrep rules. local-ci ships none: Semgrep's rules may not be redistributed.
+// Semgrep rules. probaci ships none: Semgrep's rules may not be redistributed.
 // Git's list of files is not used: a run's snapshot is in a folder git ignores,
 // where Semgrep would find nothing, and has no ignored files itself.
 type semgrepDetector struct{}
@@ -104,8 +104,8 @@ func (semgrepDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if t.Exists(rules) {
 			return &Package{Languages: []string{}, Image: "semgrep", Checks: []Check{{
 				Name: "sast", Kind: KindSAST, Tool: "semgrep", Tiers: []string{TierFull}, Network: "none",
-				Run:   `semgrep scan --error --metrics off --disable-version-check --no-git-ignore --config ` + rules + ` --sarif --sarif-output "$LOCAL_CI_OUT/semgrep.sarif" .`,
-				SARIF: "$LOCAL_CI_OUT/semgrep.sarif",
+				Run:   `semgrep scan --error --metrics off --disable-version-check --no-git-ignore --config ` + rules + ` --sarif --sarif-output "$PROBACI_OUT/semgrep.sarif" .`,
+				SARIF: "$PROBACI_OUT/semgrep.sarif",
 			}}}, true
 		}
 	}

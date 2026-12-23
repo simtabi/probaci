@@ -10,17 +10,17 @@ import (
 )
 
 // The tools image is built on this machine and never pulled (owner,
-// 2026-11-13), so nothing local-ci runs or generates may name the old
+// 2026-11-13), so nothing probaci runs or generates may name the old
 // registry image: not the Go code (outside the one deprecated constant that
 // maps it to the local image), not bin/, not the Dockerfile init wrote here.
 func TestNothingPullsTheRegistryToolsImage(t *testing.T) {
-	const registry = "ghcr.io/simtabi/local-ci"
-	// `.local-ci/` is optional, and only here. local-ci stages every job in a
+	const registry = "ghcr.io/simtabi/probaci"
+	// `.probaci/` is optional, and only here. probaci stages every job in a
 	// snapshot of the tree (internal/runner/snapshot.go) that deliberately skips
-	// .git, .local-ci, vendor, build and friends, so when this suite is run BY
-	// local-ci -- which is how CI runs it -- the job's working directory has no
-	// ../.local-ci at all and walking it failed the whole test with
-	// "lstat ../.local-ci: no such file or directory". Under a plain `go test`
+	// .git, .probaci, vendor, build and friends, so when this suite is run BY
+	// probaci -- which is how CI runs it -- the job's working directory has no
+	// ../.probaci at all and walking it failed the whole test with
+	// "lstat ../.probaci: no such file or directory". Under a plain `go test`
 	// the directory is there and its Dockerfile is inspected as before. The
 	// required roots stay required, and each one must contribute files, so an
 	// absent directory cannot quietly shrink what this test looks at.
@@ -30,7 +30,7 @@ func TestNothingPullsTheRegistryToolsImage(t *testing.T) {
 	}
 	var files []string
 	seen := map[string]int{}
-	for _, r := range []root{{path: "."}, {path: "../bin"}, {path: "../.local-ci", optional: true}} {
+	for _, r := range []root{{path: "."}, {path: "../bin"}, {path: "../.probaci", optional: true}} {
 		root := r.path
 		if _, err := os.Stat(root); err != nil {
 			if r.optional && errors.Is(err, fs.ErrNotExist) {
@@ -62,8 +62,8 @@ func TestNothingPullsTheRegistryToolsImage(t *testing.T) {
 			t.Errorf("%s exists but contributed no files; the walk is not reaching it", root)
 		}
 	}
-	// 52 when written (49 Go files, the sandbox launcher, .local-ci/). The floor
-	// counts the required roots only, so it holds whether or not .local-ci/ was
+	// 52 when written (49 Go files, the sandbox launcher, .probaci/). The floor
+	// counts the required roots only, so it holds whether or not .probaci/ was
 	// part of this run.
 	if len(files) < 45 {
 		t.Fatalf("inspected only %d files across %d root(s); the walk is not reaching the tree", len(files), len(seen))
@@ -81,7 +81,7 @@ func TestNothingPullsTheRegistryToolsImage(t *testing.T) {
 			if f == allowed && strings.HasPrefix(line, "const LegacyToolsImage = ") {
 				continue
 			}
-			t.Errorf("%s:%d names %s; the tools image is localhost/local-ci:tools, built locally", f, i+1, registry)
+			t.Errorf("%s:%d names %s; the tools image is localhost/probaci:tools, built locally", f, i+1, registry)
 		}
 	}
 }

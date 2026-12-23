@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestScanJudgesTheValueNotTheLine(t *testing.T) {

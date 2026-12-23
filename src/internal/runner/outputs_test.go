@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func randomValue(t *testing.T, format string) string {
@@ -35,10 +35,10 @@ func TestSecretsInTestReportsAreMaskedEverywhere(t *testing.T) {
 	escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(secret)
 	jsonEscaped := strings.NewReplacer("&", `\u0026`, "<", `\u003c`).Replace(secret)
 	dir := testutil.Repo(t, map[string]string{
-		".gitignore": ".local-ci/runs/\n",
+		".gitignore": ".probaci/runs/\n",
 		"write.sh": `esc=$(printf '%s' "$S" | sed 's/&/\&amp;/g; s/</\&lt;/g')
-printf '<testsuites><testsuite name="s"><testcase classname="c" name="T[%s]" file="%s.go"><failure message="got %s">%s</failure></testcase></testsuite></testsuites>' "$esc" "$esc" "$esc" "$esc" > "$LOCAL_CI_OUT/junit.xml"
-printf '%s' "$S" > "$LOCAL_CI_OUT/raw.txt"
+printf '<testsuites><testsuite name="s"><testcase classname="c" name="T[%s]" file="%s.go"><failure message="got %s">%s</failure></testcase></testsuite></testsuites>' "$esc" "$esc" "$esc" "$esc" > "$PROBACI_OUT/junit.xml"
+printf '%s' "$S" > "$PROBACI_OUT/raw.txt"
 printf '%s\n' "$L"
 `,
 		config.FileName: `version: 1
@@ -48,8 +48,8 @@ secrets:
   S: {from: env, ref: REPORT_SECRET}
   L: {from: env, ref: LINES_SECRET}
 jobs:
-  - {name: fails, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $LOCAL_CI_OUT/junit.xml, run: 'sh write.sh; exit 1'}
-  - {name: hangs, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $LOCAL_CI_OUT/junit.xml, timeout: 2s, run: 'sh write.sh; sleep 30'}
+  - {name: fails, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $PROBACI_OUT/junit.xml, run: 'sh write.sh; exit 1'}
+  - {name: hangs, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $PROBACI_OUT/junit.xml, timeout: 2s, run: 'sh write.sh; sleep 30'}
 `,
 	})
 	res := run(t, dir, "pre-commit", nil)
@@ -89,13 +89,13 @@ func TestReportLinksAndPipesAreNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := testutil.Repo(t, map[string]string{
-		".gitignore": ".local-ci/runs/\n",
+		".gitignore": ".probaci/runs/\n",
 		config.FileName: `version: 1
 project: demo
 runner: {isolation: host}
 jobs:
-  - {name: link, kind: test, tiers: [pre-commit], junit: $LOCAL_CI_OUT/junit.xml, run: 'ln -s "` + outside + `" "$LOCAL_CI_OUT/junit.xml"'}
-  - {name: pipe, kind: test, tiers: [pre-commit], junit: $LOCAL_CI_OUT/junit.xml, run: 'mkfifo "$LOCAL_CI_OUT/junit.xml"'}
+  - {name: link, kind: test, tiers: [pre-commit], junit: $PROBACI_OUT/junit.xml, run: 'ln -s "` + outside + `" "$PROBACI_OUT/junit.xml"'}
+  - {name: pipe, kind: test, tiers: [pre-commit], junit: $PROBACI_OUT/junit.xml, run: 'mkfifo "$PROBACI_OUT/junit.xml"'}
 `,
 	})
 	res := run(t, dir, "pre-commit", nil)
@@ -117,7 +117,7 @@ func TestOutputsSurviveAnyProjectPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.Write(t, dir, map[string]string{
-		config.FileName: "version: 1\nproject: demo\nrunner: {isolation: host}\njobs:\n  - {name: out, kind: lint, tiers: [pre-commit], run: 'echo x > $LOCAL_CI_OUT/c.out; ls'}\n",
+		config.FileName: "version: 1\nproject: demo\nrunner: {isolation: host}\njobs:\n  - {name: out, kind: lint, tiers: [pre-commit], run: 'echo x > $PROBACI_OUT/c.out; ls'}\n",
 	})
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
 	testutil.Git(t, dir, "add", "-A")

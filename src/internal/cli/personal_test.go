@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestThePersonalSettingsFile(t *testing.T) {
 	testutil.Isolate(t)
-	dir, file := t.TempDir(), filepath.Join(os.Getenv("LOCAL_CI_CONFIG_DIR"), "config.yml")
+	dir, file := t.TempDir(), filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "config.yml")
 	want := func(code int, args ...string) string {
 		t.Helper()
-		out, got := lci(t, dir, args...)
+		out, got := pbc(t, dir, args...)
 		if got != code {
 			t.Fatalf("%v: exit %d %s", args, got, out)
 		}
@@ -42,7 +42,7 @@ func TestThePersonalSettingsFile(t *testing.T) {
 		t.Errorf("a broken file: %s", out)
 	}
 	want(0, "version", "--json") // which needs no settings
-	if out, _ := lci(t, dir, "doctor", "--json"); !strings.Contains(out, `"settings"`) {
+	if out, _ := pbc(t, dir, "doctor", "--json"); !strings.Contains(out, `"settings"`) {
 		t.Errorf("doctor does not mention it: %s", out)
 	}
 	want(0, "config", "reset", "--json")           // which must work with a broken file
@@ -62,25 +62,25 @@ func TestThePersonalSettingsFile(t *testing.T) {
 func TestInstallAndUninstall(t *testing.T) {
 	testutil.Isolate(t)
 	dir, to := t.TempDir(), filepath.Join(t.TempDir(), "bin")
-	name := "local-ci"
+	name := "probaci"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	for range 2 { // the second replaces the first
-		if out, code := lci(t, dir, "install", "--dir", to, "--json"); code != 0 || !strings.Contains(out, `"on_path": false`) {
+		if out, code := pbc(t, dir, "install", "--dir", to, "--json"); code != 0 || !strings.Contains(out, `"on_path": false`) {
 			t.Fatalf("install: exit %d %s", code, out)
 		}
 	}
 	if fi, err := os.Stat(filepath.Join(to, name)); err != nil || fi.Size() < 1<<20 {
 		t.Fatalf("installed %v %v", fi, err)
 	}
-	lci(t, dir, "config", "init")
-	settings := filepath.Join(os.Getenv("LOCAL_CI_CONFIG_DIR"), "config.yml")
-	key := filepath.Join(os.Getenv("LOCAL_CI_CONFIG_DIR"), "signing.key")
+	pbc(t, dir, "config", "init")
+	settings := filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "config.yml")
+	key := filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "signing.key")
 	if err := os.WriteFile(key, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, code := lci(t, dir, "uninstall", "--dir", to, "--purge", "--dry-run"); code != 0 {
+	if _, code := pbc(t, dir, "uninstall", "--dir", to, "--purge", "--dry-run"); code != 0 {
 		t.Fatal(code)
 	}
 	for _, f := range []string{settings, filepath.Join(to, name)} {
@@ -88,7 +88,7 @@ func TestInstallAndUninstall(t *testing.T) {
 			t.Fatalf("--dry-run removed %s", f)
 		}
 	}
-	if out, code := lci(t, dir, "uninstall", "--dir", to, "--purge", "--json"); code != 0 {
+	if out, code := pbc(t, dir, "uninstall", "--dir", to, "--purge", "--json"); code != 0 {
 		t.Fatalf("uninstall: exit %d %s", code, out)
 	}
 	for f, kept := range map[string]bool{settings: false, filepath.Join(to, name): false, key: true} {
@@ -100,14 +100,14 @@ func TestInstallAndUninstall(t *testing.T) {
 		if err := os.WriteFile(settings, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if out, code := lci(t, dir, "uninstall", "--dir", to, "--purge", "--json"); code != 4 {
+		if out, code := pbc(t, dir, "uninstall", "--dir", to, "--purge", "--json"); code != 4 {
 			t.Errorf("exit %d %s", code, out)
 		}
 		if _, err := os.Stat(settings); err == nil {
 			t.Error("the link kept --purge from removing the settings")
 		}
 		for _, c := range []string{"install", "uninstall"} {
-			if out, code := lci(t, dir, c, "--dir", to, "--json"); code != 4 {
+			if out, code := pbc(t, dir, c, "--dir", to, "--json"); code != 4 {
 				t.Errorf("%s over a link: exit %d %s", c, code, out)
 			}
 		}
@@ -116,61 +116,61 @@ func TestInstallAndUninstall(t *testing.T) {
 
 func TestDocsAndLogs(t *testing.T) {
 	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("echo canary-in-the-output")})
-	if out, code := lci(t, dir, "docs", "guardrails"); code != 0 || !strings.HasPrefix(out, "# ") {
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("echo canary-in-the-output")})
+	if out, code := pbc(t, dir, "docs", "guardrails"); code != 0 || !strings.HasPrefix(out, "# ") {
 		t.Errorf("docs: exit %d %.80s", code, out)
 	}
-	if out, code := lci(t, dir, "docs", "--json"); code != 0 || !strings.Contains(out, `"sandbox"`) {
+	if out, code := pbc(t, dir, "docs", "--json"); code != 0 || !strings.Contains(out, `"sandbox"`) {
 		t.Errorf("topics: exit %d %.80s", code, out)
 	}
-	if out, code := lci(t, dir, "docs", "nothing", "--json"); code != 2 || !strings.Contains(out, "sandbox") {
+	if out, code := pbc(t, dir, "docs", "nothing", "--json"); code != 2 || !strings.Contains(out, "sandbox") {
 		t.Errorf("an unknown topic: exit %d %s", code, out)
 	}
-	if _, code := lci(t, dir, "logs", "--json"); code != 2 {
+	if _, code := pbc(t, dir, "logs", "--json"); code != 2 {
 		t.Errorf("logs before any run: exit %d", code)
 	}
-	if out, code := lci(t, dir, "run", "-v", "--json"); code != 0 {
+	if out, code := pbc(t, dir, "run", "-v", "--json"); code != 0 {
 		t.Fatalf("run: exit %d %s", code, out)
 	}
-	if out, code := lci(t, dir, "logs", "--json"); code != 0 || !strings.Contains(out, "log.txt") {
+	if out, code := pbc(t, dir, "logs", "--json"); code != 0 || !strings.Contains(out, "log.txt") {
 		t.Errorf("logs: exit %d %s", code, out)
 	}
-	out, code := lci(t, dir, "logs", "--self", "--json")
+	out, code := pbc(t, dir, "logs", "--self", "--json")
 	if code != 0 || !strings.Contains(out, "status=pass") || !strings.Contains(out, "name=check") || !strings.Contains(out, "msg=start") {
 		t.Errorf("logs --self: exit %d %s", code, out)
 	}
 	if strings.Contains(out, "canary") {
-		t.Error("the log about local-ci has a job's output")
+		t.Error("the log about probaci has a job's output")
 	}
 }
 
 func TestProjectsComeFromTheEnvironment(t *testing.T) {
 	testutil.Isolate(t)
-	a := testutil.Repo(t, map[string]string{".local-ci.yml": job("true")})
-	b := testutil.Repo(t, map[string]string{".local-ci.yml": job("false")})
-	t.Setenv("LOCAL_CI_PROJECTS", a+string(os.PathListSeparator)+b)
-	if out, code := lci(t, t.TempDir(), "run", "--json"); code != 1 || strings.Count(out, `"exit_name"`) < 3 {
+	a := testutil.Repo(t, map[string]string{".probaci.yml": job("true")})
+	b := testutil.Repo(t, map[string]string{".probaci.yml": job("false")})
+	t.Setenv("PROBACI_PROJECTS", a+string(os.PathListSeparator)+b)
+	if out, code := pbc(t, t.TempDir(), "run", "--json"); code != 1 || strings.Count(out, `"exit_name"`) < 3 {
 		t.Errorf("exit %d %s", code, out)
 	}
-	if out, code := lci(t, t.TempDir(), "run", a, "--json"); code != 0 {
+	if out, code := pbc(t, t.TempDir(), "run", a, "--json"); code != 0 {
 		t.Errorf("a path on the command line: exit %d %s", code, out)
 	}
 }
 
 func TestRunsCanBeKeptElsewhere(t *testing.T) {
 	testutil.Isolate(t)
-	dir, state := testutil.Repo(t, map[string]string{".local-ci.yml": job("true")}), t.TempDir()
-	t.Setenv("LOCAL_CI_STATE_DIR", state)
-	if out, code := lci(t, dir, "run", "--json"); code != 0 {
+	dir, state := testutil.Repo(t, map[string]string{".probaci.yml": job("true")}), t.TempDir()
+	t.Setenv("PROBACI_STATE_DIR", state)
+	if out, code := pbc(t, dir, "run", "--json"); code != 0 {
 		t.Fatalf("exit %d %s", code, out)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".local-ci")); err == nil {
-		t.Error("the project got a .local-ci folder")
+	if _, err := os.Stat(filepath.Join(dir, ".probaci")); err == nil {
+		t.Error("the project got a .probaci folder")
 	}
 	if got, _ := filepath.Glob(filepath.Join(state, "*", "runs", "*", "record.json")); len(got) != 1 {
 		t.Errorf("records %v", got)
 	}
-	if out, code := lci(t, dir, "failures", "--json"); code != 0 {
+	if out, code := pbc(t, dir, "failures", "--json"); code != 0 {
 		t.Errorf("failures: exit %d %s", code, out)
 	}
 }

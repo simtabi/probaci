@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func sastCheck(t *testing.T, dir string) detect.Check {
@@ -30,7 +30,7 @@ func sastCheck(t *testing.T, dir string) detect.Check {
 }
 
 // The job looked for its report in the project while the command wrote it to
-// $LOCAL_CI_OUT, and left git to list the files of a folder git ignores.
+// $PROBACI_OUT, and left git to list the files of a folder git ignores.
 func TestSASTReadsTheReportItWritesAndDoesNotAskGit(t *testing.T) {
 	dir := t.TempDir()
 	testutil.Write(t, dir, map[string]string{".semgrep.yml": "rules: []\n", "a.py": "x = 1\n"})
@@ -65,9 +65,9 @@ func TestSASTFindsWhatTheRulesForbid(t *testing.T) {
 	out := t.TempDir()
 	cmd := exec.Command("sh", "-c", c.Run)
 	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "LOCAL_CI_OUT="+out, "HOME="+t.TempDir())
+	cmd.Env = append(os.Environ(), "PROBACI_OUT="+out, "HOME="+t.TempDir())
 	log, err := cmd.CombinedOutput()
-	b, readErr := os.ReadFile(strings.ReplaceAll(c.SARIF, "$LOCAL_CI_OUT", out))
+	b, readErr := os.ReadFile(strings.ReplaceAll(c.SARIF, "$PROBACI_OUT", out))
 	if err == nil || readErr != nil || !strings.Contains(string(b), `"ruleId":"`) {
 		t.Errorf("run %v, report %v: %s", err, readErr, log)
 	}

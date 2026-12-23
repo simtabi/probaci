@@ -17,28 +17,28 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/agentdocs"
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/doctor"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/ghimport"
-	"github.com/simtabi/local-ci/src/internal/hooks"
-	"github.com/simtabi/local-ci/src/internal/mcpserver"
-	"github.com/simtabi/local-ci/src/internal/notices"
-	"github.com/simtabi/local-ci/src/internal/output"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/settings"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/agentdocs"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/ghimport"
+	"github.com/simtabi/probaci/src/internal/hooks"
+	"github.com/simtabi/probaci/src/internal/mcpserver"
+	"github.com/simtabi/probaci/src/internal/notices"
+	"github.com/simtabi/probaci/src/internal/output"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 func cmdDetect(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "detect [path]",
 		Short: "Detect languages, tools, services and monorepo layout",
-		Example: `  local-ci detect
-  local-ci detect ../api --json`,
+		Example: `  probaci detect
+  probaci detect ../api --json`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			out, err := app.Detect(app.DetectInput{Path: pathArg(args)})
@@ -94,24 +94,24 @@ func cmdInit(g *globals) *cobra.Command {
 	var with, workflows []string
 	c := &cobra.Command{
 		Use:   "init [path]",
-		Short: "Write .local-ci.yml, a devcontainer, a pinned CI Dockerfile and agent docs",
+		Short: "Write .probaci.yml, a devcontainer, a pinned CI Dockerfile and agent docs",
 		Long: `init detects the project and writes, only where missing:
-  .local-ci.yml                    jobs per tier, from detection and any GitHub workflows
-  .devcontainer/devcontainer.json  an agent session inside the local-ci image
-  .local-ci/Dockerfile             a digest-pinned toolchain image for this project
-  AGENTS.md, CLAUDE.md             a marked local-ci section (content outside it is kept)
+  .probaci.yml                    jobs per tier, from detection and any GitHub workflows
+  .devcontainer/devcontainer.json  an agent session inside the probaci image
+  .probaci/Dockerfile             a digest-pinned toolchain image for this project
+  AGENTS.md, CLAUDE.md             a marked probaci section (content outside it is kept)
   .gitignore                       entries for run artifacts
 --with adds a check that is not on by itself: semgrep-registry fetches Semgrep's own
 rules on each run, fs-scan looks for vulnerable packages and misconfiguration without a
 Dockerfile, grype is a second vulnerability scanner. --workflow imports a workflow that
 is not in the usual folder.
 Existing files are never overwritten unless --force is given, which first copies them
-to .local-ci/backups/ (and .local-ci.yml is
+to .probaci/backups/ (and .probaci.yml is
 protected, so a forced rewrite that weakens checks still trips the guardrails).`,
-		Example: `  local-ci init
-  local-ci init ../shop --hooks --agent-hooks --remote-workflow --json
-  local-ci init --with fs-scan,grype --workflow ci/build.yml
-  local-ci init --interactive`,
+		Example: `  probaci init
+  probaci init ../shop --hooks --agent-hooks --remote-workflow --json
+  probaci init --with fs-scan,grype --workflow ci/build.yml
+  probaci init --interactive`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			det, err := app.Detect(app.DetectInput{Path: pathArg(args), Workflows: workflows})
@@ -125,10 +125,10 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				}
 				err := ask(c.InOrStdin(), os.Stderr, []question{
 					{"Install git hooks, so a commit and a push run their checks", &withHooks},
-					{"Tell coding agents about local-ci in AGENTS.md and CLAUDE.md", &docs},
+					{"Tell coding agents about probaci in AGENTS.md and CLAUDE.md", &docs},
 					{"Add hooks for Claude Code, Codex and Cursor", &withAgentHooks},
 					{"Add the GitHub workflow that verifies the posted result", &remote},
-					{"List the LOCAL_CI_* settings in .env.example", &envExample},
+					{"List the PROBACI_* settings in .env.example", &envExample},
 					{"Replace files that exist, keeping a copy", &force},
 				})
 				if err != nil {
@@ -183,7 +183,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			if err := write(".devcontainer/devcontainer.json", devcontainer(det.Result), 0o644); err != nil {
 				return err
 			}
-			if err := write(".local-ci/Dockerfile", projectDockerfile(det.Result), 0o644); err != nil {
+			if err := write(".probaci/Dockerfile", projectDockerfile(det.Result), 0o644); err != nil {
 				return err
 			}
 			if changed, err := ensureGitignore(root); err != nil {
@@ -222,7 +222,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				}
 			}
 			if remote {
-				if err := write(".github/workflows/local-ci-verify.yml", []byte(remoteWorkflow(cfg)), 0o644); err != nil {
+				if err := write(".github/workflows/probaci-verify.yml", []byte(remoteWorkflow(cfg)), 0o644); err != nil {
 					return err
 				}
 			}
@@ -233,7 +233,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 				}
 				res.Written = append(res.Written, hr.Written...)
 			}
-			res.Next = []string{"review .local-ci.yml", "local-ci doctor", "local-ci run --tier pre-commit", "local-ci run --tier pre-push"}
+			res.Next = []string{"review .probaci.yml", "probaci doctor", "probaci run --tier pre-commit", "probaci run --tier pre-push"}
 			return printer(g).Emit(res, func(w io.Writer) {
 				fmt.Fprintf(w, "initialised %s with %d jobs\n", root, res.Jobs)
 				for _, f := range res.Written {
@@ -257,13 +257,13 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 	}
 	c.Flags().BoolVar(&force, "force", false, "overwrite files that already exist")
 	c.Flags().BoolVar(&noDocs, "no-agent-docs", false, "do not touch AGENTS.md or CLAUDE.md")
-	c.Flags().BoolVar(&envExample, "env-example", false, "also list the LOCAL_CI_* settings, as comments, in .env.example")
+	c.Flags().BoolVar(&envExample, "env-example", false, "also list the PROBACI_* settings, as comments, in .env.example")
 	c.Flags().BoolVar(&interactive, "interactive", false, "ask what to write; the answers replace the flags")
 	c.Flags().StringSliceVar(&with, "with", nil, "add an optional check: "+strings.Join(config.Extras(), ", "))
 	c.Flags().StringArrayVar(&workflows, "workflow", nil, "also import this workflow file; repeat for more")
-	c.Flags().BoolVar(&withHooks, "hooks", false, "also install git hooks (local-ci hooks install)")
+	c.Flags().BoolVar(&withHooks, "hooks", false, "also install git hooks (probaci hooks install)")
 	c.Flags().BoolVar(&withAgentHooks, "agent-hooks", false, "also write Claude Code, Codex and Cursor hook configs")
-	c.Flags().BoolVar(&remote, "remote-workflow", false, "also write the trimmed .github/workflows/local-ci-verify.yml")
+	c.Flags().BoolVar(&remote, "remote-workflow", false, "also write the trimmed .github/workflows/probaci-verify.yml")
 	return c
 }
 
@@ -276,7 +276,7 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
-// backup copies root/rel to .local-ci/backups/<time>/ before next replaces it, and
+// backup copies root/rel to .probaci/backups/<time>/ before next replaces it, and
 // returns the copy's path from root. A missing or equal file needs no copy.
 func backup(root, rel string, next []byte) (string, error) {
 	old, err := os.ReadFile(filepath.Join(root, rel))
@@ -293,8 +293,8 @@ func backup(root, rel string, next []byte) (string, error) {
 func ensureGitignore(root string) (bool, error) {
 	p := filepath.Join(root, ".gitignore")
 	b, _ := os.ReadFile(p)
-	if strings.Contains(string(b), "# local-ci run state") {
-		const runs, backups = "/.local-ci/runs/", "/.local-ci/backups/"
+	if strings.Contains(string(b), "# probaci run state") {
+		const runs, backups = "/.probaci/runs/", "/.probaci/backups/"
 		lines, at := strings.SplitAfter(string(b), "\n"), -1
 		for i, l := range lines {
 			switch strings.TrimSpace(l) {
@@ -314,7 +314,7 @@ func ensureGitignore(root string) (bool, error) {
 		}
 		return true, store.WriteIn(root, p, []byte(strings.Join(slices.Insert(lines, at, own), "")), 0o644)
 	}
-	block := "\n# local-ci run state (recordings, approvals and the Dockerfile are tracked)\n/.local-ci/runs/\n/.local-ci/backups/\n/.local-ci/last\n/.local-ci/passing/\n/.local-ci/locks/\n/.local-ci/hook-state\n"
+	block := "\n# probaci run state (recordings, approvals and the Dockerfile are tracked)\n/.probaci/runs/\n/.probaci/backups/\n/.probaci/last\n/.probaci/passing/\n/.probaci/locks/\n/.probaci/hook-state\n"
 	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
 		block = "\n" + block
 	}
@@ -339,26 +339,26 @@ func cmdRun(g *globals) *cobra.Command {
 		Use:   "run [path...]",
 		Short: "Run a tier: pre-commit, pre-push or full",
 		Long: `run executes every job of a tier in a fresh environment and writes a run record,
-JUnit XML, SARIF and a compact agent report under .local-ci/runs/<id>/.
+JUnit XML, SARIF and a compact agent report under .probaci/runs/<id>/.
 
-Tiers and guardrails cannot be changed from the command line; only .local-ci.yml,
+Tiers and guardrails cannot be changed from the command line; only .probaci.yml,
 which is protected, can change them. --job, --skip, --changed-only, --only-failed,
 --config and --detect narrow or change a run, and a narrowed run is marked partial: it never counts as the last
 passing run and can never be posted as a commit status.
 
-Without a path, LOCAL_CI_PROJECTS names the projects, separated as in PATH.
+Without a path, PROBACI_PROJECTS names the projects, separated as in PATH.
 
 With several paths every project runs with its own config and keeps its own
 record; the exit code is the most serious one, and --json prints one document
 with a report per project.`,
-		Example: `  local-ci run --tier pre-commit
-  local-ci run --tier pre-push --json
-  local-ci run --only-failed --json
-  local-ci run --tier full --dry-run
-  local-ci run --job go:test --job vet
-  local-ci run --job 'gha:ci:*'     # one GitHub workflow, whatever the tier of its jobs
-  local-ci run --json --events 2>events.ndjson
-  local-ci run ../api ../web --parallel-repos 2 --json`,
+		Example: `  probaci run --tier pre-commit
+  probaci run --tier pre-push --json
+  probaci run --only-failed --json
+  probaci run --tier full --dry-run
+  probaci run --job go:test --job vet
+  probaci run --job 'gha:ci:*'     # one GitHub workflow, whatever the tier of its jobs
+  probaci run --json --events 2>events.ndjson
+  probaci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
 			p := printer(g)
 			stream := eventLines(os.Stderr)
@@ -385,9 +385,9 @@ with a report per project.`,
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
 			if len(args) == 0 {
-				args = filepath.SplitList(os.Getenv("LOCAL_CI_PROJECTS"))
+				args = filepath.SplitList(os.Getenv("PROBACI_PROJECTS"))
 				if len(args) > 0 {
-					fmt.Fprintf(os.Stderr, "projects from LOCAL_CI_PROJECTS: %s\n", strings.Join(args, ", "))
+					fmt.Fprintf(os.Stderr, "projects from PROBACI_PROJECTS: %s\n", strings.Join(args, ", "))
 				}
 			}
 			if err := folders(args); err != nil {
@@ -443,9 +443,9 @@ with a report per project.`,
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
 	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job, in any tier unless --tier is given (repeatable; * stands for any text); guardrails always run")
 	f.StringArrayVar(&in.Skip, "skip", nil, "leave this job out (repeatable; * stands for any text); the run is partial")
-	f.BoolVar(&in.ReviewedOnly, "reviewed-only", false, "refuse to run (exit 2) when a flag, a variable or .env changes what .local-ci.yml asks for; the hooks use it")
+	f.BoolVar(&in.ReviewedOnly, "reviewed-only", false, "refuse to run (exit 2) when a flag, a variable or .env changes what .probaci.yml asks for; the hooks use it")
 	f.StringVar(&in.ConfigFile, "config", "", "use this configuration file instead of the project's; the run is partial")
-	f.BoolVar(&in.Detect, "detect", false, "without a .local-ci.yml, run the checks init would write; the run is partial")
+	f.BoolVar(&in.Detect, "detect", false, "without a .probaci.yml, run the checks init would write; the run is partial")
 	o := &in.Overrides
 	f.StringVar(&o.Pull, "pull", "", "when to pull images: missing, always or never")
 	f.StringVar(&o.OCIRuntime, "oci-runtime", "", "what starts the containers: runsc for gVisor, kata-runtime for Kata")
@@ -469,7 +469,7 @@ with a report per project.`,
 func folders(paths []string) error {
 	for _, p := range paths {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return exitcode.New(exitcode.Usage, "%s is a file, and a run takes project folders; to run one workflow, name its jobs: local-ci run --job 'gha:<file without .yml>:*'", p)
+			return exitcode.New(exitcode.Usage, "%s is a file, and a run takes project folders; to run one workflow, name its jobs: probaci run --job 'gha:<file without .yml>:*'", p)
 		}
 	}
 	return nil
@@ -537,7 +537,7 @@ func cmdFailures(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:     "failures [path]",
 		Short:   "Re-print the last run's failures without re-running",
-		Example: "  local-ci failures --json\n  local-ci failures --run 20261104T101500Z-a1b2c3",
+		Example: "  probaci failures --json\n  probaci failures --run 20261104T101500Z-a1b2c3",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			in.Path = pathArg(args)
@@ -586,7 +586,7 @@ func cmdExplain(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:     "explain <check>",
 		Short:   "Explain a job, check kind or guardrail rule and how to satisfy it",
-		Example: "  local-ci explain go:test\n  local-ci explain skip-marker-added --json\n  local-ci explain exit-codes",
+		Example: "  probaci explain go:test\n  probaci explain skip-marker-added --json\n  probaci explain exit-codes",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			out := app.Explain(app.ExplainInput{Path: path, Topic: args[0]})
@@ -623,15 +623,15 @@ func cmdExplain(g *globals) *cobra.Command {
 }
 
 func cmdHooks(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run local-ci"}
+	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run probaci"}
 	var manager string
 	install := &cobra.Command{
 		Use:   "install [path]",
 		Short: "Install pre-commit and pre-push hooks (plain git hooks, or lefthook)",
 		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier,
 then status post when configured) hooks. An existing hook is kept as
-<hook>.pre-local-ci and still runs first.`,
-		Example: "  local-ci hooks install\n  local-ci hooks install --manager lefthook",
+<hook>.pre-probaci and still runs first.`,
+		Example: "  probaci hooks install\n  probaci hooks install --manager lefthook",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			res, err := hooks.Install(absPath(pathArg(args)), manager)
@@ -653,8 +653,8 @@ then status post when configured) hooks. An existing hook is kept as
 	}
 	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (lefthook when lefthook.yml exists)")
 	uninstall := &cobra.Command{
-		Use: "uninstall [path]", Short: "Remove hooks local-ci installed, restoring any it moved aside",
-		Example: "  local-ci hooks uninstall",
+		Use: "uninstall [path]", Short: "Remove hooks probaci installed, restoring any it moved aside",
+		Example: "  probaci hooks uninstall",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			res, err := hooks.Uninstall(absPath(pathArg(args)))
@@ -683,12 +683,12 @@ func absPath(p string) string {
 func cmdMCP(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "Serve local-ci over MCP on stdio (tools: detect, run, failures, explain, status, doctor)",
+		Short: "Serve probaci over MCP on stdio (tools: detect, run, failures, explain, status, doctor)",
 		Long: `mcp speaks the Model Context Protocol on stdin/stdout. Register it with your agent:
-  claude mcp add local-ci -- local-ci mcp
+  claude mcp add probaci -- probaci mcp
 Long runs send progress notifications; cancelling the request stops the run and
 its containers.`,
-		Example: "  local-ci mcp",
+		Example: "  probaci mcp",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			return mcpserver.Serve(c.Context())
@@ -699,9 +699,9 @@ its containers.`,
 func cmdAgentDocs(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "agent-docs [path]",
-		Short:   "Write or update the marked local-ci section in AGENTS.md and CLAUDE.md",
-		Long:    "Only text between the <!-- local-ci:begin --> and <!-- local-ci:end --> markers is replaced; everything else is preserved.",
-		Example: "  local-ci agent-docs\n  local-ci agent-docs ../api --json",
+		Short:   "Write or update the marked probaci section in AGENTS.md and CLAUDE.md",
+		Long:    "Only text between the <!-- probaci:begin --> and <!-- probaci:end --> markers is replaced; everything else is preserved.",
+		Example: "  probaci agent-docs\n  probaci agent-docs ../api --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ch, err := agentdocs.Write(absPath(pathArg(args)))
@@ -722,7 +722,7 @@ func cmdDoctor(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:     "doctor [path]",
 		Short:   "Check runtime, virtualization, disk, licensing and tools, and say how to fix each",
-		Example: "  local-ci doctor\n  local-ci doctor --json\n  local-ci doctor --strict",
+		Example: "  probaci doctor\n  probaci doctor --json\n  probaci doctor --strict",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			rep := app.Doctor(app.DoctorInput{Path: pathArg(args)})
@@ -767,13 +767,13 @@ func cmdClean(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "clean [path]",
 		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
-		Long: `clean removes local-ci's own state only: run directories beyond --keep and older
-than --older-than, temporary folders of that age left by a killed run, containers and networks labelled local-ci.run (left by a killed
+		Long: `clean removes probaci's own state only: run directories beyond --keep and older
+than --older-than, temporary folders of that age left by a killed run, containers and networks labelled probaci.run (left by a killed
 run) unless their run is still going or another user's, and with --caches the
 dependency caches of every project. It never deletes images you
-pulled yourself and never deletes VM snapshots: local-ci only ever resets to your
+pulled yourself and never deletes VM snapshots: probaci only ever resets to your
 clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
-		Example: "  local-ci clean --dry-run\n  local-ci clean --keep 5 --older-than 72h --containers\n  local-ci clean --all --dry-run",
+		Example: "  probaci clean --dry-run\n  probaci clean --keep 5 --older-than 72h --containers\n  probaci clean --all --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root := absPath(pathArg(args))
@@ -851,18 +851,18 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
 	c.Flags().BoolVar(&caches, "caches", false, "also remove the dependency caches of every project")
 	c.Flags().BoolVar(&all, "all", false, "also remove the containers and networks of other users and of runs still going, which then fail")
-	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled local-ci.run")
+	c.Flags().BoolVar(&containers, "containers", false, "also remove containers and networks labelled probaci.run")
 	return c
 }
 
 // pruneTemp removes the folders that steps of imported workflows use as RUNNER_TEMP and
 // that a killed run left behind.
 func pruneTemp(dir string, before time.Time, dry bool, res *CleanResult) (freed int64) {
-	left, _ := filepath.Glob(filepath.Join(dir, "local-ci.*"))
+	left, _ := filepath.Glob(filepath.Join(dir, "probaci.*"))
 	n := 0
 	for _, d := range left {
 		fi, err := os.Lstat(d)
-		if err != nil || !fi.IsDir() || fi.ModTime().After(before) || len(filepath.Base(d)) != len("local-ci.XXXXXX") {
+		if err != nil || !fi.IsDir() || fi.ModTime().After(before) || len(filepath.Base(d)) != len("probaci.XXXXXX") {
 			continue
 		}
 		size := dirSize(d)
@@ -891,7 +891,7 @@ func dirSize(d string) int64 {
 func cmdLicenses(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "licenses", Short: "Print the licences of the software inside this binary",
-		Example: "  local-ci licenses | less", Args: cobra.NoArgs,
+		Example: "  probaci licenses | less", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return printer(g).Emit(map[string]string{"notices": notices.Text}, func(w io.Writer) { fmt.Fprint(w, notices.Text) })
 		},
@@ -902,7 +902,7 @@ func cmdSchema(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:       "schema <config|agent-report|run-record>",
 		Short:     "Print a published JSON Schema",
-		Example:   "  local-ci schema config > local-ci.schema.json",
+		Example:   "  probaci schema config > probaci.schema.json",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{"config", "agent-report", "run-record"},
 		RunE: func(c *cobra.Command, args []string) error {

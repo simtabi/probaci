@@ -12,11 +12,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func feed(m model, msgs ...tea.Msg) model {
@@ -171,14 +171,14 @@ func TestLeavingCancelsAndWaits(t *testing.T) {
 // The events of a real run draw a whole screen.
 func TestARealRun(t *testing.T) {
 	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\nguardrails: {base_branch: main}\njobs:\n  - {name: hello, kind: custom, tiers: [pre-push], run: echo hi there}\n"})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\nguardrails: {base_branch: main}\njobs:\n  - {name: hello, kind: custom, tiers: [pre-push], run: echo hi there}\n"})
 	m := feed(model{project: "p", tier: "pre-push", cancel: func() {}}, tea.WindowSizeMsg{Width: 100, Height: 20})
 	rep, code, err := app.Run(context.Background(), app.RunInput{Path: dir, Tier: "pre-push"}, func(ev runner.Event) { m = feed(m, ev) })
 	m = feed(m, Result{Report: rep, Code: code, Err: err})
 	if s := plainScreen(m); code != 0 || !strings.Contains(s, "hello pass") || !strings.Contains(s, "hi there") || !strings.Contains(s, rep.Summary) {
 		t.Errorf("exit %d %v\n%s", code, err, s)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".local-ci", "runs")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".probaci", "runs")); err != nil {
 		t.Error(err)
 	}
 }

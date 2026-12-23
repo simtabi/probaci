@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# local-ci tools image: the local-ci binary plus the linters and scanners its
+# probaci tools image: the probaci binary plus the linters and scanners its
 # builtin and generated jobs call. Multi-arch (linux/amd64, linux/arm64); every
 # base is pinned by the digest of its multi-arch index and every downloaded tool
 # by its SHA-256, per architecture. Build: docker buildx bake -f image/docker-bake.hcl
@@ -14,8 +14,8 @@ COPY src/go.mod src/go.sum ./
 RUN go mod download
 COPY src/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
-      -ldflags "-s -w -X github.com/simtabi/local-ci/src/internal/version.Version=${VERSION}" \
-      -o /out/local-ci ./cmd/local-ci
+      -ldflags "-s -w -X github.com/simtabi/probaci/src/internal/version.Version=${VERSION}" \
+      -o /out/probaci ./cmd/probaci
 
 FROM ${BASE_IMAGE} AS fetch
 ARG TARGETARCH
@@ -65,23 +65,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home --shell /bin/bash ci \
     && mkdir -p /work && chown ci:ci /work
 COPY --from=fetch /out/ /usr/local/bin/
-COPY --from=build /out/local-ci /usr/local/bin/local-ci
+COPY --from=build /out/probaci /usr/local/bin/probaci
 # Inside this image the image is the sandbox: jobs run on its host runner.
-ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
+ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
-LABEL org.opencontainers.image.source="https://github.com/simtabi/local-ci" \
+LABEL org.opencontainers.image.source="https://github.com/simtabi/probaci" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.description="local-ci with linters and scanners; an agent sandbox when run with bin/local-ci-sandbox"
+      org.opencontainers.image.description="probaci with linters and scanners; an agent sandbox when run with bin/probaci-sandbox"
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["local-ci", "--help"]
+CMD ["probaci", "--help"]
 
 # The tools with a container runtime's command, for running jobs in containers from
 # inside a container. It works only with the host's runtime socket mounted, which is
 # root on the host: docs/sandbox.md says how and when. `make socket-image` builds it.
 FROM tools AS socket
 COPY --from=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 /usr/local/bin/docker /usr/local/bin/docker
-ENV LOCAL_CI_ISOLATION=container
+ENV PROBACI_ISOLATION=container
 
 # Ecosystem variants layer a digest-pinned toolchain under the same tools, so a
 # Go project does not carry Node and vice versa. Selected with --target.
@@ -89,7 +89,7 @@ FROM golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci GOPATH=/home/ci/go
+ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci GOPATH=/home/ci/go
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -100,7 +100,7 @@ COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work \
     && corepack enable
-ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
+ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -110,7 +110,7 @@ COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci PIP_DISABLE_PIP_VERSION_CHECK=1
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -121,7 +121,7 @@ COPY --from=tools /usr/bin/tini /usr/bin/tini
 COPY --from=composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c /usr/bin/composer /usr/local/bin/composer
 RUN apt-get update && apt-get install -y --no-install-recommends git unzip ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
-ENV CI=true LOCAL_CI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
+ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]

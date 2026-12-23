@@ -23,8 +23,8 @@ linters:
         - (net.Conn).Close
         - (net.Listener).Close
         - (*github.com/modelcontextprotocol/go-sdk/mcp.ClientSession).Close
-        - (*github.com/simtabi/local-ci/src/internal/egress.Proxy).Close
-        - (*github.com/simtabi/local-ci/src/internal/aiproxy.Server).Close
+        - (*github.com/simtabi/probaci/src/internal/egress.Proxy).Close
+        - (*github.com/simtabi/probaci/src/internal/aiproxy.Server).Close
 formatters:
   enable:
     - gofmt

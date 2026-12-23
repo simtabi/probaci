@@ -1,6 +1,6 @@
 // Package status posts a GitHub commit status for a passing local run, generates
 // the trimmed remote workflow, estimates hosted-CI cost, and reads the logs of failed
-// GitHub and GitLab jobs. It is the only part of local-ci that depends on either.
+// GitHub and GitLab jobs. It is the only part of probaci that depends on either.
 package status
 
 import (
@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Payload is the commit-status body (POST /repos/{owner}/{repo}/statuses/{sha}).

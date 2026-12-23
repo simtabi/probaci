@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/fleet"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/fleet"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const guard = "github.event.pull_request.head.repo.full_name == github.repository"
@@ -118,7 +118,7 @@ jobs:
 	}
 }
 
-// The lines local-ci hands out must pass its own check.
+// The lines probaci hands out must pass its own check.
 func TestTheSnippetPassesTheCheck(t *testing.T) {
 	p := fleet.Pool{Name: "a", Labels: []string{"self-hosted", "linux", "arm64"}, Timeout: "30m"}
 	dir := t.TempDir()

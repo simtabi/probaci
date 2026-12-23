@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/simtabi/local-ci/src/internal/tools/buildlayout"
+	"github.com/simtabi/probaci/src/internal/tools/buildlayout"
 )
 
 func main() {

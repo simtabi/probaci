@@ -22,9 +22,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/store"
-	"github.com/simtabi/local-ci/src/internal/vm"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/vm"
 )
 
 // Spec is one command execution.
@@ -35,7 +35,7 @@ type Spec struct {
 	Platform string
 	Work     string // host path of the run snapshot
 	Subdir   string // package dir inside the snapshot
-	Out      string // host path exposed as $LOCAL_CI_OUT
+	Out      string // host path exposed as $PROBACI_OUT
 	Script   string
 	Env      map[string]string
 	Secrets  map[string]string // like Env, but never on a command line
@@ -90,7 +90,7 @@ func sortedEnv(m map[string]string) []string {
 // ---------- host ----------
 
 // Host runs jobs directly on this machine, in the run's snapshot directory. It is
-// the runner inside local-ci's own image (which is itself the sandbox) and the
+// the runner inside probaci's own image (which is itself the sandbox) and the
 // fallback when no container runtime exists; it provides no isolation of its own.
 type Host struct{}
 
@@ -116,7 +116,7 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	maps.Copy(env, s.Env)
 	maps.Copy(env, s.Secrets)
-	env["LOCAL_CI_OUT"] = s.Out
+	env["PROBACI_OUT"] = s.Out
 	env["CI"] = "true"
 	if s.Network != "none" && s.Proxy == "" {
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
@@ -282,7 +282,7 @@ func (c Container) Name() string { return "container:" + c.Bin }
 // ContainerName is unique per run and job, so two never share a container. A name
 // that slug shortens or changes gets a hash of the original.
 func ContainerName(runID, job string) string {
-	name := "lci-" + strings.ToLower(runID) + "-" + slug(job)
+	name := "probaci-" + strings.ToLower(runID) + "-" + slug(job)
 	if slug(job) != job {
 		name += "-" + shortHash(job)
 	}
@@ -294,10 +294,10 @@ func shortHash(s string) string {
 	return hex.EncodeToString(h[:4])
 }
 
-// Labels mark what local-ci starts, so that clean finds what a killed run left and
+// Labels mark what probaci starts, so that clean finds what a killed run left and
 // leaves alone other people's containers and runs still going.
 func Labels(runID string) []string {
-	return []string{"--label", "local-ci.run=" + runID, "--label", "local-ci.owner=" + Owner(), "--label", "local-ci.pid=" + strconv.Itoa(os.Getpid())}
+	return []string{"--label", "probaci.run=" + runID, "--label", "probaci.owner=" + Owner(), "--label", "probaci.pid=" + strconv.Itoa(os.Getpid())}
 }
 
 // Owner names this user on this machine; a container runtime can be shared.
@@ -329,7 +329,7 @@ func (c Container) Args(s Spec) []string {
 	if s.TmpNoExec {
 		tmp = "noexec"
 	}
-	args := append([]string{"run", "--rm", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
+	args := append([]string{"run", "--rm", "--name", name, "--label", "probaci.job=" + s.Job}, Labels(s.RunID)...)
 	args = append(args,
 		"--init", "--pids-limit", strconv.Itoa(cmp.Or(s.PIDs, 1024)),
 		"--security-opt", "no-new-privileges",
@@ -337,7 +337,7 @@ func (c Container) Args(s Spec) []string {
 		"--cpus", s.CPUs, "--memory", s.Memory,
 		// Jobs write to /work, /out, /cache and /tmp; the image itself stays as built.
 		"--read-only", "--tmpfs", "/tmp:rw,"+tmp+",nosuid,nodev,size=1g",
-		"-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "LOCAL_CI_OUT=/out",
+		"-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "PROBACI_OUT=/out",
 		"-w", "/work/"+strings.TrimPrefix(filepath.ToSlash(s.Subdir), "./"),
 	)
 	args = append(args, bind(s.Work, "/work")...)
@@ -422,13 +422,13 @@ func bind(host, at string) []string {
 	return []string{"-v", host + ":" + at}
 }
 
-// user runs the job as whoever started local-ci, so its files are theirs. Rootless
+// user runs the job as whoever started probaci, so its files are theirs. Rootless
 // Podman maps users, and needs to be told to keep this one.
 func (c Container) user() []string {
 	return userArgs(c.Bin, hostUser())
 }
 
-// jobUID runs the jobs of a local-ci that is itself root: a job never is.
+// jobUID runs the jobs of a probaci that is itself root: a job never is.
 const jobUID = 10001
 
 func userArgs(bin, uid string) []string {
@@ -467,11 +467,11 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 		}
 	}
 	if s.Image == "" {
-		return -1, envErr("job %s has no image; set image: or images.<key> in .local-ci.yml", s.Job)
+		return -1, envErr("job %s has no image; set image: or images.<key> in .probaci.yml", s.Job)
 	}
 	if s.Image == config.ToolsImage {
 		if code, err := run(ctx, io.Discard, c.Bin, "image", "inspect", s.Image); err != nil || code != 0 {
-			return -1, envErr("job %s needs the local-ci tools image %s, which is built on this machine and never pulled; build it once with: %s", s.Job, s.Image, config.ToolsImageBuild)
+			return -1, envErr("job %s needs the probaci tools image %s, which is built on this machine and never pulled; build it once with: %s", s.Job, s.Image, config.ToolsImageBuild)
 		}
 	}
 	if s.Replay != "" {
@@ -479,7 +479,7 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 		if err != nil {
 			// Most jobs of an AI project never call a model, so this is not fatal. One
 			// that does fails on its own, with this line above it.
-			fmt.Fprintf(s.Stdout, "local-ci: AI recordings are not reachable from this job: %v\n", err)
+			fmt.Fprintf(s.Stdout, "probaci: AI recordings are not reachable from this job: %v\n", err)
 		} else {
 			defer stop()
 		}
@@ -553,7 +553,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	locks := v.Locks
 	if locks == "" {
 		if d, err := os.UserCacheDir(); err == nil {
-			locks = filepath.Join(d, "local-ci")
+			locks = filepath.Join(d, "probaci")
 		} else {
 			locks = os.TempDir()
 		}
@@ -566,7 +566,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 		return -1, envErr("wait for %s: %v", s.VM.Name, err)
 	}
 	defer lock.Release()
-	fmt.Fprintf(s.Stdout, "local-ci: resetting %s %s to snapshot %s\n", p.Name(), s.VM.Name, s.VM.Snapshot)
+	fmt.Fprintf(s.Stdout, "probaci: resetting %s %s to snapshot %s\n", p.Name(), s.VM.Name, s.VM.Snapshot)
 	if err := p.Reset(ctx, *s.VM); err != nil {
 		return -1, envErr("reset %s: %v", s.VM.Name, err)
 	}
@@ -584,9 +584,9 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	}
 	wd := s.VM.Workdir
 	if wd == "" {
-		wd = "/tmp/local-ci"
+		wd = "/tmp/probaci"
 		if s.VM.OS == "windows" {
-			wd = "C:/local-ci"
+			wd = "C:/probaci"
 		}
 	}
 	// Without ssh:, Vagrant finds the machine by its Vagrantfile's folder.
@@ -640,7 +640,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 			vars.WriteString("export " + shellQuote(kv) + "\n")
 		}
 	}
-	script := fmt.Sprintf("eval \"$(cat)\" && cd %s && export LOCAL_CI_OUT=%s CI=true && {\n%s\n} 2>&1", remotePath(dir), qout, s.Script)
+	script := fmt.Sprintf("eval \"$(cat)\" && cd %s && export PROBACI_OUT=%s CI=true && {\n%s\n} 2>&1", remotePath(dir), qout, s.Script)
 	code, err := remote(strings.NewReader(vars.String()), s.Stdout, script)
 	if err != nil {
 		return code, err
@@ -658,7 +658,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 		_ = pr.CloseWithError(err)
 		if code != 0 {
 			// The job failed on its own; that is the answer.
-			fmt.Fprintf(s.Stdout, "local-ci: could not copy %s/out back from %s: %v\n", wd, s.VM.Name, err)
+			fmt.Fprintf(s.Stdout, "probaci: could not copy %s/out back from %s: %v\n", wd, s.VM.Name, err)
 			return code, nil
 		}
 		return code, envErr("copy %s/out back from %s: %v", wd, s.VM.Name, err)

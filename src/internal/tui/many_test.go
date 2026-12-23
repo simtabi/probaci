@@ -7,16 +7,16 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // Two projects have a job of the same name; each keeps its own row and output.
 func TestSeveralProjectsShareOneScreen(t *testing.T) {
 	testutil.Isolate(t)
 	conf := func(run string) map[string]string {
-		return map[string]string{".local-ci.yml": "version: 1\nrunner: {isolation: host}\nguardrails: {base_branch: main}\njobs:\n  - {name: hello, kind: custom, tiers: [pre-push], run: '" + run + "'}\n"}
+		return map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\nguardrails: {base_branch: main}\njobs:\n  - {name: hello, kind: custom, tiers: [pre-push], run: '" + run + "'}\n"}
 	}
 	paths := []string{testutil.Repo(t, conf("echo from-one")), testutil.Repo(t, conf("echo from-two; exit 1"))}
 	names := app.Labels(paths)

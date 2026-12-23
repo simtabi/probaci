@@ -155,7 +155,7 @@ func parseGoTest(in ParseInput) Parsed {
 						f.Log = append(f.Log, strings.TrimSpace(o))
 					}
 				}
-				f.Next = "local-ci run --only-failed"
+				f.Next = "probaci run --only-failed"
 				p.Failures = append(p.Failures, f)
 			}
 		}
@@ -255,7 +255,7 @@ func parseJUnitFile(in ParseInput, path string) (Parsed, bool) {
 			}
 			p.Tests = append(p.Tests, tc)
 			if tc.Status == "fail" {
-				f := Failure{Job: in.Job, Check: "test", Test: name, File: rel(in.Dir, tc.File), Line: c.Line, Message: firstLine(firstNonEmpty(msg, body, "failed")), Next: "local-ci run --only-failed"}
+				f := Failure{Job: in.Job, Check: "test", Test: name, File: rel(in.Dir, tc.File), Line: c.Line, Message: firstLine(firstNonEmpty(msg, body, "failed")), Next: "probaci run --only-failed"}
 				if f.Line == 0 {
 					if m := junitLoc.FindStringSubmatch(body); m != nil {
 						f.File = rel(in.Dir, m[1])

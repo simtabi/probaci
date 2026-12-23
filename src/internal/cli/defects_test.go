@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestCleanUsesTheConfiguredRuntime(t *testing.T) {
@@ -26,8 +26,8 @@ func TestCleanUsesTheConfiguredRuntime(t *testing.T) {
 	t.Setenv("CALLS", calls)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".local-ci.yml": strings.Replace(oneJob, "{isolation: host}", "{isolation: container, runtime: podman}", 1)})
-	if out, code := lci(t, dir, "clean", "--containers", "--json"); code != 0 {
+	testutil.Write(t, dir, map[string]string{".probaci.yml": strings.Replace(oneJob, "{isolation: host}", "{isolation: container, runtime: podman}", 1)})
+	if out, code := pbc(t, dir, "clean", "--containers", "--json"); code != 0 {
 		t.Fatalf("clean: exit %d %s", code, out)
 	}
 	b, _ := os.ReadFile(calls)
@@ -41,9 +41,9 @@ func TestForceKeepsWhatItReplaces(t *testing.T) {
 	testutil.Isolate(t)
 	for name, args := range map[string][]string{"init": {"init", "--force"}, "migrate": {"config", "migrate", "--force"}} {
 		dir := t.TempDir()
-		testutil.Write(t, dir, map[string]string{".local-ci.yml": oneJob + "# mine\n", "probaci.json": "{}", "go.mod": "module x\n"})
+		testutil.Write(t, dir, map[string]string{".probaci.yml": oneJob + "# mine\n", "probaci.json": "{}", "go.mod": "module x\n"})
 		for i := range 2 { // the second time must not lose the first copy
-			out, code := lci(t, dir, append(args, "--json")...)
+			out, code := pbc(t, dir, append(args, "--json")...)
 			if code != 0 {
 				t.Fatalf("%s: exit %d %s", name, code, out)
 			}
@@ -51,14 +51,14 @@ func TestForceKeepsWhatItReplaces(t *testing.T) {
 				t.Errorf("%s, time %d: backups named %v in %s", name, i+1, said, out)
 			}
 		}
-		kept, _ := filepath.Glob(filepath.Join(dir, ".local-ci", "backups", "*", ".local-ci.yml"))
+		kept, _ := filepath.Glob(filepath.Join(dir, ".probaci", "backups", "*", ".probaci.yml"))
 		if len(kept) != 1 {
 			t.Fatalf("%s: copies %v", name, kept)
 		}
 		if b, _ := os.ReadFile(kept[0]); !strings.HasSuffix(string(b), "# mine\n") {
 			t.Errorf("%s: the copy has %q", name, b)
 		}
-		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); !strings.Contains(string(b), "/.local-ci/backups/") {
+		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); !strings.Contains(string(b), "/.probaci/backups/") {
 			t.Errorf("%s: the copies are not ignored by git:\n%s", name, b)
 		}
 	}
@@ -68,14 +68,14 @@ func TestForceKeepsWhatItReplaces(t *testing.T) {
 func TestAnOldGitignoreBlockIsCompleted(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{"go.mod": "module x\n", ".gitignore": "a\n# local-ci run state (x)\n/.local-ci/runs/\nz\n"})
+	testutil.Write(t, dir, map[string]string{"go.mod": "module x\n", ".gitignore": "a\n# probaci run state (x)\n/.probaci/runs/\nz\n"})
 	for range 2 {
-		if out, code := lci(t, dir, "init", "--json"); code != 0 {
+		if out, code := pbc(t, dir, "init", "--json"); code != 0 {
 			t.Fatalf("exit %d %s", code, out)
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
-	if s := string(b); strings.Count(s, "/.local-ci/backups/\n") != 1 || !strings.HasPrefix(s, "a\n") || !strings.Contains(s, "\nz\n") {
+	if s := string(b); strings.Count(s, "/.probaci/backups/\n") != 1 || !strings.HasPrefix(s, "a\n") || !strings.Contains(s, "\nz\n") {
 		t.Errorf("%s", s)
 	}
 }
@@ -87,14 +87,14 @@ func TestRunsArePrivate(t *testing.T) {
 	}
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".local-ci.yml": oneJob, ".local-ci/runs/old/jobs/a/log.txt": "x"})
+	testutil.Write(t, dir, map[string]string{".probaci.yml": oneJob, ".probaci/runs/old/jobs/a/log.txt": "x"})
 	checkRun(t, dir)
-	logs, _ := filepath.Glob(filepath.Join(dir, ".local-ci", "runs", "2*", "jobs", "*", "log.txt"))
+	logs, _ := filepath.Glob(filepath.Join(dir, ".probaci", "runs", "2*", "jobs", "*", "log.txt"))
 	if len(logs) == 0 {
 		t.Fatal("no log was written")
 	}
-	folders, _ := filepath.Glob(filepath.Join(dir, ".local-ci", "runs", "2*"))
-	for _, p := range append(append(logs, folders...), filepath.Join(dir, ".local-ci", "runs")) { // the last one covers older runs
+	folders, _ := filepath.Glob(filepath.Join(dir, ".probaci", "runs", "2*"))
+	for _, p := range append(append(logs, folders...), filepath.Join(dir, ".probaci", "runs")) { // the last one covers older runs
 		fi, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
@@ -106,17 +106,17 @@ func TestRunsArePrivate(t *testing.T) {
 }
 
 func TestTheIgnoreFileIsCompletedWhateverItsLineEnds(t *testing.T) {
-	for _, text := range []string{"a\r\n# local-ci run state (x)\r\n/.local-ci/runs/\r\nz\r\n", "# local-ci run state (x)\n/.local-ci/runs/"} {
+	for _, text := range []string{"a\r\n# probaci run state (x)\r\n/.probaci/runs/\r\nz\r\n", "# probaci run state (x)\n/.probaci/runs/"} {
 		dir := t.TempDir()
 		testutil.Write(t, dir, map[string]string{"go.mod": "module x\n", ".gitignore": text})
 		for range 2 {
-			if out, code := lci(t, dir, "init", "--force"); code != 0 {
+			if out, code := pbc(t, dir, "init", "--force"); code != 0 {
 				t.Fatalf("exit %d: %s", code, out)
 			}
 		}
 		b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
 		got := strings.Fields(string(b))
-		if n := strings.Count(string(b), "/.local-ci/backups/"); n != 1 || !slices.Contains(got, "/.local-ci/backups/") || !slices.Contains(got, "/.local-ci/runs/") || strings.Contains(text, "\r") != strings.Contains(string(b), "backups/\r\n") {
+		if n := strings.Count(string(b), "/.probaci/backups/"); n != 1 || !slices.Contains(got, "/.probaci/backups/") || !slices.Contains(got, "/.probaci/runs/") || strings.Contains(text, "\r") != strings.Contains(string(b), "backups/\r\n") {
 			t.Errorf("%q", b)
 		}
 	}
@@ -139,9 +139,9 @@ func TestRemoteLogsMaskTheRestOfADotenvFile(t *testing.T) {
 	t.Setenv("GH_ENTERPRISE_TOKEN", token)
 	host := strings.TrimPrefix(srv.URL, "http://")
 	name, _, _ := strings.Cut(host, ":")
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": "version: 1\nsecrets: {A_TOKEN: {from: dotenv}}\njobs: [{name: a, kind: custom, tiers: [full], run: 'true'}]\n", ".env": "A_TOKEN=" + declared + "\nOTHER_SECRET=" + other + "\n"})
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": "version: 1\nsecrets: {A_TOKEN: {from: dotenv}}\njobs: [{name: a, kind: custom, tiers: [full], run: 'true'}]\n", ".env": "A_TOKEN=" + declared + "\nOTHER_SECRET=" + other + "\n"})
 	testutil.Git(t, dir, "remote", "add", "origin", "https://"+name+"/acme/app.git")
-	out, code := lci(t, dir, "remote", "logs", "--api-url", srv.URL)
+	out, code := pbc(t, dir, "remote", "logs", "--api-url", srv.URL)
 	if code != 0 && code != 1 || !strings.Contains(out, "declared ***") || strings.Contains(out, other) || strings.Contains(out, declared) {
 		t.Errorf("exit %d\n%s", code, out)
 	}

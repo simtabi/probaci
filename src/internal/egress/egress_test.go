@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/egress"
+	"github.com/simtabi/probaci/src/internal/egress"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestMatch(t *testing.T) {

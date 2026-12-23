@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/fleet"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/fleet"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func save(t *testing.T, change func(*fleet.Setup) error) error {
@@ -115,13 +115,13 @@ func TestAFileWithAnUnknownKeyIsRefused(t *testing.T) {
 
 func TestATokenIsReadFromWhereItIsKept(t *testing.T) {
 	want := testutil.Hex(t, 20)
-	t.Setenv("LCI_TEST_RUNNERS", want)
-	c := fleet.Connection{Name: "a", Platform: "github", Repo: "a/b", Token: "env:LCI_TEST_RUNNERS"}
+	t.Setenv("PBC_TEST_RUNNERS", want)
+	c := fleet.Connection{Name: "a", Platform: "github", Repo: "a/b", Token: "env:PBC_TEST_RUNNERS"}
 	if got, err := c.Secret(); err != nil || got != want {
 		t.Errorf("%v", err)
 	}
-	c.Token = "env:LCI_TEST_NOT_SET"
-	if _, err := c.Secret(); err == nil || !strings.Contains(err.Error(), "LCI_TEST_NOT_SET") {
+	c.Token = "env:PBC_TEST_NOT_SET"
+	if _, err := c.Secret(); err == nil || !strings.Contains(err.Error(), "PBC_TEST_NOT_SET") {
 		t.Errorf("%v", err)
 	}
 }
@@ -140,7 +140,7 @@ func github(t *testing.T, token string) string {
 			_ = json.NewEncoder(w).Encode(v)
 		})
 	}
-	runner := map[string]any{"id": 7, "name": "lci-fast-1", "os": "linux", "status": "online", "busy": true, "labels": []any{map[string]any{"name": "linux"}}}
+	runner := map[string]any{"id": 7, "name": "probaci-fast-1", "os": "linux", "status": "online", "busy": true, "labels": []any{map[string]any{"name": "linux"}}}
 	other := map[string]any{"id": 8, "name": "office-mac", "os": "macOS", "status": "offline", "busy": false}
 	answer("GET /repos/acme/widgets", 200, map[string]any{"private": true})
 	mux.HandleFunc("GET /repos/acme/widgets/actions/runners", func(w http.ResponseWriter, r *http.Request) {

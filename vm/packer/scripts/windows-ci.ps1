@@ -1,5 +1,5 @@
-# Provision a Windows CI guest for local-ci: OpenSSH server (key auth only),
-# Git for Windows (its sh runs local-ci job scripts) and nothing else.
+# Provision a Windows CI guest for probaci: OpenSSH server (key auth only),
+# Git for Windows (its sh runs probaci job scripts) and nothing else.
 $ErrorActionPreference = 'Stop'
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 Set-Service -Name sshd -StartupType Automatic

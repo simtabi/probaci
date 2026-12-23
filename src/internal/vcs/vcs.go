@@ -25,7 +25,7 @@ type Checkout struct {
 }
 
 // Only is the one system to look for, or "" for all. It is this person's setting, read
-// once when local-ci starts; a checkout inside another system's needs it.
+// once when probaci starts; a checkout inside another system's needs it.
 var Only string
 
 // Detect finds the working copy dir is in, the nearest one first, or nil.
@@ -104,7 +104,7 @@ func (c *Checkout) Export(ctx context.Context, dest string) (string, error) {
 		_, err = c.run(ctx, "bzr", "export", "-r", rev, dest)
 		return "r" + rev, err
 	}
-	return "", fmt.Errorf("local-ci recognises %s but cannot export a committed revision from it; run without --committed", c.System)
+	return "", fmt.Errorf("probaci recognises %s but cannot export a committed revision from it; run without --committed", c.System)
 }
 
 // git reads HEAD into an index of its own, so the project's index is not touched.
@@ -154,7 +154,7 @@ func (c *Checkout) Dirty(ctx context.Context) (bool, error) {
 	case "fossil":
 		args = []string{"changes", "--differ"}
 	default:
-		return false, fmt.Errorf("local-ci cannot read the state of a %s checkout", c.System)
+		return false, fmt.Errorf("probaci cannot read the state of a %s checkout", c.System)
 	}
 	out, err := c.run(ctx, c.System, args...)
 	return out != "", err

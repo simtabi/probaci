@@ -1,23 +1,23 @@
 # Migration parity: probaci 0.1 and flowforge
 
-Every feature of the two tools local-ci replaces, where it was, and where it is now. It was made by reading their code at probaci 0.1 `e281225` and flowforge `8c8c202`, not their documentation.
+Every feature of the two tools probaci replaces, where it was, and where it is now. It was made by reading their code at probaci 0.1 `e281225` and flowforge `8c8c202`, not their documentation.
 
 probaci 0.1 is the old tool of that name. A command, file or variable in the *Feature* column is the old tool's own.
 
 ## How to read it
 
-- A source path is relative to the old repository. A local-ci path is relative to `src/internal/`, unless it starts with `src/`, `docs/`, `image/` or `.github/`.
-- **ported**: local-ci does it, by the same or another name. **partial**: some of it. **missing**: not there. **dropped**: left out on purpose, with the reason.
+- A source path is relative to the old repository. A probaci path is relative to `src/internal/`, unless it starts with `src/`, `docs/`, `image/` or `.github/`.
+- **ported**: probaci does it, by the same or another name. **partial**: some of it. **missing**: not there. **dropped**: left out on purpose, with the reason.
 - A name such as `TestImport` is a Go test: `go -C src test ./... -run TestImport`.
 - A dropped row needs the owner's approval before the old repositories go. None is left: the owner asked for all of them on 2026-12-23.
 
 ## probaci 0.1: commands
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci 0.1 | `run [PATH...]`, one command for the whole pipeline | src/internal/cli/run.go | cli/commands.go | TestFixAndRetryLoop | ported |
 | probaci 0.1 | Several projects in one run, `--repos`, `--jobs` | src/internal/cli/targets.go | cli/commands.go | TestSeveralProjectsGiveOneAnswer | ported: paths and `--parallel-repos` |
-| probaci 0.1 | `PROBACI_REPOS`: the list of projects from the environment | src/internal/cli/targets.go | settings/settings.go | TestProjectsComeFromTheEnvironment | ported: `LOCAL_CI_PROJECTS` |
+| probaci 0.1 | `PROBACI_REPOS`: the list of projects from the environment | src/internal/cli/targets.go | settings/settings.go | TestProjectsComeFromTheEnvironment | ported: `PROBACI_PROJECTS` |
 | probaci 0.1 | Workspace `members` globs | src/internal/cli/targets.go | detect/detect.go | TestMonorepo | ported: packages are found by themselves; separate projects are given as paths, and the shell expands globs |
 | probaci 0.1 | Project root found from a subfolder | src/internal/discover/root.go | config/config.go | TestFind | ported |
 | probaci 0.1 | `stage NAME`: run one check | src/internal/cli/stage.go | cli/commands.go | TestCancelStopsRun | ported: `run --job NAME` |
@@ -53,7 +53,7 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | probaci 0.1 | `config init`, `edit`, `reset`, `restore` for a personal file | src/internal/config/manage.go | cli/personal.go | TestThePersonalSettingsFile | ported |
 | probaci 0.1 | `install`, `uninstall`: copy the program to a folder on PATH | src/internal/cli/install.go | cli/install.go | TestInstallAndUninstall | ported |
 | probaci 0.1 | Install scripts for a release: download, check, PATH, completions | src/scripts/install.sh | src/scripts/install.sh | TestTheInstallScriptInstallsOnlyWhatTheChecksumsName | ported: not run against a release, since there is none; to `~/.local/bin`, without sudo; the Windows script was only read |
-| probaci 0.1 | Shell completion | src/internal/cli/root.go | cli/root.go | `local-ci completion zsh` | ported |
+| probaci 0.1 | Shell completion | src/internal/cli/root.go | cli/root.go | `probaci completion zsh` | ported |
 | probaci 0.1 | A run without a configuration file | src/internal/config/load.go | app/app.go | TestDetectRunsAProjectWithoutAConfiguration | ported: `run --detect`; the run is partial |
 | probaci 0.1 | `version`, `--version` | src/internal/version/version.go | version/version.go | TestVersionCommandAndFlagAgree | ported |
 | probaci 0.1 | Banner of the bare command | src/internal/ui/banner.go | cli/root.go | TestTheBannerIsForAPersonWhoWantsIt | ported |
@@ -61,13 +61,13 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 
 ## probaci 0.1: configuration
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci 0.1 | Unknown keys refused | src/internal/config/config.go | config/config.go | TestParseRejects | ported |
-| probaci 0.1 | JSON Schema for editors | src/internal/config/manage.go | config/schema | TestPublishedSchemaMatchesEmbedded | ported: `local-ci schema config` prints it. The address in a generated file answers only once this repository is public |
+| probaci 0.1 | JSON Schema for editors | src/internal/config/manage.go | config/schema | TestPublishedSchemaMatchesEmbedded | ported: `probaci schema config` prints it. The address in a generated file answers only once this repository is public |
 | probaci 0.1 | System, user and project layers | src/internal/config/load.go | settings/settings.go | TestLaterLayersWin | ported |
-| probaci 0.1 | `PROBACI_BACKEND`, `PROBACI_PULL`, `PROBACI_NO_DOCKER`, `PROBACI_VERIFY_IMAGES` | src/internal/config/load.go | settings/settings.go | TestWhatRelaxesTheReviewedRulesIsSaid | ported: `LOCAL_CI_*`; what relaxes a rule makes the run partial |
-| probaci 0.1 | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestTheCacheFolderCanBeNamed | ported: `LOCAL_CI_CACHE_DIR`, and `LOCAL_CI_CONFIG_DIR`, which every test sets |
+| probaci 0.1 | `PROBACI_BACKEND`, `PROBACI_PULL`, `PROBACI_NO_DOCKER`, `PROBACI_VERIFY_IMAGES` | src/internal/config/load.go | settings/settings.go | TestWhatRelaxesTheReviewedRulesIsSaid | ported: `PROBACI_*`; what relaxes a rule makes the run partial |
+| probaci 0.1 | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestTheCacheFolderCanBeNamed | ported: `PROBACI_CACHE_DIR`, and `PROBACI_CONFIG_DIR`, which every test sets |
 | probaci 0.1 | `project.install_cmd`, `test_cmd`, `lint_cmd`, `audit_cmd` | src/internal/stage/util.go | migrate/migrate.go | TestProbaci | ported: `run` and `install` of a job |
 | probaci 0.1 | `project.languages` | src/internal/config/config.go | detect/detect.go | TestDetectors | ported: detected |
 | probaci 0.1 | `docker.resources` memory and cpus | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
@@ -87,7 +87,7 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 
 ## probaci 0.1: stages
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci 0.1 | detect: node, python, go, rust, ruby, java | src/internal/detect/detect.go | detect/ecosystems.go | TestDetectors | ported, with eight more |
 | probaci 0.1 | Go module in a subfolder | src/internal/detect/detect.go | detect/detect.go | TestMonorepo | ported |
@@ -110,13 +110,13 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | probaci 0.1 | container-scan of a project without a Dockerfile | src/internal/stage/stages.go | config/extras.go | TestInitAddsWhatIsAskedFor | ported: `init --with fs-scan` |
 | probaci 0.1 | grype as a second scanner, never used by a stage | src/internal/tool/registry.go | config/extras.go | TestInitAddsWhatIsAskedFor | ported: `init --with grype` |
 | probaci 0.1 | commitlint, the last commit | src/internal/stage/stages.go | commitlint/commitlint.go | TestCommitlintReadsEveryNewCommit | ported: every new commit |
-| probaci 0.1 | workflow-run: GitHub and Gitea through `act` | src/internal/platform/adapters.go | ghimport/ghimport.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: `init` turns the jobs into local-ci's own, in tier full. They are a copy: `doctor` says when their steps or settings differ from the workflow's |
+| probaci 0.1 | workflow-run: GitHub and Gitea through `act` | src/internal/platform/adapters.go | ghimport/ghimport.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: `init` turns the jobs into probaci's own, in tier full. They are a copy: `doctor` says when their steps or settings differ from the workflow's |
 | probaci 0.1 | workflow-run: GitLab, CircleCI, Drone, Woodpecker through their own programs | src/internal/platform/adapters.go | vendorci/vendorci.go | TestHowTheProgramsEnded | ported: `vendor run`; tested with stand-ins for the programs |
 | probaci 0.1 | A check without a container runtime is skipped | src/internal/stage/stages.go | runner/run.go | TestAJobWithoutARuntimeCanBeLeftOut | ported: `run --skip-unavailable`; the run is partial |
 
 ## probaci 0.1: containers, secrets and version control
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci 0.1 | No capabilities, no new privileges, read-only root, `/tmp` in memory | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
 | probaci 0.1 | Host user on Linux | src/internal/docker/broker.go | runner/executor.go | TestAJobIsNeverRoot | ported |
@@ -131,12 +131,12 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 
 ## probaci 0.1: web UI
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci 0.1 | `serve`, `ui`, port 7844 or the next free one, `--port`, `--addr` | src/internal/web/listen.go | web/listen.go | TestListenTakesTheNextPortUnlessOneWasChosen | ported |
 | probaci 0.1 | `--allow-remote`, `--allow-host` | src/internal/cli/serve.go | web/listen.go | TestAServerForOtherMachines | ported |
 | probaci 0.1 | `--read-only` | src/internal/web/routes.go | web/server.go | TestReadOnlyHasNoRouteThatChangesAnything | ported |
-| probaci 0.1 | `--no-open`, `PROBACI_NO_BROWSER`, no browser in CI | src/internal/cli/serve.go | cli/serve.go | TestABrowserOpensOnlyForAPerson | ported: `LOCAL_CI_NO_BROWSER` |
+| probaci 0.1 | `--no-open`, `PROBACI_NO_BROWSER`, no browser in CI | src/internal/cli/serve.go | cli/serve.go | TestABrowserOpensOnlyForAPerson | ported: `PROBACI_NO_BROWSER` |
 | probaci 0.1 | One-time token, session cookie, CSRF, host check, headers | src/internal/web/security.go | web/security.go | TestSignInWorksOnceAndEnds | ported: with TestChangesNeedOurOwnPageAndItsToken, TestUnknownHostIsRefused and TestEveryPageRendersWithTheFaviconAndTheHeaders |
 | probaci 0.1 | Start a run with chosen stages; cancel it | src/internal/web/handlers.go | web/pages.go | TestOneRunAtATimeAndCancel | ported |
 | probaci 0.1 | One run over every project, with a limit on how many at once | src/internal/web/handlers.go | web/live.go | TestOneRunOverEveryProject | ported |
@@ -144,16 +144,16 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | probaci 0.1 | History, also of other programs' runs | src/internal/web/runs.go | web/pages.go | TestARunFromElsewhereIsListedWhileItGoesOn | ported |
 | probaci 0.1 | Report as JSON | src/internal/web/handlers.go | web/pages.go | TestARunStartedHereIsARunLikeAnyOther | ported |
 | probaci 0.1 | Settings page | src/internal/web/handlers.go | web/pages.go | TestSettingsNameTheServerAndTheRunFolder | ported |
-| probaci 0.1 | Licences page | src/internal/web/handlers.go | web/pages.go | TestEveryPageRendersWithTheFaviconAndTheHeaders | ported: the page shows what `local-ci licenses` prints |
+| probaci 0.1 | Licences page | src/internal/web/handlers.go | web/pages.go | TestEveryPageRendersWithTheFaviconAndTheHeaders | ported: the page shows what `probaci licenses` prints |
 | probaci 0.1 | Stop the server from a page | src/internal/web/instance.go | web/pages.go | TestStopEndsTheServerAndItsRun | ported |
 | probaci 0.1 | `/healthz` with a token | src/internal/web/instance.go | web/server.go | TestHealthNeedsItsOwnToken | ported |
 | probaci 0.1 | Favicon and vendored files checked against a manifest | src/internal/web/embed.go | web/embed.go | TestVendoredFilesMatchTheManifest | ported |
 
 ## probaci 0.1: library, release and repository
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
-| probaci 0.1 | Go package for other programs | src/pkg/probaci/probaci.go | src/pkg/localci/localci.go | TestRun | ported |
+| probaci 0.1 | Go package for other programs | src/pkg/probaci/probaci.go | src/pkg/probaci/probaci.go | TestRun | ported |
 | probaci 0.1 | macOS, Linux and Windows programs, universal macOS | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
 | probaci 0.1 | Linux armv6, armv7 and 386, Windows 386 | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
 | probaci 0.1 | deb, rpm and apk files | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
@@ -161,19 +161,19 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | probaci 0.1 | cosign signature of the checksums | src/.goreleaser.yaml | src/.goreleaser.yaml | TestReleaseHasTheSourceAndSBOMs | ported: the first release will be the first signature |
 | probaci 0.1 | Shared release workflow, on a tag or on request | .github/workflows/release.yml | src/release_workflow_test.go | TestReleaseRunsOnAVersionTagOrOnRequest | ported |
 | probaci 0.1 | Guards: build folder, no image, no `go install` | src/internal/release/layout_test.go | tools/buildlayout/layout.go | TestEveryOtherShapeFails | ported: with TestGoReleaserPublishesNowhereElse and TestNoPageOffersGoInstall |
-| probaci 0.1 | CI: tests, lint, govulncheck, secret scan, own run | .github/workflows/ci.yml | docs/architecture.md | `local-ci run --tier full` | ported: jobs of `.local-ci.yml` |
+| probaci 0.1 | CI: tests, lint, govulncheck, secret scan, own run | .github/workflows/ci.yml | docs/architecture.md | `probaci run --tier full` | ported: jobs of `.probaci.yml` |
 | probaci 0.1 | CI: gosec | .github/workflows/ci.yml | .github/workflows/ci.yml | `make gosec` | ported: what is left out is explained in the `Makefile` |
 | probaci 0.1 | CodeQL and Scorecard workflows | .github/workflows/codeql.yml | .github/workflows/codeql.yml | TestPublicChecksWaitForAPublicRepository | ported: they start when the repository is public and `PUBLIC_CHECKS` is `true` |
 | probaci 0.1 | Keepalive workflow for schedules | .github/workflows/keepalive.yml | .github/workflows/keepalive.yml | TestPublicChecksWaitForAPublicRepository | ported: as above |
 
 ## flowforge
 
-| Source repo | Feature | Source path | local-ci path | Test or command | Status |
+| Source repo | Feature | Source path | probaci path | Test or command | Status |
 |---|---|---|---|---|---|
 | flowforge | `init [--force]` | src/flowforge/cli.py | cli/more.go | TestInitWritesEverythingOnce | ported |
 | flowforge | `.env.example` written by `init` | src/flowforge/templates/env.example | cli/ask.go | TestEnvExampleKeepsWhatIsThere | ported: `init --env-example` |
 | flowforge | `doctor`: daemon, rootless, disk space | src/flowforge/doctor.py | doctor/doctor.go | TestDoctorSaysWhoseRightsTheRuntimeHas | ported: it warns below 20 GB free and fails below 5 |
-| flowforge | `doctor --strict`: warnings fail | src/flowforge/doctor.py | cli/commands.go | TestDoctorStrictFailsOnAWarning | ported: exit 4 on any warning of local-ci's own `doctor` |
+| flowforge | `doctor --strict`: warnings fail | src/flowforge/doctor.py | cli/commands.go | TestDoctorStrictFailsOnAWarning | ported: exit 4 on any warning of probaci's own `doctor` |
 | flowforge | A daemon with root rights is a warning | src/flowforge/doctor.py | doctor/doctor.go | TestDoctorSaysWhoseRightsTheRuntimeHas | ported: on Linux; elsewhere the daemon is in its own VM |
 | flowforge | `run [PATHS...]` | src/flowforge/cli.py | cli/commands.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: a workflow is named by its jobs, `run --job 'gha:ci:*'`; a file is refused with that hint |
 | flowforge | Workflow files outside `.github/workflows` | src/flowforge/cli.py | ghimport/ghimport.go | TestInitAddsWhatIsAskedFor | ported: `init --workflow FILE` |
@@ -186,7 +186,7 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | flowforge | Exit codes 0, 1, 2, 3, 130 | src/flowforge/cli.py | exitcode/exitcode.go | TestCancelStopsRun | ported: 0, 1, 2 or 3, 4 and 7, with TestJSONAndExitCodes and TestNoRuntimeIsEnvironmentError |
 | flowforge | Live progress and summary table | src/flowforge/ui.py | tui/tui.go | TestARealRun | ported |
 | flowforge | flowforge.toml, unknown keys refused | src/flowforge/config.py | migrate/migrate.go | TestFlowForge | ported: `config migrate` |
-| flowforge | Settings from `.env` and `FLOWFORGE_*` | src/flowforge/config.py | settings/settings.go | TestLaterLayersWin | ported: the `LOCAL_CI_*` lines |
+| flowforge | Settings from `.env` and `FLOWFORGE_*` | src/flowforge/config.py | settings/settings.go | TestLaterLayersWin | ported: the `PROBACI_*` lines |
 | flowforge | Profiles, `--network`, `--allow-network` | src/flowforge/config.py | settings/settings.go | TestWhatRelaxesTheReviewedRulesIsSaid | ported: a flag makes the run partial; `runner.profile` does not |
 | flowforge | gVisor and Kata (`--runtime`) | src/flowforge/runtime.py | runner/executor.go | TestHowAContainerIsStarted | ported: `runner.oci_runtime`; not run with gVisor or Kata yet |
 | flowforge | CPU and memory limits | src/flowforge/runtime.py | runner/executor.go | TestContainerArgsAreTheSandbox | ported: `runner.cpus` and `runner.memory`; the default is 4g, and was 2g |
@@ -196,7 +196,7 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | flowforge | AppArmor `docker-default` named in the hardened profile | src/flowforge/runtime.py | runner/executor.go | TestHowAContainerIsStarted | ported: `runner.apparmor` |
 | flowforge | `/tmp` mounted without execute | src/flowforge/runtime.py | runner/executor.go | TestHowAContainerIsStarted | ported: `runner.tmp_noexec` |
 | flowforge | Labels, unique names, clean-up after a signal | src/flowforge/runtime.py | runner/run.go | TestCancelStopsRun | ported |
-| flowforge | Artifact folder, copied out without links or paths that escape | src/flowforge/runtime.py | runner/executor.go | TestReportLinksAndPipesAreNotFollowed | ported: `$LOCAL_CI_OUT` |
+| flowforge | Artifact folder, copied out without links or paths that escape | src/flowforge/runtime.py | runner/executor.go | TestReportLinksAndPipesAreNotFollowed | ported: `$PROBACI_OUT` |
 | flowforge | A log for each job | src/flowforge/executor.py | store/store.go | TestRunsArePrivate | ported |
 | flowforge | Workflow files: `on`, env, matrix, `if`, `needs`, shell, working-directory, timeouts, continue-on-error | src/flowforge/parser.py | ghimport/ghimport.go | TestStepsBehaveAsOnGitHub | ported |
 | flowforge | Unsupported workflow keys are reported | src/flowforge/parser.py | ghimport/ghimport.go | TestEveryIgnoredWorkflowKeyIsListed | ported |
@@ -204,9 +204,9 @@ probaci 0.1 is the old tool of that name. A command, file or variable in the *Fe
 | flowforge | Jobs write to the checkout itself | src/flowforge/runtime.py | runner/workspace.go | TestJobsCanWorkInTheCheckout | ported: `runner.workspace: checkout` |
 | flowforge | Leftover containers removed before each run | src/flowforge/cli.py | runner/prune.go | TestLeftoversGoBeforeTheRun | ported: `runner.clean_leftovers` |
 | flowforge | One upper limit for every job's `timeout-minutes` | src/flowforge/runtime.py | config/config.go | TestNoJobRunsLongerThanTheMost | ported: `runner.max_timeout` |
-| flowforge | Python API | src/flowforge/__init__.py | src/python/local_ci.py | TestThePythonModule | ported: workflows are read by `detect()`, under `github_workflows` |
+| flowforge | Python API | src/flowforge/__init__.py | src/python/probaci.py | TestThePythonModule | ported: workflows are read by `detect()`, under `github_workflows` |
 | flowforge | Container image with the daemon socket mounted | docker/Dockerfile | image/Dockerfile | `make socket-image` | ported: not built yet: building needs Docker |
-| flowforge | Example workflow | examples/hello.yml | docs/getting-started.md | `local-ci init` | ported: `init` reads the project's own workflows |
+| flowforge | Example workflow | examples/hello.yml | docs/getting-started.md | `probaci init` | ported: `init` reads the project's own workflows |
 | flowforge | Narrow gitleaks exceptions | .gitleaks.toml | docs/guardrails.md | TestAnAllowedSecretIsReportedInAnyFile | ported |
 
 ---

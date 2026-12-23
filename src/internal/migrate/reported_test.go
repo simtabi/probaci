@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func hasJob(cfg *config.Config, match func(config.Job) bool) bool {
@@ -178,7 +178,7 @@ func TestFlowForgeWorkflowJobs(t *testing.T) {
 	}
 	out := t.TempDir()
 	cmd := exec.Command("sh", "-c", a.Run)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), "LOCAL_CI_OUT="+out)
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), "PROBACI_OUT="+out)
 	if log, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v %s", err, log)
 	}

@@ -1,10 +1,10 @@
-// Package ghimport translates GitHub Actions workflows into local-ci jobs.
+// Package ghimport translates GitHub Actions workflows into probaci jobs.
 //
-// local-ci translates rather than calling act. act needs the host Docker socket,
+// probaci translates rather than calling act. act needs the host Docker socket,
 // multi-gigabyte runner images to be faithful, and cannot run macOS or Windows
-// runners; and a job run through act is opaque to local-ci, so its reports,
+// runners; and a job run through act is opaque to probaci, so its reports,
 // guardrails and secret masking would not apply. Translation keeps every job
-// inside local-ci's own isolation and reporting, and what cannot be translated is
+// inside probaci's own isolation and reporting, and what cannot be translated is
 // listed rather than silently dropped.
 package ghimport
 
@@ -24,10 +24,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
-// Unmapped is a workflow element local-ci could not translate.
+// Unmapped is a workflow element probaci could not translate.
 type Unmapped struct {
 	Workflow string `json:"workflow"`
 	Job      string `json:"job"`
@@ -90,7 +90,7 @@ func (r *Result) Changed(jobs []config.Job) []string {
 }
 
 // sameSettings compares what a workflow decides besides the steps. The tiers, the
-// network and the retries are local-ci's own. So may a shorter timeout be, which config
+// network and the retries are probaci's own. So may a shorter timeout be, which config
 // migrate sets, and an image where the workflow names none that an import can use.
 func sameSettings(a, b config.Job) bool {
 	return a.Dir == b.Dir && (a.Image == b.Image || b.Image == "base") && a.Platform == b.Platform && !longer(a.Timeout, b.Timeout) && maps.Equal(a.Env, b.Env) &&
@@ -194,11 +194,11 @@ type step struct {
 	TimeoutMinutes   string            `yaml:"timeout-minutes"`
 }
 
-// Actions that local-ci replaces with its own behaviour, mapped to an image key
+// Actions that probaci replaces with its own behaviour, mapped to an image key
 // (empty when the action just becomes a no-op).
 var known = map[string]string{
 	"actions/checkout":                       "", // the run snapshot is the checkout
-	"actions/cache":                          "", // local-ci keeps its own locked caches
+	"actions/cache":                          "", // probaci keeps its own locked caches
 	"actions/upload-artifact":                "", // artifacts stay in the run directory
 	"actions/download-artifact":              "",
 	"actions/setup-node":                     "node",
@@ -317,7 +317,7 @@ func Import(root string, named ...string) (*Result, error) {
 	return res, nil
 }
 
-// workflowImport is one workflow file on its way to local-ci jobs.
+// workflowImport is one workflow file on its way to probaci jobs.
 type workflowImport struct {
 	res     *Result
 	root    string // of the project
@@ -548,7 +548,7 @@ func (w *workflowImport) sameJob(j *jobImport) string {
 	return ""
 }
 
-// jobImport is one combination of a workflow job on its way to a local-ci job.
+// jobImport is one combination of a workflow job on its way to a probaci job.
 type jobImport struct {
 	*workflowImport
 	id          string

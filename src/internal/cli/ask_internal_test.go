@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
 func TestQuestionsKeepWhatAnEmptyLineMeans(t *testing.T) {

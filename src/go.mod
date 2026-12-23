@@ -1,4 +1,4 @@
-module github.com/simtabi/local-ci/src
+module github.com/simtabi/probaci/src
 
 go 1.27.0
 

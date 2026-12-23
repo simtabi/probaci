@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func written(t *testing.T, m *secrets.Masker, text string) string {

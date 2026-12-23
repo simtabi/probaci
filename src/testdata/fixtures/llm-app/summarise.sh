@@ -1,5 +1,5 @@
 #!/bin/sh
-# Calls the "OpenAI" chat API through OPENAI_BASE_URL, which local-ci points at its
+# Calls the "OpenAI" chat API through OPENAI_BASE_URL, which probaci points at its
 # replay server, and writes the structured answer for the golden check.
 set -e
 mkdir -p out

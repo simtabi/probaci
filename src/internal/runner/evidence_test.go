@@ -9,12 +9,12 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const scanCfg = "version: 1\nproject: demo\nrunner: {isolation: host}\njobs:\n  - {name: scan, kind: secrets, tiers: [pre-commit], builtin: secret-scan}\n  - {name: look, kind: lint, tiers: [pre-commit], run: 'cat a.txt'}\n"
@@ -28,12 +28,12 @@ func awsShaped(t *testing.T) string {
 	return fmt.Sprintf("AKIA%s", base32.StdEncoding.EncodeToString(b))
 }
 
-// `local-ci init` ignores .local-ci/runs/, where the snapshot lives. The scan
+// `probaci init` ignores .probaci/runs/, where the snapshot lives. The scan
 // must still read the snapshot, and say how much of it.
 func TestSecretScanReadsAnIgnoredSnapshot(t *testing.T) {
 	testutil.Isolate(t)
 	t.Setenv("PATH", "/usr/bin:/bin") // no gitleaks: only the builtin scanner
-	dir := testutil.Repo(t, map[string]string{config.FileName: scanCfg, ".gitignore": ".local-ci/runs/\n", "a.txt": "a\n", "clé.txt": "key = " + awsShaped(t) + "\n"})
+	dir := testutil.Repo(t, map[string]string{config.FileName: scanCfg, ".gitignore": ".probaci/runs/\n", "a.txt": "a\n", "clé.txt": "key = " + awsShaped(t) + "\n"})
 	for _, changedOnly := range []bool{false, true} {
 		if changedOnly {
 			testutil.Write(t, dir, map[string]string{"clé.txt": "key = " + awsShaped(t) + " \n"})
@@ -54,7 +54,7 @@ func TestSecretScanReadsAnIgnoredSnapshot(t *testing.T) {
 // not say clean for content that is in no commit.
 func TestRecordIsDirtyWhenTheTreeChangesDuringTheSnapshot(t *testing.T) {
 	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{config.FileName: scanCfg, ".gitignore": ".local-ci/runs/\n", "a.txt": "a\n"})
+	dir := testutil.Repo(t, map[string]string{config.FileName: scanCfg, ".gitignore": ".probaci/runs/\n", "a.txt": "a\n"})
 	if res := run(t, dir, "pre-commit", nil); res.Record.Dirty {
 		t.Fatal("a committed tree must read as clean")
 	}
@@ -83,7 +83,7 @@ func TestAPersonCanApproveADroppedTest(t *testing.T) {
 	one := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName: "version: 1\nproject: demo\nrunner: {isolation: host}\njobs:\n  - {name: unit, kind: test, tiers: [pre-commit], parser: go-test, run: 'go test -json ./...'}\n  - {name: rules, kind: guardrail, tiers: [pre-commit], builtin: guardrails}\n",
-		".gitignore":    ".local-ci/runs/\n.local-ci/passing/\n.local-ci/last\n",
+		".gitignore":    ".probaci/runs/\n.probaci/passing/\n.probaci/last\n",
 		"go.mod":        "module a\n\ngo 1.27.0\n", "a_test.go": two,
 	})
 	if res := run(t, dir, "pre-commit", nil); res.Code != exitcode.Pass || res.Record.TestCount != 2 {
@@ -97,8 +97,8 @@ func TestAPersonCanApproveADroppedTest(t *testing.T) {
 		t.Fatalf("unapproved: %s", res.Code.Name())
 	}
 	approvals := fmt.Sprintf("approvals:\n  - {path: a_test.go, rule: tests-removed, sha256: %s, reason: r, by: d}\n  - {rule: test-count-dropped, base: %s, reason: r, by: d}\n  - {rule: tests-not-executed, base: %s, reason: r, by: d}\n", guard.FileHash(dir, "a_test.go"), base, base)
-	testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": approvals})
-	testutil.Git(t, dir, "add", ".local-ci/approvals.yml")
+	testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": approvals})
+	testutil.Git(t, dir, "add", ".probaci/approvals.yml")
 	testutil.Git(t, dir, "commit", "-qm", "approve")
 	if res := run(t, dir, "pre-commit", nil); res.Code != exitcode.Pass {
 		t.Errorf("approved: %s %+v", res.Code.Name(), res.Record.Guardrails)

@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/plan"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/runner"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/plan"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func gitRepoFromFixture(t *testing.T, name string) string {
@@ -187,11 +187,11 @@ func TestFlakyRetryTimeoutMissingToolAndMasking(t *testing.T) {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	secret := hex.EncodeToString(b)
-	t.Setenv("LCI_RUNNER_TEST_TOKEN", secret)
+	t.Setenv("PBC_RUNNER_TEST_TOKEN", secret)
 	cfg := cfgFor(t, dir, `version: 1
 runner: {isolation: host, parallel: 4}
 secrets:
-  TOKEN: {from: env, ref: LCI_RUNNER_TEST_TOKEN}
+  TOKEN: {from: env, ref: PBC_RUNNER_TEST_TOKEN}
 jobs:
   - name: flaky
     kind: test
@@ -255,7 +255,7 @@ jobs:
 func TestConcurrentRunsAreIsolated(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: lint, tiers: [pre-commit], run: 'echo $LOCAL_CI_OUT > \"$LOCAL_CI_OUT/where\"; sleep 0.3'}\n")
+	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: lint, tiers: [pre-commit], run: 'echo $PROBACI_OUT > \"$PROBACI_OUT/where\"; sleep 0.3'}\n")
 	var wg sync.WaitGroup
 	ids := make([]string, 4)
 	outs := make([]string, 4)
@@ -334,7 +334,7 @@ func TestLLMAppRunsOfflineFromRecordings(t *testing.T) {
 func TestContainerArgsAreTheSandbox(t *testing.T) {
 	c := runner.Container{Bin: "docker"}
 	args := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "go:test", Image: "golang@sha256:abc", Work: "/w", Out: "/o", Script: "go test", Network: "none", CPUs: "2", Memory: "4g"}), " ")
-	for _, want := range []string{"run --rm", "--name lci-r1-go-test", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 1024", "--cpus 2", "--memory 4g", "-v /w:/work", "-v /o:/out", "--label local-ci.run=R1", "--label local-ci.owner=" + runner.Owner(), "--init ", "--read-only "} {
+	for _, want := range []string{"run --rm", "--name probaci-r1-go-test", "--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 1024", "--cpus 2", "--memory 4g", "-v /w:/work", "-v /o:/out", "--label probaci.run=R1", "--label probaci.owner=" + runner.Owner(), "--init ", "--read-only "} {
 		if !strings.Contains(args, want) {
 			t.Errorf("missing %q in %s", want, args)
 		}
@@ -414,7 +414,7 @@ func TestToolsImageIsNeverPulled(t *testing.T) {
 	c = runner.Container{Bin: "docker", Run: fake}
 	spec.Stdout = io.Discard
 	_, err := c.Exec(context.Background(), spec)
-	if !runner.IsEnvironment(err) || !strings.Contains(err.Error(), "make -C ~/src/local-ci tools-image") {
+	if !runner.IsEnvironment(err) || !strings.Contains(err.Error(), "make -C ~/src/probaci tools-image") {
 		t.Fatalf("a missing tools image must be an environment error naming the build: %v", err)
 	}
 	for _, call := range calls {
@@ -437,7 +437,7 @@ func TestNoRuntimeIsEnvironmentError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != exitcode.Environment || len(res.Agent.Failures) == 0 || res.Agent.Next[0] != "local-ci doctor" {
+	if res.Code != exitcode.Environment || len(res.Agent.Failures) == 0 || res.Agent.Next[0] != "probaci doctor" {
 		t.Fatalf("got %s %+v", res.Code.Name(), res.Agent)
 	}
 }

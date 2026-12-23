@@ -1,13 +1,13 @@
-"""Run local-ci from Python. Needs the local-ci program, and nothing besides Python 3.10.
+"""Run probaci from Python. Needs the probaci program, and nothing besides Python 3.10.
 
-    import local_ci
+    import probaci
 
-    report = local_ci.run("../shop", tier="pre-commit")
+    report = probaci.run("../shop", tier="pre-commit")
     if not report.ok:
         for failure in report.failures:
             print(failure["job"], failure["message"])
 
-It starts `local-ci ... --json` and reads what that prints, so a run has the same
+It starts `probaci ... --json` and reads what that prints, so a run has the same
 configuration, sandbox, records and guardrails as one from a shell.
 """
 
@@ -20,11 +20,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["LocalCIError", "Report", "call", "detect", "failures", "run"]
+__all__ = ["ProbaciError", "Report", "call", "detect", "failures", "run"]
 
 
-class LocalCIError(Exception):
-    """local-ci could not do what was asked; exit_code says why (docs/tools/commands.md)."""
+class ProbaciError(Exception):
+    """probaci could not do what was asked; exit_code says why (docs/tools/commands.md)."""
 
     def __init__(self, message: str, exit_code: int) -> None:
         super().__init__(message)
@@ -33,7 +33,7 @@ class LocalCIError(Exception):
 
 @dataclass(frozen=True)
 class Report:
-    """What a run found: the document `local-ci run --json` prints."""
+    """What a run found: the document `probaci run --json` prints."""
 
     data: Mapping[str, Any]
     exit_code: int
@@ -50,19 +50,19 @@ class Report:
 def call(*args: str, program: str | None = None, timeout: float | None = None) -> tuple[dict[str, Any], int]:
     """Run one command with --json and return its document and exit code.
 
-    The program is `program`, else $LOCAL_CI_BIN, else local-ci from PATH.
+    The program is `program`, else $PROBACI_BIN, else probaci from PATH.
     """
-    command = [program or os.environ.get("LOCAL_CI_BIN") or "local-ci", *args, "--json"]
+    command = [program or os.environ.get("PROBACI_BIN") or "probaci", *args, "--json"]
     try:
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=timeout, stdin=subprocess.DEVNULL, check=False)
     except FileNotFoundError as e:
-        raise LocalCIError(f"{command[0]} is not installed", 4) from e
+        raise ProbaciError(f"{command[0]} is not installed", 4) from e
     try:
         document = json.loads(done.stdout)
     except ValueError as e:
-        raise LocalCIError(done.stderr.strip() or "local-ci printed no JSON", done.returncode or 70) from e
+        raise ProbaciError(done.stderr.strip() or "probaci printed no JSON", done.returncode or 70) from e
     if "error" in document and "jobs" not in document:
-        raise LocalCIError(str(document["error"]), done.returncode)
+        raise ProbaciError(str(document["error"]), done.returncode)
     return document, done.returncode
 
 
@@ -83,7 +83,7 @@ def run(
     program: str | None = None,
     timeout: float | None = None,
 ) -> Report:
-    """Run a project's checks. A failed check is in the Report; LocalCIError means there was no run."""
+    """Run a project's checks. A failed check is in the Report; ProbaciError means there was no run."""
     args = ["run", os.fspath(path), "--quiet"]
     for name, value in (("--tier", tier), ("--config", config), ("--pull", pull)):
         if value:
@@ -104,5 +104,5 @@ def failures(path: str | os.PathLike[str] = ".", *, program: str | None = None) 
 
 
 def detect(path: str | os.PathLike[str] = ".", *, program: str | None = None) -> dict[str, Any]:
-    """The languages, tools and checks local-ci finds in a project."""
+    """The languages, tools and checks probaci finds in a project."""
     return call("detect", os.fspath(path), program=program)[0]

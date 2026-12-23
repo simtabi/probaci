@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/incus"
-	"github.com/simtabi/local-ci/src/internal/vm"
+	"github.com/simtabi/probaci/src/internal/incus"
+	"github.com/simtabi/probaci/src/internal/vm"
 )
 
 // fake answers each command by the first rule whose prefix matches its argv,
@@ -158,7 +158,7 @@ func TestFindProbesRunningVMsAndStartsOnlyANamedOne(t *testing.T) {
 			t.Fatalf("started a VM nobody named: %v", f.calls)
 		}
 	}
-	wantPrefix := "vmpal exec A --admin --timeout 30m --env LOCALCI_PUBKEY=ssh-ed25519 AAAA test --env LOCALCI_USER=runner -- /bin/sh -c "
+	wantPrefix := "vmpal exec A --admin --timeout 30m --env PROBACI_PUBKEY=ssh-ed25519 AAAA test --env PROBACI_USER=runner -- /bin/sh -c "
 	if !strings.HasPrefix(probe, wantPrefix) {
 		t.Fatalf("probe argv:\n%s\nwant prefix\n%s", probe, wantPrefix)
 	}
@@ -200,7 +200,7 @@ func TestCheckHostCreatesAMissingContextAndReadsBothEngines(t *testing.T) {
 		{prefix: "ssh -o BatchMode=yes -o ConnectTimeout=20 incus true"},
 		{prefix: "ssh -o BatchMode=yes -o ConnectTimeout=20 incus incus version", out: "Client version: 7.0.2\nServer version: 7.0.2\n"},
 		{prefix: "docker context inspect incus", err: &vm.ExitError{Code: 1, Stderr: "context not found"}},
-		{prefix: "docker context create incus --description Incus VM engine (local-ci vm incus setup) --docker host=ssh://incus"},
+		{prefix: "docker context create incus --description Incus VM engine (probaci vm incus setup) --docker host=ssh://incus"},
 		{prefix: "docker --context incus version --format {{.Server.Version}}", out: "29.1.3\n"},
 	}}
 	h := incus.Runner{Run: f.run()}.CheckHost(context.Background(), "incus", true, true)

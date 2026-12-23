@@ -3,9 +3,9 @@ package explain_test
 import (
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/explain"
-	"github.com/simtabi/local-ci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/explain"
+	"github.com/simtabi/probaci/src/internal/guard"
 )
 
 func TestEveryRuleAndKindIsExplained(t *testing.T) {

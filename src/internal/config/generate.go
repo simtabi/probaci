@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/version"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/version"
 )
 
 // Generate builds a config from detection results. Every value it writes is an
@@ -84,7 +84,7 @@ func Generate(res *detect.Result) *Config {
 		c.Jobs = append(c.Jobs, Job{Name: "coverage", Kind: detect.KindCoverage, Builtin: "coverage", Tiers: []string{"pre-push", "full"}})
 	}
 	if len(res.AIProviders) > 0 {
-		c.AI = AI{Mode: "offline", Egress: "fail", Recordings: ".local-ci/recordings"}
+		c.AI = AI{Mode: "offline", Egress: "fail", Recordings: ".probaci/recordings"}
 	}
 	if len(services) > 0 {
 		c.Services = map[string]Service{}
@@ -92,7 +92,7 @@ func Generate(res *detect.Result) *Config {
 			c.Services[s] = ServiceImages[s]
 		}
 	}
-	c.Guardrails = Guardrails{BaseBranch: "main", ApprovalsFile: ".local-ci/approvals.yml", MaxTestDrop: 0}
+	c.Guardrails = Guardrails{BaseBranch: "main", ApprovalsFile: ".probaci/approvals.yml", MaxTestDrop: 0}
 	sort.SliceStable(c.Jobs, func(i, k int) bool { return tierRank(c.Jobs[i]) < tierRank(c.Jobs[k]) })
 	if len(c.Images) == 0 {
 		c.Images = nil
@@ -125,7 +125,7 @@ func tierRank(j Job) int {
 func coverageFor(res *detect.Result) *Coverage {
 	for _, p := range res.Packages {
 		for _, ch := range p.Checks {
-			if strings.Contains(ch.Run, `coverprofile="$LOCAL_CI_OUT/coverage.out"`) {
+			if strings.Contains(ch.Run, `coverprofile="$PROBACI_OUT/coverage.out"`) {
 				return &Coverage{Min: 0, Format: "go", Report: "coverage.out"}
 			}
 		}

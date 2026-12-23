@@ -18,7 +18,7 @@ jobs:
   - name: test
     kind: test
     tiers: [pre-push]
-    run: go test -json -count=1 -coverprofile=$LOCAL_CI_OUT/coverage.out ./...
+    run: go test -json -count=1 -coverprofile=$PROBACI_OUT/coverage.out ./...
     parser: go-test
   - name: coverage
     kind: coverage

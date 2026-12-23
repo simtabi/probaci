@@ -1,6 +1,6 @@
 // Package fleet keeps this person's own CI runners: the places that hand out jobs, and
 // the pools of runners for them. The code calls it fleet because package runner is
-// local-ci's job engine; people see the word runners.
+// probaci's job engine; people see the word runners.
 //
 // It is kept per person and never read from a project: cloning a repository must not
 // be able to start a runner.
@@ -23,12 +23,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/secrets"
-	"github.com/simtabi/local-ci/src/internal/status"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/secrets"
+	"github.com/simtabi/probaci/src/internal/status"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // Connection is one place that hands out jobs.
@@ -78,7 +78,7 @@ var (
 func File() (string, error) {
 	dir := report.KeyDir()
 	if dir == "" {
-		return "", exitcode.New(exitcode.Environment, "this user has no configuration folder; set LOCAL_CI_CONFIG_DIR")
+		return "", exitcode.New(exitcode.Environment, "this user has no configuration folder; set PROBACI_CONFIG_DIR")
 	}
 	return filepath.Join(dir, "runners.yml"), nil
 }
@@ -108,7 +108,7 @@ func Load() (*Setup, error) {
 	return &s, nil
 }
 
-// Update changes the setup while no other local-ci can, and keeps it only if change
+// Update changes the setup while no other probaci can, and keeps it only if change
 // succeeds and the result is right.
 func Update(ctx context.Context, change func(*Setup) error) error {
 	file, err := File()
@@ -135,7 +135,7 @@ func Update(ctx context.Context, change func(*Setup) error) error {
 		return err
 	}
 	// The temporary file it renames is made with mode 0600.
-	return store.WriteFileAtomic(file, append([]byte("# Written by local-ci runners. It says where tokens are, and holds none.\n"), raw...))
+	return store.WriteFileAtomic(file, append([]byte("# Written by probaci runners. It says where tokens are, and holds none.\n"), raw...))
 }
 
 func (s *Setup) check() error {
@@ -170,7 +170,7 @@ func (c Connection) check() error {
 	case !nameRe.MatchString(c.Name):
 		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", c.Name)
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one local-ci can use yet; github is", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github is", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):

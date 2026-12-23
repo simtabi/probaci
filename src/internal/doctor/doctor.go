@@ -15,14 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/ghimport"
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/hooks"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/settings"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/ghimport"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/hooks"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/settings"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // Check is one finding.
@@ -72,16 +72,16 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 
 	switch {
 	case cfgErr != nil:
-		add(Check{Name: "config", Status: "fail", Detail: cfgErr.Error(), Fix: "local-ci init, or fix the field named above"})
+		add(Check{Name: "config", Status: "fail", Detail: cfgErr.Error(), Fix: "probaci init, or fix the field named above"})
 	case cfg != nil:
 		add(Check{Name: "config", Status: "ok", Detail: config.FileName + " valid, " + cfg.Hash()})
 	}
 
 	if _, err := settings.Load(); err != nil {
-		add(Check{Name: "settings", Status: "fail", Detail: err.Error(), Fix: "local-ci config edit, or local-ci config reset, which keeps a copy"})
+		add(Check{Name: "settings", Status: "fail", Detail: err.Error(), Fix: "probaci config edit, or probaci config reset, which keeps a copy"})
 	}
 	if old := hooks.Outdated(root); len(old) > 0 {
-		add(Check{Name: "hooks", Status: "warn", Detail: "an earlier local-ci wrote " + strings.Join(old, " and ") + "; they accept a run that .env or a variable relaxed", Fix: "local-ci hooks install"})
+		add(Check{Name: "hooks", Status: "warn", Detail: "an earlier probaci wrote " + strings.Join(old, " and ") + "; they accept a run that .env or a variable relaxed", Fix: "probaci hooks install"})
 	}
 
 	isolation := "container"
@@ -102,7 +102,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	}
 	switch {
 	case runtimeFound == "" && isolation == "container":
-		add(Check{Name: "container-runtime", Status: "fail", Detail: "not on PATH: " + strings.Join(runtimes, ", "), Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the local-ci image"})
+		add(Check{Name: "container-runtime", Status: "fail", Detail: "not on PATH: " + strings.Join(runtimes, ", "), Fix: "install OrbStack, Colima, Podman, Rancher Desktop or Docker Desktop; or set runner.isolation: host inside the probaci image"})
 	case runtimeFound != "":
 		out, err := Probe(runtimeFound, runtimeQuery(runtimeFound)...)
 		if err != nil {
@@ -139,20 +139,20 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		gb := float64(free) / (1 << 30)
 		c := Check{Name: "disk", Status: "ok", Detail: formatGB(gb) + " free"}
 		if gb < 5 {
-			c.Status, c.Fix = "fail", "free disk space: local-ci clean, docker system prune"
+			c.Status, c.Fix = "fail", "free disk space: probaci clean, docker system prune"
 		} else if gb < 20 {
-			c.Status, c.Fix = "warn", "images and VM snapshots need space; local-ci clean frees run artifacts"
+			c.Status, c.Fix = "warn", "images and VM snapshots need space; probaci clean frees run artifacts"
 		}
 		add(c)
 	}
 
 	optional := []struct{ bin, why, fix string }{
-		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
+		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the probaci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
-		{"grype", "the grype job of `init --with grype`", "brew install grype, or use the local-ci image"},
+		{"grype", "the grype job of `init --with grype`", "brew install grype, or use the probaci image"},
 		{"trivy", "image-scan jobs and the audit of Java, Ruby and Yarn 1 projects", "brew install trivy"},
-		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
-		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
+		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the probaci image"},
+		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the probaci image"},
 		{"lefthook", "only if you prefer lefthook to plain git hooks", "brew install lefthook"},
 		{"gh", "status post via `gh auth token` when GITHUB_TOKEN is unset", "brew install gh"},
 	}
@@ -201,7 +201,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			ref := cfg.Images[k]
 			if ref != "" && cfg.Image(config.Job{Image: k}) == config.ToolsImage {
 				if ref != config.ToolsImage {
-					add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " was never published; local-ci uses the locally built " + config.ToolsImage, Fix: "set images." + k + ": " + config.ToolsImage + " in .local-ci.yml"})
+					add(Check{Name: "image:" + k, Status: "warn", Detail: ref + " was never published; probaci uses the locally built " + config.ToolsImage, Fix: "set images." + k + ": " + config.ToolsImage + " in .probaci.yml"})
 				}
 				continue
 			}
@@ -261,10 +261,10 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 // maxRuns is how many runs a project may keep before doctor mentions them.
 const maxRuns = 50
 
-// project describes what local-ci sees in the folder.
+// project describes what probaci sees in the folder.
 func project(root string, cfg *config.Config, add func(Check)) {
 	if n := len(store.New(root).Runs()); n > maxRuns {
-		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, store.New(root).RunsDir()), Fix: "local-ci clean --keep 20"})
+		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, store.New(root).RunsDir()), Fix: "probaci clean --keep 20"})
 	}
 	det, err := detect.Run(root, detect.Options{})
 	if err != nil {
@@ -292,7 +292,7 @@ func project(root string, cfg *config.Config, add func(Check)) {
 	}
 	if now, err := ghimport.Import(root); err == nil && cfg != nil {
 		if changed := now.Changed(cfg.Jobs); len(changed) > 0 {
-			add(Check{Name: "workflows", Status: "warn", Detail: "the workflows are not what " + config.FileName + " was made from: " + strings.Join(changed, ", "), Fix: "copy those jobs from `local-ci detect --json`, or run `local-ci init --force`, which keeps a copy of the file"})
+			add(Check{Name: "workflows", Status: "warn", Detail: "the workflows are not what " + config.FileName + " was made from: " + strings.Join(changed, ", "), Fix: "copy those jobs from `probaci detect --json`, or run `probaci init --force`, which keeps a copy of the file"})
 		}
 	}
 	for _, p := range det.Packages {

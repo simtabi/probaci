@@ -5,13 +5,13 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | Command | Does |
 |---|---|
 | `detect [path]` | languages, package managers, tools, services, platforms, workspaces, importable workflows |
-| `init [path]` | `.local-ci.yml`, devcontainer, `.local-ci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force` (keeps the old file in `.local-ci/backups/`), `--no-agent-docs`; `--interactive` (asks instead), `--with <name>` (`semgrep-registry`, `fs-scan`, `grype`: [checks that are off until you ask](../configuration.md#checks-that-are-off-until-you-ask)), `--workflow <file>` (import one that is not in the usual folder), `--env-example` (list the `LOCAL_CI_*` settings in `.env.example`) |
-| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed` (what has not passed in the last run's tier, and what failed in that run whatever its tier; with `--tier`, that tier only), `--job <name>` (repeatable; runs in any tier unless `--tier` is given; `*` stands for any text, so `gha:ci:*` is one workflow), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing), `--events` (each event of the run as one line of JSON on stderr: `plan`, `start`, `line`, `finish` with the status, exit code and duration); with several paths, `--parallel-repos`. It says so when it tests uncommitted changes. Without a path, `LOCAL_CI_PROJECTS` names the projects. `--pull` and `--oci-runtime` choose how containers start |
-| `run`, narrowed or changed | `--reviewed-only` (refuse to run, exit 2, when anything below, a variable or `.env` changes what `.local-ci.yml` asks for; the hooks use it), `--skip <name>`, `--config <file>` (its `ai:` section is not used: what a run may spend is in the project's own file), `--detect` (run what `init` would write), `--skip-unavailable` (leave out jobs that need a container runtime when there is none), `--no-container`, `--profile`, `--network`, `--allow-network`. **Each makes the run partial**: it says what was changed, never counts as the last passing run and cannot be posted |
+| `init [path]` | `.probaci.yml`, devcontainer, `.probaci/Dockerfile`, agent docs, `.gitignore`; `--hooks`, `--agent-hooks`, `--remote-workflow`, `--force` (keeps the old file in `.probaci/backups/`), `--no-agent-docs`; `--interactive` (asks instead), `--with <name>` (`semgrep-registry`, `fs-scan`, `grype`: [checks that are off until you ask](../configuration.md#checks-that-are-off-until-you-ask)), `--workflow <file>` (import one that is not in the usual folder), `--env-example` (list the `PROBACI_*` settings in `.env.example`) |
+| `run [path...]` | `--tier pre-commit\|pre-push\|full` (default pre-push), `--changed-only`, `--only-failed` (what has not passed in the last run's tier, and what failed in that run whatever its tier; with `--tier`, that tier only), `--job <name>` (repeatable; runs in any tier unless `--tier` is given; `*` stands for any text, so `gha:ci:*` is one workflow), `--staged`, `--committed` (the last commit; git, hg, svn, fossil, bzr, sl), `--max-report-bytes`, `--quiet`, `--dry-run` (list the jobs, commands, images and networks, run nothing), `--events` (each event of the run as one line of JSON on stderr: `plan`, `start`, `line`, `finish` with the status, exit code and duration); with several paths, `--parallel-repos`. It says so when it tests uncommitted changes. Without a path, `PROBACI_PROJECTS` names the projects. `--pull` and `--oci-runtime` choose how containers start |
+| `run`, narrowed or changed | `--reviewed-only` (refuse to run, exit 2, when anything below, a variable or `.env` changes what `.probaci.yml` asks for; the hooks use it), `--skip <name>`, `--config <file>` (its `ai:` section is not used: what a run may spend is in the project's own file), `--detect` (run what `init` would write), `--skip-unavailable` (leave out jobs that need a container runtime when there is none), `--no-container`, `--profile`, `--network`, `--allow-network`. **Each makes the run partial**: it says what was changed, never counts as the last passing run and cannot be posted |
 | `failures [path]` | the last run's failures; `--run <id>`, `--max-report-bytes` |
 | `explain <check>` | a job, kind, guardrail rule, or `tiers`, `exit-codes`, `approvals` |
 | `docs [topic]` | the pages of this documentation, which are in the program |
-| `logs [path]` | where each job's log of the last run is; `--self` prints local-ci's log about itself, kept for 14 days, with `--lines`. It has no output of a job. `-v` on any command puts more in it |
+| `logs [path]` | where each job's log of the last run is; `--self` prints probaci's log about itself, kept for 14 days, with `--lines`. It has no output of a job. `-v` on any command puts more in it |
 | `vendor lint [path]` | the CI files, checked by the vendor's own program: `circleci`, `drone`, `woodpecker-cli`, `gitlab-ci-local`, `jenkins-cli`, `travis`, where installed; `--platform` |
 | `vendor run [path]` | the CI jobs in the vendor's own local runner, with arguments for it after `--`. These programs run as you, outside the sandbox, and their result is not a run: no hook or status counts it. Exit 1 when one fails, 4 when it is not installed |
 | `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
@@ -31,15 +31,15 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `doctor [path]` | `--strict` (exit 4 on a warning too); environment checks with fixes: the container runtime and whether it is rootless, disk, tools, VMs, unpinned images, more than 50 kept runs; and what the project has: languages, version control, CI platforms, and a usual linter it does not use |
 | `clean [path]` | prune runs and the temporary folders of killed ones (`--keep`, `--older-than`), `--containers`, `--caches`, `--dry-run`; `--all` also removes containers of other users and of runs still going, which then fail |
 | `install` | copy this program to `~/.local/bin`; `--dir`, `--system` (for every user) |
-| `uninstall` | remove it again; `--dir`, `--system`, `--dry-run`, `--purge` (your settings and local-ci's own log too) |
-| `config path\|show\|validate [path]` | which `.local-ci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
+| `uninstall` | remove it again; `--dir`, `--system`, `--dry-run`, `--purge` (your settings and probaci's own log too) |
+| `config path\|show\|validate [path]` | which `.probaci.yml` applies; the configuration a run uses and its hash; schema check, exit 3 when it is not valid |
 | `config init\|edit\|reset\|restore` | [your own settings](../configuration.md#your-own-settings) for this machine, with copies |
-| `config migrate [file]` | `.local-ci.yml` from the `probaci.json` of probaci 0.1, a `ci-local.config.json` or a `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: what those tools kept in your home folder or read from variables is not looked at; `--force` |
+| `config migrate [file]` | `.probaci.yml` from the `probaci.json` of probaci 0.1, a `ci-local.config.json` or a `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: what those tools kept in your home folder or read from variables is not looked at; `--force` |
 | `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
 | `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--i-understand`, `--dry-run` |
-| `runners list [connection]` | every runner registered there, local-ci's and others |
+| `runners list [connection]` | every runner registered there, probaci's and others |
 | `runners check [path]` | jobs in `.github/workflows` that a fork could send to a runner of your own |
 | `runners snippet <pool>` | a workflow job that uses a pool and keeps forks away |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
@@ -52,12 +52,12 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | 0 | `pass` | every selected check passed | done |
 | 1 | `check_failed` | at least one check failed | `failures`, fix, `run --only-failed` |
 | 2 | `usage` | bad flags or arguments | fix the call |
-| 3 | `config_invalid` | `.local-ci.yml` missing or invalid | report to a human (the file is protected) |
+| 3 | `config_invalid` | `.probaci.yml` missing or invalid | report to a human (the file is protected) |
 | 4 | `environment` | runtime, tool, VM, network or disk problem | `doctor`, report |
 | 5 | `guardrail_violation` | checks weakened or protected files changed without approval | undo the weakening |
 | 6 | `timeout` | a job or the tier exceeded its budget | find the hang |
 | 7 | `cancelled` | interrupted | re-run |
-| 70 | `internal` | a local-ci bug | report it |
+| 70 | `internal` | a probaci bug | report it |
 
 When several apply, the most serious wins: guardrail, then internal, cancelled, usage, config, environment, timeout, check failed.
 

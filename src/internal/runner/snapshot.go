@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/gitx"
-	"github.com/simtabi/local-ci/src/internal/vcs"
+	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/vcs"
 )
 
 // Snapshot copies the project into dest so a run never executes against files an
@@ -33,7 +33,7 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		}
 		n := 0
 		for _, f := range files {
-			if strings.HasPrefix(f, ".local-ci/") && !strings.HasPrefix(f, ".local-ci/recordings/") && f != ".local-ci/approvals.yml" {
+			if strings.HasPrefix(f, ".probaci/") && !strings.HasPrefix(f, ".probaci/recordings/") && f != ".probaci/approvals.yml" {
 				continue
 			}
 			ok, err := copyFile(filepath.Join(root, filepath.FromSlash(f)), filepath.Join(dest, filepath.FromSlash(f)))
@@ -54,7 +54,7 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		rel, _ := filepath.Rel(root, p)
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", ".hg", ".svn", ".bzr", ".sl", "CVS", ".local-ci", "node_modules", "vendor", ".venv", "target", "dist", "build", "__pycache__":
+			case ".git", ".hg", ".svn", ".bzr", ".sl", "CVS", ".probaci", "node_modules", "vendor", ".venv", "target", "dist", "build", "__pycache__":
 				if rel != "." {
 					return filepath.SkipDir
 				}
@@ -137,7 +137,7 @@ func CommittedSnapshot(ctx context.Context, root, dest string) (string, error) {
 		return "", err
 	}
 	if dirty, err := co.Dirty(ctx); err == nil && dirty {
-		fmt.Fprintln(os.Stderr, "local-ci: files that are changed or not committed are not part of this run")
+		fmt.Fprintln(os.Stderr, "probaci: files that are changed or not committed are not part of this run")
 	}
 	return co.System + " " + rev, nil
 }

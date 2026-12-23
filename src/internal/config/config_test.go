@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/detect"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/detect"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestGenerateValidatesForEveryFixture(t *testing.T) {
@@ -110,12 +110,12 @@ func TestHashIsStableAndSensitive(t *testing.T) {
 // The schema shipped in docs/ must be the one the binary embeds.
 func TestPublishedSchemaMatchesEmbedded(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
-	pub, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "docs", "schema", "local-ci.schema.json"))
+	pub, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "docs", "schema", "probaci.schema.json"))
 	if err != nil {
-		t.Fatalf("docs/schema/local-ci.schema.json missing: %v", err)
+		t.Fatalf("docs/schema/probaci.schema.json missing: %v", err)
 	}
 	if string(pub) != string(config.SchemaJSON) {
-		t.Fatal("docs/schema/local-ci.schema.json differs from the embedded schema; run `make schemas`")
+		t.Fatal("docs/schema/probaci.schema.json differs from the embedded schema; run `make schemas`")
 	}
 }
 
@@ -137,7 +137,7 @@ func TestImagesArePinned(t *testing.T) {
 
 func TestFind(t *testing.T) {
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".local-ci.yml": "version: 1\njobs: []\n", "a/b/c.txt": ""})
+	testutil.Write(t, dir, map[string]string{".probaci.yml": "version: 1\njobs: []\n", "a/b/c.txt": ""})
 	p, root, err := config.Find(filepath.Join(dir, "a", "b"))
 	if err != nil || root != dir || filepath.Base(p) != config.FileName {
 		t.Fatalf("got %s %s %v", p, root, err)

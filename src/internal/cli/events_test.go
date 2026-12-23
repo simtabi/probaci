@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestEventsAreOneJSONLineEachAndTheReportStaysWhole(t *testing.T) {
 	testutil.Isolate(t)
-	good := testutil.Repo(t, map[string]string{".local-ci.yml": job(`echo "<hello>"`)})
-	bad := testutil.Repo(t, map[string]string{".local-ci.yml": job("false")})
+	good := testutil.Repo(t, map[string]string{".probaci.yml": job(`echo "<hello>"`)})
+	bad := testutil.Repo(t, map[string]string{".probaci.yml": job("false")})
 	for _, paths := range [][]string{{good}, {good, bad}} {
 		cmd := exec.Command(bin, append([]string{"run", "--json", "--events", "--parallel-repos", "2"}, paths...)...)
 		var out, events strings.Builder
@@ -39,15 +39,15 @@ func TestEventsAreOneJSONLineEachAndTheReportStaysWhole(t *testing.T) {
 func TestDoctorStrictFailsOnAWarning(t *testing.T) {
 	testutil.Isolate(t)
 	// matrix has no effect, which doctor warns about whatever this machine has.
-	dir := testutil.Repo(t, map[string]string{".local-ci.yml": job("true") + "matrix: [{name: arm}]\n"})
-	out, code := lci(t, dir, "doctor", "--json")
+	dir := testutil.Repo(t, map[string]string{".probaci.yml": job("true") + "matrix: [{name: arm}]\n"})
+	out, code := pbc(t, dir, "doctor", "--json")
 	if !strings.Contains(out, `"warn"`) {
 		t.Fatalf("nothing to warn about: %s", out)
 	}
 	if doc := oneJSON(t, out); doc["ok"] == true && code != 0 {
 		t.Errorf("a warning alone is exit 0: %d", code)
 	}
-	if out, code := lci(t, dir, "doctor", "--json", "--strict"); code != 4 {
+	if out, code := pbc(t, dir, "doctor", "--json", "--strict"); code != 4 {
 		t.Errorf("--strict: exit %d %s", code, out)
 	}
 }

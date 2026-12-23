@@ -10,19 +10,19 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/local-ci/src/internal/app"
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/exitcode"
-	"github.com/simtabi/local-ci/src/internal/migrate"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/app"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/migrate"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 func cmdConfig(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .local-ci.yml, and manage your own settings"}
+	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .probaci.yml, and manage your own settings"}
 	path := &cobra.Command{
-		Use: "path [path]", Short: "Print which .local-ci.yml applies",
-		Example: "  local-ci config path",
+		Use: "path [path]", Short: "Print which .probaci.yml applies",
+		Example: "  probaci config path",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			file, root, err := config.Find(pathArg(args))
@@ -34,7 +34,7 @@ func cmdConfig(g *globals) *cobra.Command {
 	}
 	show := &cobra.Command{
 		Use: "show [path]", Short: "Print the configuration a run uses, defaults included, and its hash",
-		Example: "  local-ci config show --json",
+		Example: "  probaci config show --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			shown, err := app.ShowConfig(pathArg(args))
@@ -46,8 +46,8 @@ func cmdConfig(g *globals) *cobra.Command {
 		},
 	}
 	validate := &cobra.Command{
-		Use: "validate [path]", Short: "Check .local-ci.yml against the schema; exit 3 when it is not valid",
-		Example: "  local-ci config validate --json",
+		Use: "validate [path]", Short: "Check .probaci.yml against the schema; exit 3 when it is not valid",
+		Example: "  probaci config validate --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			file, _, err := config.Find(pathArg(args))
@@ -65,11 +65,11 @@ func cmdConfig(g *globals) *cobra.Command {
 	}
 	var force bool
 	mig := &cobra.Command{
-		Use: "migrate [file]", Short: "Write .local-ci.yml from the file of probaci 0.1 (probaci.json), ci-local or FlowForge",
+		Use: "migrate [file]", Short: "Write .probaci.yml from the file of probaci 0.1 (probaci.json), ci-local or FlowForge",
 		Long: `migrate detects the project as init does, applies what the old file says and writes
-.local-ci.yml beside it. The old file is only read. Every setting without an
+.probaci.yml beside it. The old file is only read. Every setting without an
 equivalent is listed with what to do about it.`,
-		Example: "  local-ci config migrate\n  local-ci config migrate ../api/probaci.json --json",
+		Example: "  probaci config migrate\n  probaci config migrate ../api/probaci.json --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			file := pathArg(args)
@@ -114,7 +114,7 @@ equivalent is listed with what to do about it.`,
 			if unmapped == nil {
 				unmapped = []migrate.Unmapped{}
 			}
-			doc := map[string]any{"from": file, "written": target, "jobs": len(cfg.Jobs), "unmapped": unmapped, "next": []string{"review " + config.FileName, "local-ci doctor", "local-ci run --tier pre-push"}}
+			doc := map[string]any{"from": file, "written": target, "jobs": len(cfg.Jobs), "unmapped": unmapped, "next": []string{"review " + config.FileName, "probaci doctor", "probaci run --tier pre-push"}}
 			if kept != "" {
 				doc["backups"] = []string{kept}
 			}
@@ -126,11 +126,11 @@ equivalent is listed with what to do about it.`,
 				for _, u := range unmapped {
 					fmt.Fprintf(w, "  not carried over: %s: %s\n", report.Plain(u.Key), u.Reason)
 				}
-				fmt.Fprintln(w, "next: review it, then local-ci doctor and local-ci run --tier pre-push")
+				fmt.Fprintln(w, "next: review it, then probaci doctor and probaci run --tier pre-push")
 			})
 		},
 	}
-	mig.Flags().BoolVar(&force, "force", false, "replace an existing .local-ci.yml")
+	mig.Flags().BoolVar(&force, "force", false, "replace an existing .probaci.yml")
 	c.AddCommand(path, show, validate, mig)
 	c.AddCommand(personalCommands(g)...)
 	return c

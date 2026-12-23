@@ -1,24 +1,24 @@
 {
   "build": {
     "context": "..",
-    "dockerfile": "../.local-ci/Dockerfile"
+    "dockerfile": "../.probaci/Dockerfile"
   },
   "containerEnv": {
     "CI": "true",
-    "LOCAL_CI_ISOLATION": "host"
+    "PROBACI_ISOLATION": "host"
   },
   "containerUser": "ci",
   "customizations": {
     "vscode": {
       "settings": {
         "yaml.schemas": {
-          "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/local-ci.schema.json": ".local-ci.yml"
+          "https://raw.githubusercontent.com/simtabi/probaci/main/docs/schema/probaci.schema.json": ".probaci.yml"
         }
       }
     }
   },
-  "name": "local-ci agent sandbox",
-  "postCreateCommand": "local-ci doctor",
+  "name": "probaci agent sandbox",
+  "postCreateCommand": "probaci doctor",
   "remoteUser": "ci",
   "runArgs": [
     "--cap-drop=ALL",

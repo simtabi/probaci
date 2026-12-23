@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/config"
 )
 
 // What a project gets when it does not name a version. Node's images have had no
@@ -32,7 +32,7 @@ func fetchNodeTools(root string, j config.Job) string {
 	for _, m := range nodeTool.FindAllStringSubmatch(j.Install+"\n"+j.Run, -1) {
 		if tool := m[1]; !seen[tool] {
 			seen[tool] = true
-			at := `"$npm_config_cache/local-ci/` + strings.ReplaceAll(nodePackage(root, j.Dir, tool), "/", "+") + `"`
+			at := `"$npm_config_cache/probaci/` + strings.ReplaceAll(nodePackage(root, j.Dir, tool), "/", "+") + `"`
 			out.WriteString("if ! command -v " + tool + " >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then\n" +
 				"  tools=" + at + "\n" +
 				`  [ -e "$tools/node_modules/.bin/` + tool + `" ] || npm install --loglevel=error --no-audit --no-fund --prefix "$tools" ` + nodePackage(root, j.Dir, tool) + " >&2\n" +

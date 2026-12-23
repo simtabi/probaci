@@ -23,40 +23,40 @@ func goreleaserTree(t *testing.T) string {
 	root := t.TempDir()
 	dist := filepath.Join(root, scratch)
 	files := map[string]string{
-		"local-ci_linux_amd64_v1/local-ci":       "linux-amd64",
-		"local-ci_linux_s390x/local-ci":          "linux-s390x",
-		"local-ci_darwin_all/local-ci":           "universal",
-		"local-ci_windows_amd64_v1/local-ci.exe": "windows",
-		"local-ci_freebsd_arm64_v8.0/local-ci":   "freebsd-arm64",
-		"local-ci_linux_amd64.tar.gz":            "tgz",
-		"local-ci_linux_amd64.deb":               "deb",
-		"local-ci_0.1.0-SNAPSHOT_source.tar.gz":  "src",
-		"config.yaml":                            "cfg",
-		"metadata.json":                          "{}",
-		"checksums.txt":                          "stale",
+		"probaci_linux_amd64_v1/probaci":       "linux-amd64",
+		"probaci_linux_s390x/probaci":          "linux-s390x",
+		"probaci_darwin_all/probaci":           "universal",
+		"probaci_windows_amd64_v1/probaci.exe": "windows",
+		"probaci_freebsd_arm64_v8.0/probaci":   "freebsd-arm64",
+		"probaci_linux_amd64.tar.gz":           "tgz",
+		"probaci_linux_amd64.deb":              "deb",
+		"probaci_0.1.0-SNAPSHOT_source.tar.gz": "src",
+		"config.yaml":                          "cfg",
+		"metadata.json":                        "{}",
+		"checksums.txt":                        "stale",
 	}
 	for rel, body := range files {
 		write(t, filepath.Join(dist, rel), body)
 	}
-	write(t, filepath.Join(root, "build", "macos", "local-ci"), "host")
-	write(t, filepath.Join(root, "build", "linux", "local-ci_linux_mips"), "dropped target")
+	write(t, filepath.Join(root, "build", "macos", "probaci"), "host")
+	write(t, filepath.Join(root, "build", "linux", "probaci_linux_mips"), "dropped target")
 	bin := func(name, goos, path string) map[string]any {
 		return map[string]any{"name": name, "path": scratch + "/" + path, "type": "Binary", "goos": goos,
 			"extra": map[string]any{"Format": "binary", "ID": "binary"}}
 	}
 	arts := []map[string]any{
 		// The build artifacts themselves, which are not what ships.
-		{"name": "local-ci", "path": scratch + "/local-ci_linux_amd64_v1/local-ci", "type": "Binary",
-			"goos": "linux", "extra": map[string]any{"ID": "local-ci"}},
-		bin("local-ci_linux_amd64", "linux", "local-ci_linux_amd64_v1/local-ci"),
-		bin("local-ci_linux_s390x", "linux", "local-ci_linux_s390x/local-ci"),
-		bin("local-ci_macos_universal", "darwin", "local-ci_darwin_all/local-ci"),
-		bin("local-ci_windows_amd64.exe", "windows", "local-ci_windows_amd64_v1/local-ci.exe"),
+		{"name": "probaci", "path": scratch + "/probaci_linux_amd64_v1/probaci", "type": "Binary",
+			"goos": "linux", "extra": map[string]any{"ID": "probaci"}},
+		bin("probaci_linux_amd64", "linux", "probaci_linux_amd64_v1/probaci"),
+		bin("probaci_linux_s390x", "linux", "probaci_linux_s390x/probaci"),
+		bin("probaci_macos_universal", "darwin", "probaci_darwin_all/probaci"),
+		bin("probaci_windows_amd64.exe", "windows", "probaci_windows_amd64_v1/probaci.exe"),
 		// No goos recorded: read from the name.
-		bin("local-ci_freebsd_arm64", "", "local-ci_freebsd_arm64_v8.0/local-ci"),
-		{"name": "local-ci_linux_amd64.tar.gz", "path": scratch + "/local-ci_linux_amd64.tar.gz", "type": "Archive"},
-		{"name": "local-ci_linux_amd64.deb", "path": scratch + "/local-ci_linux_amd64.deb", "type": "Linux Package"},
-		{"name": "local-ci_0.1.0-SNAPSHOT_source.tar.gz", "path": scratch + "/local-ci_0.1.0-SNAPSHOT_source.tar.gz", "type": "Source"},
+		bin("probaci_freebsd_arm64", "", "probaci_freebsd_arm64_v8.0/probaci"),
+		{"name": "probaci_linux_amd64.tar.gz", "path": scratch + "/probaci_linux_amd64.tar.gz", "type": "Archive"},
+		{"name": "probaci_linux_amd64.deb", "path": scratch + "/probaci_linux_amd64.deb", "type": "Linux Package"},
+		{"name": "probaci_0.1.0-SNAPSHOT_source.tar.gz", "path": scratch + "/probaci_0.1.0-SNAPSHOT_source.tar.gz", "type": "Source"},
 		{"name": "checksums.txt", "path": scratch + "/checksums.txt", "type": "Checksum"},
 		{"name": "metadata.json", "path": scratch + "/metadata.json", "type": "Metadata"},
 	}
@@ -114,7 +114,7 @@ func checkSums(t *testing.T, file string, relative bool, dirs ...string) {
 	where := map[string]string{}
 	for _, d := range dirs {
 		for _, n := range listDir(t, d) {
-			if strings.HasPrefix(n, "local-ci_") {
+			if strings.HasPrefix(n, "probaci_") {
 				key := n
 				if relative {
 					key = filepath.Base(d) + "/" + n
@@ -158,23 +158,23 @@ func TestCrossWritesOneFolderPerOS(t *testing.T) {
 		t.Fatalf("build = %v\nwant %v", got, want)
 	}
 	want := map[string][]string{
-		"macos":   {"local-ci", "local-ci_macos_universal"},
-		"linux":   {"local-ci_linux_amd64", "local-ci_linux_s390x"},
-		"windows": {"local-ci_windows_amd64.exe"},
-		"freebsd": {"local-ci_freebsd_arm64"},
+		"macos":   {"probaci", "probaci_macos_universal"},
+		"linux":   {"probaci_linux_amd64", "probaci_linux_s390x"},
+		"windows": {"probaci_windows_amd64.exe"},
+		"freebsd": {"probaci_freebsd_arm64"},
 	}
 	for dir, files := range want {
 		if got := listDir(t, filepath.Join(build, dir)); !reflect.DeepEqual(got, files) {
 			t.Errorf("build/%s = %v, want %v", dir, got, files)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(build, "macos", "local-ci")); string(b) != "host" {
+	if b, _ := os.ReadFile(filepath.Join(build, "macos", "probaci")); string(b) != "host" {
 		t.Errorf("the host build was not left alone: %q", b)
 	}
-	if b, _ := os.ReadFile(filepath.Join(build, "linux", "local-ci_linux_s390x")); string(b) != "linux-s390x" {
+	if b, _ := os.ReadFile(filepath.Join(build, "linux", "probaci_linux_s390x")); string(b) != "linux-s390x" {
 		t.Errorf("the binary sharing its folder's name was not kept: %q", b)
 	}
-	if fi, _ := os.Stat(filepath.Join(build, "linux", "local-ci_linux_amd64")); fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(filepath.Join(build, "linux", "probaci_linux_amd64")); fi.Mode().Perm()&0o100 == 0 {
 		t.Errorf("binary lost its executable bit: %v", fi.Mode())
 	}
 	if _, err := os.Stat(filepath.Join(root, scratch)); !os.IsNotExist(err) {
@@ -199,7 +199,7 @@ func TestDistGroupsTheArchives(t *testing.T) {
 	if got, want := listDir(t, build), []string{"archives/", "checksums.txt", "freebsd/", "linux/", "macos/", "windows/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("build = %v\nwant %v", got, want)
 	}
-	want := []string{"checksums.txt", "local-ci_0.1.0-SNAPSHOT_source.tar.gz", "local-ci_linux_amd64.deb", "local-ci_linux_amd64.tar.gz"}
+	want := []string{"checksums.txt", "probaci_0.1.0-SNAPSHOT_source.tar.gz", "probaci_linux_amd64.deb", "probaci_linux_amd64.tar.gz"}
 	if got := listDir(t, filepath.Join(build, "archives")); !reflect.DeepEqual(got, want) {
 		t.Fatalf("archives = %v\nwant %v", got, want)
 	}

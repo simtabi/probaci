@@ -1,5 +1,5 @@
 // Package secrets resolves secrets for the one job that declares them, and masks
-// them (and anything shaped like a credential) in every byte local-ci writes.
+// them (and anything shaped like a credential) in every byte probaci writes.
 package secrets
 
 import (
@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Resolver fetches secret values. Values are held only in memory for the job's
@@ -257,7 +257,7 @@ type Masker struct {
 // Mask is the replacement text.
 const Mask = "***"
 
-// patterns are well-known credential shapes, redacted even when local-ci did not
+// patterns are well-known credential shapes, redacted even when probaci did not
 // inject them (a test that prints a key it read from disk, for example).
 var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:sk|rk|pk)-(?:proj-|ant-|live_|test_)?[A-Za-z0-9_-]{20,}`),

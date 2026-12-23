@@ -1,5 +1,5 @@
 name: Bug report
-description: Something local-ci did wrong
+description: Something probaci did wrong
 labels: [bug]
 body:
   - type: textarea
@@ -12,8 +12,8 @@ body:
     validations: {required: true}
   - type: input
     id: version
-    attributes: {label: local-ci version, description: "local-ci --version"}
+    attributes: {label: probaci version, description: "probaci --version"}
     validations: {required: true}
   - type: textarea
     id: doctor
-    attributes: {label: local-ci doctor --json, render: json}
+    attributes: {label: probaci doctor --json, render: json}

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/config"
-	"github.com/simtabi/local-ci/src/internal/guard"
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // cheatingRepo commits the base state of the cheating fixture and lays the
@@ -149,8 +149,8 @@ func TestFocusAndThreshold(t *testing.T) {
 
 func TestRecordingEditIsFlagged(t *testing.T) {
 	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", ".local-ci/recordings/openai/k.json": `{"status":200,"body":"real"}`})
-	testutil.Write(t, dir, map[string]string{".local-ci/recordings/openai/k.json": `{"status":200,"body":"doctored"}`})
+	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", ".probaci/recordings/openai/k.json": `{"status":200,"body":"real"}`})
+	testutil.Write(t, dir, map[string]string{".probaci/recordings/openai/k.json": `{"status":200,"body":"doctored"}`})
 	res, _ := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})
 	if len(rules(res.Violations)[guard.RuleRecordingEdited]) != 1 {
 		t.Fatalf("doctored recording not flagged: %+v", res.Violations)
@@ -171,8 +171,8 @@ func TestApprovals(t *testing.T) {
 
 	t.Run("committed by a human lifts the violation", func(t *testing.T) {
 		dir, cfg := setup(t, "agent@bots.example")
-		testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": approval(dir)})
-		testutil.Git(t, dir, "add", ".local-ci/approvals.yml")
+		testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": approval(dir)})
+		testutil.Git(t, dir, "add", ".probaci/approvals.yml")
 		testutil.Git(t, dir, "commit", "-q", "-m", "approve")
 		res, _ := guard.Check(guard.Input{Root: dir, Config: cfg})
 		if len(guard.Unapproved(res.Violations)) != 0 || res.Approvals != 1 {
@@ -181,8 +181,8 @@ func TestApprovals(t *testing.T) {
 	})
 	t.Run("an approval pinned to other content does not apply", func(t *testing.T) {
 		dir, cfg := setup(t, "agent@bots.example")
-		testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": approval(dir)})
-		testutil.Git(t, dir, "add", ".local-ci/approvals.yml")
+		testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": approval(dir)})
+		testutil.Git(t, dir, "add", ".probaci/approvals.yml")
 		testutil.Git(t, dir, "commit", "-q", "-m", "approve")
 		testutil.Write(t, dir, map[string]string{"x_test.go": "package x\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { t." + "Skip(\"forever\") }\n"})
 		res, _ := guard.Check(guard.Input{Root: dir, Config: cfg})
@@ -192,8 +192,8 @@ func TestApprovals(t *testing.T) {
 	})
 	t.Run("committed by an agent identity is rejected", func(t *testing.T) {
 		dir, cfg := setup(t, "agent@bots.example")
-		testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": approval(dir)})
-		testutil.Git(t, dir, "add", ".local-ci/approvals.yml")
+		testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": approval(dir)})
+		testutil.Git(t, dir, "add", ".probaci/approvals.yml")
 		testutil.GitAs(t, dir, "Coding Agent", "agent@bots.example", "commit", "-q", "-m", "approve myself")
 		res, _ := guard.Check(guard.Input{Root: dir, Config: cfg})
 		if len(rules(res.Violations)[guard.RuleApprovalInvalid]) != 1 || len(rules(res.Violations)[guard.RuleSkipAdded]) != 1 {
@@ -202,7 +202,7 @@ func TestApprovals(t *testing.T) {
 	})
 	t.Run("uncommitted approvals do not count", func(t *testing.T) {
 		dir, cfg := setup(t, "agent@bots.example")
-		testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": approval(dir)})
+		testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": approval(dir)})
 		res, _ := guard.Check(guard.Input{Root: dir, Config: cfg})
 		if len(guard.Unapproved(res.Violations)) == 0 {
 			t.Fatal("an uncommitted approval must not apply")

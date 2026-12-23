@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/simtabi/local-ci/src/internal/hooks"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/hooks"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestInstallKeepsAndRestoresExistingHook(t *testing.T) {
@@ -20,7 +20,7 @@ func TestInstallKeepsAndRestoresExistingHook(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	b, _ := os.ReadFile(filepath.Join(hookDir, "pre-commit"))
-	if !strings.Contains(string(b), hooks.Marker) || !strings.Contains(string(b), "pre-commit.pre-local-ci") {
+	if !strings.Contains(string(b), hooks.Marker) || !strings.Contains(string(b), "pre-commit.pre-probaci") {
 		t.Fatalf("hook: %s", b)
 	}
 	if fi, _ := os.Stat(filepath.Join(hookDir, "pre-push")); fi.Mode()&0o111 == 0 {
@@ -49,7 +49,7 @@ func TestLefthook(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "lefthook.yml"))
-	if !strings.Contains(string(b), "local-ci run . --tier pre-push --reviewed-only") || res.Manager != "lefthook" {
+	if !strings.Contains(string(b), "probaci run . --tier pre-push --reviewed-only") || res.Manager != "lefthook" {
 		t.Fatalf("lefthook.yml: %s", b)
 	}
 	testutil.Write(t, dir, map[string]string{"lefthook.yml": "pre-commit:\n  jobs: []\n"})
@@ -87,7 +87,7 @@ func TestASecondInstallKeepsTheFirstSavedHook(t *testing.T) {
 			t.Fatalf("install %d: %v", i+1, err)
 		}
 	}
-	saved, _ := os.ReadFile(p + ".pre-local-ci")
+	saved, _ := os.ReadFile(p + ".pre-probaci")
 	now, _ := os.ReadFile(p)
 	if !strings.Contains(string(saved), "one") || !strings.Contains(string(now), "two") {
 		t.Errorf("saved %q, current %q", saved, now)

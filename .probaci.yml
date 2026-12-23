@@ -1,10 +1,10 @@
-# yaml-language-server: $schema=./docs/schema/local-ci.schema.json
-# local-ci's own pipeline, run by local-ci (make self, and .github/workflows/ci.yml).
+# yaml-language-server: $schema=./docs/schema/probaci.schema.json
+# probaci's own pipeline, run by probaci (make self, and .github/workflows/ci.yml).
 # It is pure Go and runs on the host toolchain: the container runner is exercised
 # by its unit tests with a fake runtime, and CI runners have no nested daemon to
 # spare. This file is protected; weakening it needs a human approval.
 version: 1
-project: local-ci
+project: probaci
 runner:
   isolation: host
   parallel: 3
@@ -25,7 +25,7 @@ coverage:
   report: coverage.out
   format: go
 remote:
-  status_context: local-ci/pre-push
+  status_context: probaci/pre-push
   quick_test: go -C src test -short ./internal/config/ ./internal/guard/ ./internal/plan/
 jobs:
   - name: gofmt
@@ -50,7 +50,7 @@ jobs:
     kind: lint
     tiers: [pre-commit, pre-push, full]
     tool: shellcheck
-    run: shellcheck --format=gcc bin/local-ci-sandbox src/scripts/extract-changelog.sh vm/packer/scripts/linux-ci.sh
+    run: shellcheck --format=gcc bin/probaci-sandbox src/scripts/extract-changelog.sh vm/packer/scripts/linux-ci.sh
     paths: ["bin/*", "**/*.sh"]
   - name: test
     kind: test
@@ -58,17 +58,17 @@ jobs:
     dir: src
     retries: 1
     parser: go-test
-    run: go test -json -race -count=1 -coverprofile=$LOCAL_CI_OUT/coverage.out ./...
+    run: go test -json -race -count=1 -coverprofile=$PROBACI_OUT/coverage.out ./...
   - name: build
     kind: build
     tiers: [pre-push, full]
     dir: src
-    run: go build -o /dev/null ./cmd/local-ci
+    run: go build -o /dev/null ./cmd/probaci
   - name: cross-compile
     kind: build
     tiers: [full]
     dir: src
-    run: 'for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/arm64 windows/amd64; do GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/local-ci || exit 1; done'
+    run: 'for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64 windows/arm64 windows/amd64; do GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/probaci || exit 1; done'
   - name: vulncheck
     kind: audit
     tiers: [pre-push, full]

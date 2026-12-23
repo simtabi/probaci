@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // RuntimeCLI runs one container runtime command and returns what it printed.
@@ -39,14 +39,14 @@ func PruneContainers(ctx context.Context, run RuntimeCLI, dry, all bool) (remove
 		what             string
 		list, show, drop []string
 	}{
-		{"container", []string{"ps", "-aq"}, []string{"inspect", "--format", `{{.Id}} {{index .Config.Labels "local-ci.pid"}}`}, []string{"rm", "-f", "-v"}},
-		{"network", []string{"network", "ls", "-q"}, []string{"network", "inspect", "--format", `{{.Name}} {{index .Labels "local-ci.pid"}}`}, []string{"network", "rm"}},
+		{"container", []string{"ps", "-aq"}, []string{"inspect", "--format", `{{.Id}} {{index .Config.Labels "probaci.pid"}}`}, []string{"rm", "-f", "-v"}},
+		{"network", []string{"network", "ls", "-q"}, []string{"network", "inspect", "--format", `{{.Name}} {{index .Labels "probaci.pid"}}`}, []string{"network", "rm"}},
 	} {
-		every, err := run(ctx, append(kind.list, "--filter", "label=local-ci.run")...)
+		every, err := run(ctx, append(kind.list, "--filter", "label=probaci.run")...)
 		if err != nil {
 			return removed, append(notes, err.Error())
 		}
-		out, err := run(ctx, append(kind.list, "--filter", "label=local-ci.owner="+Owner())...)
+		out, err := run(ctx, append(kind.list, "--filter", "label=probaci.owner="+Owner())...)
 		if err != nil {
 			return removed, append(notes, err.Error())
 		}
@@ -55,7 +55,7 @@ func PruneContainers(ctx context.Context, run RuntimeCLI, dry, all bool) (remove
 			mine = strings.Fields(every)
 		}
 		if others := len(strings.Fields(every)) - len(mine); others > 0 {
-			notes = append(notes, fmt.Sprintf("left %d %s(s) that another user or an earlier version of local-ci started", others, kind.what))
+			notes = append(notes, fmt.Sprintf("left %d %s(s) that another user or an earlier version of probaci started", others, kind.what))
 		}
 		if len(mine) == 0 {
 			continue

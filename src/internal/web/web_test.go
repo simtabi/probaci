@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/simtabi/local-ci/src/internal/report"
-	"github.com/simtabi/local-ci/src/internal/store"
-	"github.com/simtabi/local-ci/src/internal/testutil"
+	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/store"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 const conf = `version: 1
@@ -44,7 +44,7 @@ jobs:
 
 func project(t *testing.T, conf string) string {
 	t.Helper()
-	return testutil.Repo(t, map[string]string{".local-ci.yml": conf})
+	return testutil.Repo(t, map[string]string{".probaci.yml": conf})
 }
 
 func newServer(t *testing.T, readOnly bool, projects ...string) *Server {
@@ -550,7 +550,7 @@ func TestAForgedRecordOpensNoOtherFile(t *testing.T) {
 	dir := t.TempDir()
 	secret := randomToken()
 	outside := filepath.Join(dir, "outside.txt")
-	testutil.Write(t, dir, map[string]string{"outside.txt": secret, "p/.local-ci.yml": conf})
+	testutil.Write(t, dir, map[string]string{"outside.txt": secret, "p/.probaci.yml": conf})
 	root := filepath.Join(dir, "p")
 	id := store.NewRunID()
 	run := store.New(root).RunDir(id)
@@ -622,7 +622,7 @@ func TestSettingsNameTheServerAndTheRunFolder(t *testing.T) {
 	s := newServer(t, true, root)
 	token := s.gate.token // gone once it is used
 	page := signIn(t, s).get("/config").Body.String()
-	for _, want := range []string{s.ln.Addr().String(), filepath.Join(root, ".local-ci", "runs"), "Read-only"} {
+	for _, want := range []string{s.ln.Addr().String(), filepath.Join(root, ".probaci", "runs"), "Read-only"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q", want)
 		}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/simtabi/local-ci/main/docs/schema/run-record.schema.json",
-  "title": "local-ci run record",
+  "$id": "https://raw.githubusercontent.com/simtabi/probaci/main/docs/schema/run-record.schema.json",
+  "title": "probaci run record",
   "description": "record.json in each run directory. record_hash is sha256 over the record with record_hash and signature empty; signature is ed25519 over record_hash.",
   "type": "object",
   "required": ["record_version", "id", "tool_version", "tier", "config_hash", "started", "finished", "status", "exit_code", "exit_name", "selection", "jobs", "tests_executed", "test_count", "record_hash"],

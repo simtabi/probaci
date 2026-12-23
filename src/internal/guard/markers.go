@@ -4,7 +4,7 @@ import "regexp"
 
 // The marker strings below are assembled from pieces on purpose. Written whole,
 // this file would itself contain every skip and lint-disable marker it looks for,
-// and local-ci's own guardrail run would flag the guardrail's source.
+// and probaci's own guardrail run would flag the guardrail's source.
 
 func j(parts ...string) string {
 	s := ""
@@ -45,7 +45,7 @@ var lintDisables = []string{
 	j("@phpstan-", "ignore"), j("@psalm-", "suppress"), j("phpcs:", "ignore"), j("phpcs:", "disable"), j("@codeCoverage", "Ignore"),
 	j("rubocop:", "disable"), j("#[", "allow("), j("#![", "allow("), j("@Suppress", "Warnings"), j("#pragma warning ", "disable"),
 	j("swiftlint:", "disable"), j("// ", "ignore:"), j("// ignore_for_", "file:"), j("shellcheck ", "disable="), j("hadolint ", "ignore"),
-	j("gitleaks:", "allow"), j("local-ci:", "allow-secret"), j("istanbul ", "ignore"), j("c8 ", "ignore"), j("v8 ", "ignore"), j("pragma: no ", "cover"),
+	j("gitleaks:", "allow"), j("probaci:", "allow-secret"), j("istanbul ", "ignore"), j("c8 ", "ignore"), j("v8 ", "ignore"), j("pragma: no ", "cover"),
 	j("flake8: ", "noqa"), j("flake8:", "noqa"), j("# type:", "ignore"), j("#type: ", "ignore"), j("#type:", "ignore"),
 	j("pylint:", "disable"), j("#pylint: ", "disable"), j("pyright:", "ignore"), j("#pyright: ", "ignore"), j("mypy:", "ignore"), j("#mypy: ", "ignore"),
 	j("credo:", "disable"), j("tflint-", "ignore"), j("no", "semgrep"), j("yamllint ", "disable"),

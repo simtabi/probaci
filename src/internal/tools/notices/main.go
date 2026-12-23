@@ -1,5 +1,5 @@
 // Command notices writes the licence texts of the Go modules, the Go standard
-// library and the web assets that local-ci's binaries contain. Run it from src/
+// library and the web assets that probaci's binaries contain. Run it from src/
 // with `make notices`.
 package main
 
@@ -30,7 +30,7 @@ func main() {
 func collect(src string) (text string, names []string, err error) {
 	dirs := map[string]string{}
 	for _, goos := range []string{"darwin", "linux", "windows"} { // each links modules of its own
-		out, err := run(src, goos, "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}", "./cmd/local-ci")
+		out, err := run(src, goos, "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}", "./cmd/probaci")
 		if err != nil {
 			return "", nil, err
 		}
@@ -50,7 +50,7 @@ func collect(src string) (text string, names []string, err error) {
 	}
 	sort.Strings(names)
 	var b strings.Builder
-	b.WriteString("local-ci contains the software listed here. Each part keeps its own licence.\n")
+	b.WriteString("probaci contains the software listed here. Each part keeps its own licence.\n")
 	add := func(name, file string) error {
 		body, err := os.ReadFile(file)
 		if err != nil {

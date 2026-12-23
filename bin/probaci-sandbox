@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Start an agent session inside the local-ci image against any project:
+# Start an agent session inside the probaci image against any project:
 #
-#   bin/local-ci-sandbox ~/code/shop                     # a shell in the sandbox
-#   bin/local-ci-sandbox ~/code/shop -- claude           # an agent CLI installed in a variant image
-#   LOCAL_CI_ALLOW=api.anthropic.com bin/local-ci-sandbox ~/code/shop -- claude
+#   bin/probaci-sandbox ~/code/shop                     # a shell in the sandbox
+#   bin/probaci-sandbox ~/code/shop -- claude           # an agent CLI installed in a variant image
+#   PROBACI_ALLOW=api.anthropic.com bin/probaci-sandbox ~/code/shop -- claude
 #
 # The project is the only writable mount; the container runs as uid 10001 with
 # every capability dropped, a read-only root, pid/CPU/memory limits and no host
 # runtime socket. It sits on an --internal network whose only way out is a proxy
-# sidecar that allows package registries plus LOCAL_CI_ALLOW (comma-separated).
-# LOCAL_CI_DOCKER_SOCKET=1 opts into mounting the host socket for jobs that build
+# sidecar that allows package registries plus PROBACI_ALLOW (comma-separated).
+# PROBACI_DOCKER_SOCKET=1 opts into mounting the host socket for jobs that build
 # containers: that hands the agent root on the host, so prefer a rootless Podman
 # machine (docs/sandbox.md).
 set -euo pipefail
@@ -20,42 +20,42 @@ project=$(cd "$1" && pwd); shift
 [ "${1:-}" = "--" ] && shift
 [ $# -gt 0 ] || set -- bash
 
-rt=${LOCAL_CI_RUNTIME:-docker}
+rt=${PROBACI_RUNTIME:-docker}
 # The tools image is built on this machine (make tools-image), never pulled.
-image=${LOCAL_CI_IMAGE:-localhost/local-ci:tools}
+image=${PROBACI_IMAGE:-localhost/probaci:tools}
 if ! "$rt" image inspect "$image" >/dev/null 2>&1; then
-  echo "local-ci-sandbox: $image is not on this machine; it is built locally, never pulled:" >&2
+  echo "probaci-sandbox: $image is not on this machine; it is built locally, never pulled:" >&2
   echo "  make -C $(cd "$(dirname "$0")/.." && pwd) tools-image" >&2
   exit 2
 fi
 id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-net=lci-sbx-$id
-proxy=lci-sbx-$id-proxy
+net=probaci-sbx-$id
+proxy=probaci-sbx-$id-proxy
 
 cleanup() { "$rt" rm -f "$proxy" >/dev/null 2>&1 || true; "$rt" network rm "$net" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 "$rt" network create --internal "$net" >/dev/null
 allow=()
-IFS=',' read -r -a extra <<<"${LOCAL_CI_ALLOW:-}"
+IFS=',' read -r -a extra <<<"${PROBACI_ALLOW:-}"
 # macOS ships bash 3.2, where an empty array counts as unset; hence ${a[@]+...}.
 for h in ${extra[@]+"${extra[@]}"}; do [ -n "$h" ] && allow+=(--allow "$h"); done
 "$rt" run -d --rm --name "$proxy" --cap-drop ALL --security-opt no-new-privileges --read-only \
-  --memory 128m --cpus 0.5 --pull never "$image" local-ci egress-proxy --listen 0.0.0.0:3128 ${allow[@]+"${allow[@]}"} >/dev/null
+  --memory 128m --cpus 0.5 --pull never "$image" probaci egress-proxy --listen 0.0.0.0:3128 ${allow[@]+"${allow[@]}"} >/dev/null
 "$rt" network connect "$net" "$proxy"
 
 sock=()
-if [ "${LOCAL_CI_DOCKER_SOCKET:-0}" = "1" ]; then
-  echo "local-ci-sandbox: WARNING mounting the host container socket gives the agent host root" >&2
+if [ "${PROBACI_DOCKER_SOCKET:-0}" = "1" ]; then
+  echo "probaci-sandbox: WARNING mounting the host container socket gives the agent host root" >&2
   sock=(-v /var/run/docker.sock:/var/run/docker.sock)
 fi
 tty=(-i); [ -t 0 ] && tty=(-it)
 
 # Not exec: this shell has to outlive the session to remove the proxy and network.
-"$rt" run --rm "${tty[@]}" --name "lci-sbx-$id" --network "$net" \
+"$rt" run --rm "${tty[@]}" --name "probaci-sbx-$id" --network "$net" \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --read-only \
   --tmpfs /tmp:rw,exec,size=2g --tmpfs /home/ci:rw,size=2g \
-  --pids-limit 2048 --cpus "${LOCAL_CI_CPUS:-4}" --memory "${LOCAL_CI_MEMORY:-8g}" \
+  --pids-limit 2048 --cpus "${PROBACI_CPUS:-4}" --memory "${PROBACI_MEMORY:-8g}" \
   -e HTTPS_PROXY="http://$proxy:3128" -e HTTP_PROXY="http://$proxy:3128" \
   -e https_proxy="http://$proxy:3128" -e http_proxy="http://$proxy:3128" -e NO_PROXY=localhost,127.0.0.1 \
   -v "$project:/work" -w /work ${sock[@]+"${sock[@]}"} --pull never "$image" "$@"

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Install a released local-ci on macOS or Linux, from the GitHub release only:
+# Install a released probaci on macOS or Linux, from the GitHub release only:
 #
 #   bash install.sh            # the latest release
 #   bash install.sh v0.1.0     # this one
 #
 # The download is checked against the release's checksums.txt; without a match nothing
-# is installed. It goes to ~/.local/bin, or to the folder in LOCAL_CI_INSTALL_DIR, and
+# is installed. It goes to ~/.local/bin, or to the folder in PROBACI_INSTALL_DIR, and
 # never asks for root. While the repository is private it needs the GitHub CLI (gh),
-# signed in. LOCAL_CI_NO_COMPLETIONS=1 leaves out the shell completions.
+# signed in. PROBACI_NO_COMPLETIONS=1 leaves out the shell completions.
 set -euo pipefail
 
-repo=simtabi/local-ci
-name=local-ci
-into=${LOCAL_CI_INSTALL_DIR:-$HOME/.local/bin}
+repo=simtabi/probaci
+name=probaci
+into=${PROBACI_INSTALL_DIR:-$HOME/.local/bin}
 
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*" >&2; }
@@ -45,7 +45,7 @@ case "$tag" in v*) ;; *) tag=v$tag ;; esac
 case "$tag" in *[!A-Za-z0-9.-]*) fail "$tag is not a version" ;; esac
 
 asset=${name}_${os}_${arch}
-work=$(mktemp -d "${TMPDIR:-/tmp}/local-ci-install.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/probaci-install.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 get() { curl -fsSL --retry 2 -o "$work/$1" "https://github.com/$repo/releases/download/$tag/$1" 2>/dev/null; }
@@ -64,7 +64,7 @@ got=${got%% *}
 chmod 0755 "$work/$asset"
 "$work/$asset" install --dir "$into" >&2 || fail "could not install to $into"
 
-if [ "${LOCAL_CI_NO_COMPLETIONS:-}" = "" ]; then
+if [ "${PROBACI_NO_COMPLETIONS:-}" = "" ]; then
   data=${XDG_DATA_HOME:-$HOME/.local/share}
   put() { mkdir -p "$(dirname "$2")" && "$into/$name" completion "$1" >"$2" && say "wrote $2"; }
   case "${SHELL:-}" in
