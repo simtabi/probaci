@@ -1,6 +1,7 @@
 package plan_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/simtabi/local-ci/src/internal/config"
@@ -100,6 +101,18 @@ func TestAConfigWithoutAnEgressJobGetsOne(t *testing.T) {
 	for _, it := range items {
 		if it.Job.Name == "mine" && it.Skip {
 			t.Errorf("a check declared for another tier is skipped: %s", it.Reason)
+		}
+	}
+}
+
+func TestANamedJobRunsWhateverItsTier(t *testing.T) {
+	for _, name := range []string{"e2e", "e*e"} {
+		s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", AnyTier: true, Jobs: []string{name}}))
+		if s["e2e"] || !s["api:test"] || s["guardrails"] {
+			t.Errorf("%s: %v", name, s)
+		}
+		if _, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{name}}); err == nil || !strings.Contains(err.Error(), "in tier pre-push") {
+			t.Errorf("%s is not in the tier asked for, so nothing would run: %v", name, err)
 		}
 	}
 }

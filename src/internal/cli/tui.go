@@ -34,6 +34,12 @@ It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
 			}
+			if err := folders(args); err != nil {
+				return err
+			}
+			if !c.Flags().Changed("tier") && len(in.Jobs) > 0 {
+				in.Tier = ""
+			}
 			p := printer(g)
 			if len(args) > 1 {
 				res, err := tui.RunMany(c.Context(), in, args, parallel)
@@ -66,6 +72,6 @@ It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
 	c.Flags().StringVar(&in.Tier, "tier", "pre-push", "pre-commit, pre-push or full")
 	c.Flags().IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
 	c.Flags().BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
-	c.Flags().StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable; * stands for any text); guardrails always run")
+	c.Flags().StringArrayVar(&in.Jobs, "job", nil, "run only this job, in any tier unless --tier is given (repeatable; * stands for any text); guardrails always run")
 	return c
 }

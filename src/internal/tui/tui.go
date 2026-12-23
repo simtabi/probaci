@@ -63,7 +63,7 @@ func (r Result) summary() string {
 // Run runs in on the screen until the person leaves. Leaving during the run
 // cancels it, and waits until its record is written.
 func Run(ctx context.Context, in app.RunInput, project string) (Result, error) {
-	return show(ctx, filepath.Base(project), in.Tier, func(ctx context.Context, send func(runner.Event)) (r Result) {
+	return show(ctx, filepath.Base(project), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
 		r.Report, r.Code, r.Err = app.Run(ctx, in, send)
 		return r
 	})
@@ -72,7 +72,7 @@ func Run(ctx context.Context, in app.RunInput, project string) (Result, error) {
 // RunMany is Run for several projects, parallel at a time, on one screen.
 func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int) (Result, error) {
 	names := app.Labels(paths)
-	return show(ctx, fmt.Sprintf("%d projects", len(paths)), in.Tier, func(ctx context.Context, send func(runner.Event)) (r Result) {
+	return show(ctx, fmt.Sprintf("%d projects", len(paths)), cmp.Or(in.Tier, "named jobs"), func(ctx context.Context, send func(runner.Event)) (r Result) {
 		r.Many, r.Code = app.RunMany(ctx, paths, in, parallel, func(path string) func(runner.Event) {
 			return func(ev runner.Event) { send(ev.In(names[path])) }
 		})

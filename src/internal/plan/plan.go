@@ -16,6 +16,7 @@ import (
 // request can change what a job does or relax a guardrail.
 type Request struct {
 	Tier        string
+	AnyTier     bool     // the jobs named in Jobs run whatever their tier
 	Jobs        []string // --job, repeatable
 	ChangedOnly bool
 	OnlyFailed  bool
@@ -115,17 +116,21 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 		}
 	}
 	var items []Item
-	found := map[string]bool{}
+	found, chosen := map[string]bool{}, false
 	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
 	wanted := named(jobs, req.Jobs)
 	for _, j := range jobs {
 		it := Item{Job: j}
-		inTier := contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
-		found[j.Name] = found[j.Name] || len(wanted) == 0 || wanted[j.Name]
+		named := wanted[j.Name]
+		inTier := req.AnyTier && named || contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
+		found[j.Name] = found[j.Name] || len(wanted) == 0 || named
+		chosen = chosen || named && inTier
 		switch {
+		case !inTier && req.AnyTier:
+			it.Skip, it.Reason = true, "not selected by --job"
 		case !inTier:
 			it.Skip, it.Reason = true, "not in tier "+req.Tier
-		case len(wanted) > 0 && !wanted[j.Name] && !alwaysRun[j.Builtin]:
+		case len(wanted) > 0 && !named && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, "not selected by --job"
 		case req.OnlyFailed && passed[j.Name] && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, passedIn+req.Last.ID
@@ -143,6 +148,9 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			sort.Strings(names)
 			return nil, fmt.Errorf("unknown job %q; jobs: %s", n, strings.Join(names, ", "))
 		}
+	}
+	if len(wanted) > 0 && !chosen { // a run of nothing would pass
+		return nil, fmt.Errorf("no job named by --job is in tier %s; leave the tier out to run it whatever its tier", req.Tier)
 	}
 	return items, nil
 }

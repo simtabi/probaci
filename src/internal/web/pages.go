@@ -167,7 +167,11 @@ func (s *Server) current(w http.ResponseWriter, r *http.Request) {
 	case !run.Running() && run.RunID != "":
 		http.Redirect(w, r, "/runs/"+run.RunID, http.StatusSeeOther)
 	default:
-		s.page(w, r, http.StatusOK, "current", "runs", "Run in progress", run)
+		title := "Run in progress"
+		if !run.Running() {
+			title = "Run over"
+		}
+		s.page(w, r, http.StatusOK, "current", "runs", title, run)
 	}
 }
 

@@ -319,7 +319,7 @@ with a report per project.`,
   local-ci run --only-failed --json
   local-ci run --tier full --dry-run
   local-ci run --job go:test --job vet
-  local-ci run --job 'gha:ci:*'
+  local-ci run --job 'gha:ci:*'     # one GitHub workflow, whatever the tier of its jobs
   local-ci run --json --events 2>events.ndjson
   local-ci run ../api ../web --parallel-repos 2 --json`,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -346,6 +346,12 @@ with a report per project.`,
 			}
 			if parallel < 1 {
 				return exitcode.New(exitcode.Usage, "--parallel-repos must be 1 or more")
+			}
+			if err := folders(args); err != nil {
+				return err
+			}
+			if !c.Flags().Changed("tier") && len(in.Jobs) > 0 {
+				in.Tier = "" // the named jobs, whatever their tier
 			}
 			if len(args) > 1 && dry {
 				all, code := app.PlanMany(args, in)
@@ -392,7 +398,7 @@ with a report per project.`,
 	f.StringVar(&in.Tier, "tier", "pre-push", "pre-commit, pre-push or full")
 	f.BoolVar(&in.ChangedOnly, "changed-only", false, "run only jobs affected by files changed since the base branch")
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
-	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job (repeatable; * stands for any text); guardrails always run")
+	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job, in any tier unless --tier is given (repeatable; * stands for any text); guardrails always run")
 	f.BoolVar(&in.Staged, "staged", false, "test the git index (what a commit would contain) instead of the work tree")
 	f.BoolVar(&in.Committed, "committed", false, "test the last commit instead of the work tree (git, hg, svn, fossil, bzr, sl)")
 	f.IntVar(&parallel, "parallel-repos", 1, "with several paths, how many projects to run at once")
@@ -401,6 +407,17 @@ with a report per project.`,
 	f.BoolVar(&events, "events", false, "write every event of the run to stderr as one line of JSON, output lines included")
 	f.BoolVar(&dry, "dry-run", false, "list the jobs and commands without running anything")
 	return c
+}
+
+// folders refuses a file where a project belongs. The project around it would run,
+// which is not what someone who names one workflow file asks for.
+func folders(paths []string) error {
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return exitcode.New(exitcode.Usage, "%s is a file, and a run takes project folders; to run one workflow, name its jobs: local-ci run --job 'gha:<file without .yml>:*'", p)
+		}
+	}
+	return nil
 }
 
 // humanMany prints the reports of several projects, one after the other.

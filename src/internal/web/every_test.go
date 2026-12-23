@@ -39,7 +39,7 @@ func TestOneRunOverEveryProject(t *testing.T) {
 	s.live.wg.Wait()
 	w := b.get("/runs/current")
 	page := w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, "The run is over") || !strings.Contains(page, "3 projects") {
+	if w.Code != 200 || !strings.Contains(page, "The run is over") || !strings.Contains(page, "3 projects") || strings.Contains(page, "Run in progress") {
 		t.Fatalf("%d %s", w.Code, page)
 	}
 	ids := regexp.MustCompile(`<a href="/runs/([0-9]{8}T[^"]+)"`).FindAllStringSubmatch(page, -1)
