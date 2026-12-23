@@ -23,7 +23,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | `--skip`, and a stage switched off for one run | src/internal/cli/root.go | plan/plan.go | `local-ci run --help` | dropped: one flag could hide a failing check; a job is removed in the reviewed configuration |
 | probaci | `--dry-run` | src/internal/cli/run.go | cli/commands.go | TestDryRunListsTheJobsAndRunsNothing | ported |
 | probaci | `--json` | src/internal/report/report.go | report/write.go | TestEveryAnswerWithJSONIsOneDocument | ported |
-| probaci | `--ci`, plain output, `-q` | src/internal/cli/root.go | cli/commands.go | TestPlainLeavesOnlyTheText | ported: output is plain without a terminal; `--quiet` |
+| probaci | `--ci`, plain output, `-q` | src/internal/cli/root.go | cli/commands.go | TestEveryAnswerWithJSONIsOneDocument | ported: output is plain without a terminal; `--quiet` |
 | probaci | `-v` log level | src/internal/cli/root.go | runner/run.go | `local-ci failures` | dropped: it only set the level of probaci's own diagnostic log |
 | probaci | `-C`, `--chdir` | src/internal/cli/root.go | cli/commands.go | TestFind | ported: a path argument |
 | probaci | `--config FILE` | src/internal/cli/root.go | config/config.go | TestFind | dropped: another file would skip the reviewed one and its guardrails |
@@ -62,10 +62,10 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | Source repo | Feature | Source path | local-ci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci | Unknown keys refused | src/internal/config/config.go | config/config.go | TestParseRejects | ported |
-| probaci | JSON Schema for editors | src/internal/config/manage.go | config/schema | TestPublishedSchemaMatchesEmbedded | ported |
+| probaci | JSON Schema for editors | src/internal/config/manage.go | config/schema | TestPublishedSchemaMatchesEmbedded | ported: `local-ci schema config` prints it. The address in a generated file answers only once this repository is public |
 | probaci | System, user and project layers | src/internal/config/load.go | config/config.go | TestFind | dropped: one reviewed file decides what is checked |
 | probaci | `PROBACI_BACKEND`, `PROBACI_PULL`, `PROBACI_NO_DOCKER`, `PROBACI_VERIFY_IMAGES` | src/internal/config/load.go | config/config.go | TestDefaultsAndProtectedCannotBeRemoved | dropped: a variable could relax a check without a trace |
-| probaci | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestEachProjectHasItsOwnCache | ported: `LOCAL_CI_CONFIG_DIR`, `LOCAL_CI_CACHE_DIR` |
+| probaci | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestEachProjectHasItsOwnCache | ported: `LOCAL_CI_CONFIG_DIR`, which every test sets, and `LOCAL_CI_CACHE_DIR` |
 | probaci | `project.install_cmd`, `test_cmd`, `lint_cmd`, `audit_cmd` | src/internal/stage/util.go | migrate/migrate.go | TestProbaci | ported: `run` and `install` of a job |
 | probaci | `project.languages` | src/internal/config/config.go | detect/detect.go | TestDetectors | ported: detected |
 | probaci | `docker.resources` memory and cpus | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
@@ -90,7 +90,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | detect: node, python, go, rust, ruby, java | src/internal/detect/detect.go | detect/ecosystems.go | TestDetectors | ported, with eight more |
 | probaci | Go module in a subfolder | src/internal/detect/detect.go | detect/detect.go | TestMonorepo | ported |
 | probaci | Missing lock file reported | src/internal/detect/detect.go | detect/ecosystems.go | TestADependencyAuditIsThereOrItsAbsenceIsSaid | ported |
-| probaci | workflow-lint: GitHub, Gitea, Forgejo by actionlint | src/internal/platform/adapters.go | detect/repo.go | TestABrokenGiteaWorkflowFails | ported: in the tools image, which `make tools-image` builds once |
+| probaci | workflow-lint: GitHub, Gitea, Forgejo by actionlint | src/internal/platform/adapters.go | detect/repo.go | TestABrokenGiteaWorkflowFails | ported: in the tools image, which `make tools-image` builds once. The test ends early where actionlint is not installed |
 | probaci | workflow-lint: GitLab, Bitbucket, Azure, Travis, Buildkite by yamllint | src/internal/platform/adapters.go | detect/repo.go | TestEveryCIPlatformIsFoundAndLinted | ported: in the tools image |
 | probaci | workflow-lint: the vendor's own program for GitLab, CircleCI, Drone, Woodpecker, Jenkins and Travis, when installed | src/internal/platform/adapters.go | detect/repo.go | TestEveryCIPlatformIsFoundAndLinted | dropped: it depended on what was installed and skipped without it; a job can run it. The YAML is still checked; a Jenkinsfile is not YAML and gets no check |
 | probaci | secrets: gitleaks | src/internal/stage/stages.go | runner/builtins.go | TestScan | ported: own rules, and gitleaks where it is installed |
@@ -98,9 +98,9 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | lint: golangci-lint, ruff, eslint, clippy, rubocop | src/internal/tool/registry.go | detect/ecosystems.go | TestESLintFindingsAreReadWithoutTheUnixFormatter | ported: where the project uses it, and flake8 too; golangci-lint is built when the image lacks it; `doctor` names a linter that is not used |
 | probaci | clean-clone: install and test the last commit | src/internal/stage/stages.go | vcs/vcs.go | TestCommittedRunsTheLastCommit | ported: `run --committed` |
 | probaci | Warning about uncommitted files | src/internal/stage/stages.go | cli/commands.go | TestARunSaysThatItTestsUncommittedChanges | ported |
-| probaci | audit: npm, pnpm, yarn, pip-audit, govulncheck, cargo-audit, bundler-audit | src/internal/tool/registry.go | detect/ecosystems.go | TestAToolTheImageLacksIsFetched | ported: govulncheck, pip-audit and cargo-audit are fetched when the image lacks them |
+| probaci | audit: npm, pnpm, yarn, pip-audit, govulncheck, cargo-audit, bundler-audit | src/internal/tool/registry.go | detect/ecosystems.go | TestAToolTheImageLacksIsFetched | ported: govulncheck, pip-audit, cargo-audit, pnpm and yarn are fetched when the image lacks them; uv and Poetry need an image that has them, as in probaci |
 | probaci | audit: Java by OWASP dependency-check | src/internal/tool/registry.go | detect/ecosystems.go | TestJavaDependenciesAreAudited | ported: trivy |
-| probaci | sast: semgrep | src/internal/tool/registry.go | detect/repo.go | TestSASTFindsWhatTheRulesForbid | ported: with the project's own rules |
+| probaci | sast: semgrep | src/internal/tool/registry.go | detect/repo.go | TestSASTFindsWhatTheRulesForbid | ported: with the project's own rules. The test ends early where semgrep is not installed |
 | probaci | sast: rules from Semgrep's registry | src/internal/tool/registry.go | detect/repo.go | TestSASTReadsTheReportItWritesAndDoesNotAskGit | dropped: needs the network, and the rules may not be redistributed |
 | probaci | dockerfile-lint: hadolint | src/internal/stage/stages.go | detect/ecosystems.go | TestDetectors | ported: in the tools image |
 | probaci | yaml-lint, off by default | src/internal/stage/stages.go | detect/repo.go | TestOptionalChecksNeedTheProjectsOwnConfig | ported: on where a yamllint configuration exists |
@@ -108,7 +108,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | container-scan of a project without a Dockerfile | src/internal/stage/stages.go | migrate/migrate.go | TestADependencyAuditIsThereOrItsAbsenceIsSaid | dropped: the audit jobs read the same lockfiles; `config migrate` gives the command for a job |
 | probaci | grype as a second scanner, never used by a stage | src/internal/tool/registry.go | detect/ecosystems.go | TestDetectors | dropped: trivy does this |
 | probaci | commitlint, the last commit | src/internal/stage/stages.go | commitlint/commitlint.go | TestCommitlintReadsEveryNewCommit | ported: every new commit |
-| probaci | workflow-run: GitHub and Gitea through `act` | src/internal/platform/adapters.go | ghimport/ghimport.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: `init` turns the jobs into local-ci's own, in tier full. They are a copy: `doctor` says when the workflow has changed since |
+| probaci | workflow-run: GitHub and Gitea through `act` | src/internal/platform/adapters.go | ghimport/ghimport.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: `init` turns the jobs into local-ci's own, in tier full. They are a copy: `doctor` says when their steps or settings differ from the workflow's |
 | probaci | workflow-run: GitLab, CircleCI, Drone, Woodpecker through their own programs | src/internal/platform/adapters.go | detect/repo.go | TestEveryCIPlatformIsFoundAndLinted | dropped: probaci skipped without the program, and those that start containers need the socket; a job can run one that does not |
 | probaci | A check without a container runtime is skipped | src/internal/stage/stages.go | runner/run.go | TestNoRuntimeIsEnvironmentError | dropped: a check that did not run must not look like a pass |
 
@@ -116,10 +116,10 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 
 | Source repo | Feature | Source path | local-ci path | Test or command | Status |
 |---|---|---|---|---|---|
-| probaci | No capabilities, no new privileges, read-only root, `/tmp` in memory | src/internal/docker/broker.go | runner/executor.go | TestContainerRootIsReadOnly | ported |
+| probaci | No capabilities, no new privileges, read-only root, `/tmp` in memory | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
 | probaci | Host user on Linux | src/internal/docker/broker.go | runner/executor.go | TestAJobIsNeverRoot | ported |
-| probaci | No network unless a tool needs it | src/internal/docker/broker.go | runner/run.go | TestAnOpenJobStillGoesThroughTheGuard | ported |
-| probaci | Labels for user and run | src/internal/docker/broker.go | runner/executor.go | TestContainerNamesDoNotCollide | ported |
+| probaci | No network unless a tool needs it | src/internal/docker/broker.go | runner/run.go | TestContainerArgsAreTheSandbox | ported |
+| probaci | Labels for user and run | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
 | probaci | Images pinned by digest | src/internal/tool/digests.json | config/images.go | TestImagesArePinned | ported |
 | probaci | Script that refreshes digests | src/scripts/pin-digests.sh | src/scripts/refresh-digests.sh | TestRefreshDigests | ported |
 | probaci | Masking of values and token shapes | src/internal/secret/redact.go | secrets/secrets.go | TestCredentialShapesAreMaskedWithoutBeingDeclared | ported |
@@ -135,14 +135,14 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | `--allow-remote`, `--allow-host` | src/internal/cli/serve.go | cli/serve.go | TestServeRefusesOtherMachinesAndBadPaths | dropped: the sign-in would cross the network in plain text; use an SSH tunnel |
 | probaci | `--read-only` | src/internal/web/routes.go | web/server.go | TestReadOnlyHasNoRouteThatChangesAnything | ported |
 | probaci | `--no-open`, `PROBACI_NO_BROWSER`, no browser in CI | src/internal/cli/serve.go | cli/serve.go | TestABrowserOpensOnlyForAPerson | ported: `LOCAL_CI_NO_BROWSER` |
-| probaci | One-time token, session cookie, CSRF, host check, headers | src/internal/web/security.go | web/security.go | TestSignInWorksOnceAndEnds | ported |
+| probaci | One-time token, session cookie, CSRF, host check, headers | src/internal/web/security.go | web/security.go | TestSignInWorksOnceAndEnds | ported: with TestChangesNeedOurOwnPageAndItsToken, TestUnknownHostIsRefused and TestEveryPageRendersWithTheFaviconAndTheHeaders |
 | probaci | Start a run with chosen stages; cancel it | src/internal/web/handlers.go | web/pages.go | TestOneRunAtATimeAndCancel | ported |
 | probaci | One run over every project, with a limit on how many at once | src/internal/web/handlers.go | web/live.go | TestOneRunOverEveryProject | ported |
 | probaci | Live output and state | src/internal/web/handlers.go | web/pages.go | TestEventsFollowTheRunToItsEnd | ported |
 | probaci | History, also of other programs' runs | src/internal/web/runs.go | web/pages.go | TestARunFromElsewhereIsListedWhileItGoesOn | ported |
 | probaci | Report as JSON | src/internal/web/handlers.go | web/pages.go | TestARunStartedHereIsARunLikeAnyOther | ported |
 | probaci | Settings page | src/internal/web/handlers.go | web/pages.go | TestSettingsNameTheServerAndTheRunFolder | ported |
-| probaci | Licences page | src/internal/web/handlers.go | web/pages.go | TestLicensesPrintsEveryNotice | ported |
+| probaci | Licences page | src/internal/web/handlers.go | web/pages.go | TestEveryPageRendersWithTheFaviconAndTheHeaders | ported: the page shows what `local-ci licenses` prints |
 | probaci | Stop the server from a page | src/internal/web/instance.go | web/pages.go | TestStopEndsTheServerAndItsRun | ported |
 | probaci | `/healthz` with a token | src/internal/web/instance.go | cli/serve.go | TestServePrintsOneDocumentAndServes | dropped: nothing called it; `serve --json` gives the address |
 | probaci | Favicon and vendored files checked against a manifest | src/internal/web/embed.go | web/embed.go | TestVendoredFilesMatchTheManifest | ported |
@@ -152,15 +152,15 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | Source repo | Feature | Source path | local-ci path | Test or command | Status |
 |---|---|---|---|---|---|
 | probaci | Go package for other programs | src/pkg/probaci/probaci.go | mcpserver/mcpserver.go | TestToolsAreListedWithSchemas | dropped: no program imports it; `--json` and MCP serve other tools |
-| probaci | macOS, Linux and Windows programs, universal macOS | src/.goreleaser.yaml | src/.goreleaser.yaml | TestCrossWritesOneFolderPerOS | ported |
+| probaci | macOS, Linux and Windows programs, universal macOS | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
 | probaci | Linux armv6, armv7 and 386, Windows 386 | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
 | probaci | deb, rpm and apk files | src/.goreleaser.yaml | src/.goreleaser.yaml | TestTheReleaseBuildsWhatTargetsSays | ported |
 | probaci | SBOM and source archive | src/.goreleaser.yaml | src/.goreleaser.yaml | TestReleaseHasTheSourceAndSBOMs | ported |
-| probaci | cosign signature of the checksums | src/.goreleaser.yaml | docs/release.md | TestReleaseRunsOnAVersionTagOrOnRequest | dropped: the shared release workflow attests every file instead |
+| probaci | cosign signature of the checksums | src/.goreleaser.yaml | docs/release.md | TestReleaseRunsOnAVersionTagOrOnRequest | dropped: the shared release workflow attests every file instead, for a public repository. While this one is private, a release has `checksums.txt` only |
 | probaci | Shared release workflow, on a tag or on request | .github/workflows/release.yml | src/release_workflow_test.go | TestReleaseRunsOnAVersionTagOrOnRequest | ported |
-| probaci | Guards: build folder, no image, no `go install` | src/internal/release/layout_test.go | tools/buildlayout/layout.go | TestTheLayoutPasses | ported |
+| probaci | Guards: build folder, no image, no `go install` | src/internal/release/layout_test.go | tools/buildlayout/layout.go | TestEveryOtherShapeFails | ported: with TestGoReleaserPublishesNowhereElse and TestNoPageOffersGoInstall |
 | probaci | CI: tests, lint, govulncheck, secret scan, own run | .github/workflows/ci.yml | docs/architecture.md | `local-ci run --tier full` | ported: jobs of `.local-ci.yml` |
-| probaci | CI: gosec | .github/workflows/ci.yml | src/.golangci.yml | `golangci-lint run --enable-only gosec` | dropped: turning it on means editing a protected lint configuration and marking about a dozen lines as safe, which only a person may approve; those lines were read on 2026-12-23 and none is a defect |
+| probaci | CI: gosec | .github/workflows/ci.yml | src/.golangci.yml | `golangci-lint run --enable-only gosec` | dropped: turning it on means editing a protected lint configuration. It reports 307 lines, and about a dozen with probaci's exclusions, which only a person may mark as safe; those were read on 2026-12-23 and none is a defect |
 | probaci | CodeQL and Scorecard workflows | .github/workflows/codeql.yml | docs/trust.md | none | dropped: GitHub offers both for public repositories; local-ci is private |
 | probaci | Keepalive workflow for schedules | .github/workflows/keepalive.yml | docs/release.md | none | dropped: GitHub switches off idle schedules in public repositories only; local-ci is private |
 
@@ -170,23 +170,23 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 |---|---|---|---|---|---|
 | flowforge | `init [--force]` | src/flowforge/cli.py | cli/more.go | TestInitWritesEverythingOnce | ported |
 | flowforge | `.env.example` written by `init` | src/flowforge/templates/env.example | cli/more.go | TestInitWritesEverythingOnce | dropped: it listed `FLOWFORGE_*` settings, which local-ci does not read |
-| flowforge | `doctor`: daemon, rootless, disk space | src/flowforge/doctor.py | doctor/doctor.go | TestDoctorSaysWhoseRightsTheRuntimeHas | ported |
+| flowforge | `doctor`: daemon, rootless, disk space | src/flowforge/doctor.py | doctor/doctor.go | TestDoctorSaysWhoseRightsTheRuntimeHas | ported: it warns below 20 GB free and fails below 5 |
 | flowforge | `doctor --strict`: warnings fail | src/flowforge/doctor.py | cli/commands.go | TestDoctorStrictFailsOnAWarning | ported: exit 4 on any warning of local-ci's own `doctor` |
 | flowforge | A daemon with root rights is a warning | src/flowforge/doctor.py | doctor/doctor.go | TestDoctorSaysWhoseRightsTheRuntimeHas | dropped: `doctor` says it, without a warning; on macOS and Windows the daemon is inside its own VM |
 | flowforge | `run [PATHS...]` | src/flowforge/cli.py | cli/commands.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: a workflow is named by its jobs, `run --job 'gha:ci:*'`; a file is refused with that hint |
 | flowforge | Workflow files outside `.github/workflows` | src/flowforge/cli.py | ghimport/ghimport.go | TestImport | dropped: only a workflow a platform runs is imported (GitHub, Gitea, Forgejo) |
 | flowforge | `run --workflows GLOB`: one workflow file | src/flowforge/cli.py | plan/plan.go | TestOneWorkflowIsRunByTheNameOfItsJobs | ported: `run --job 'gha:ci:*'` |
 | flowforge | `run --max-concurrent`, `--timeout` | src/flowforge/cli.py | config/config.go | TestFlowForge | ported: `runner.parallel` and `runner.timeout` |
-| flowforge | `run --json`: one line per event | src/flowforge/executor.py | runner/events.go | TestEventsAreOneJSONLineEachAndTheReportStaysWhole | ported: `run --events`, on stderr, as the report is on stdout |
+| flowforge | `run --json`: one line per event | src/flowforge/executor.py | runner/events.go | TestEventsAreOneJSONLineEachAndTheReportStaysWhole | ported: `run --events`, on stderr, as the report is on stdout; `finish` has the exit code and the duration |
 | flowforge | `run --dry-run` | src/flowforge/cli.py | cli/commands.go | TestDryRunListsTheJobsAndRunsNothing | ported |
 | flowforge | `gc` | src/flowforge/cli.py | cli/prune.go | TestCleanLeavesOtherPeoplesAndRunningContainers | ported: `clean --containers` |
 | flowforge | `version`, `python -m flowforge` | src/flowforge/cli.py | version/version.go | TestVersionCommandAndFlagAgree | ported |
-| flowforge | Exit codes 0, 1, 2, 3, 130 | src/flowforge/cli.py | exitcode/exitcode.go | TestJSONAndExitCodes | ported: 0, 1, 2 or 3, 4 and 7 |
+| flowforge | Exit codes 0, 1, 2, 3, 130 | src/flowforge/cli.py | exitcode/exitcode.go | TestCancelStopsRun | ported: 0, 1, 2 or 3, 4 and 7, with TestJSONAndExitCodes and TestNoRuntimeIsEnvironmentError |
 | flowforge | Live progress and summary table | src/flowforge/ui.py | tui/tui.go | TestARealRun | ported |
 | flowforge | flowforge.toml, unknown keys refused | src/flowforge/config.py | migrate/migrate.go | TestFlowForge | ported: `config migrate` |
 | flowforge | Settings from `.env` and `FLOWFORGE_*` | src/flowforge/config.py | config/config.go | TestDefaultsAndProtectedCannotBeRemoved | dropped: a variable could relax a check without a trace |
 | flowforge | Profiles, `--network`, `--allow-network` | src/flowforge/config.py | config/config.go | TestFlowForgeWorkflowJobs | dropped: `network` on each job replaces them: none by default, the package registries for a workflow's jobs |
-| flowforge | gVisor and Kata (`--runtime`) | src/flowforge/runtime.py | docs/sandbox.md | none | dropped: by the owner on 2026-12-22 |
+| flowforge | gVisor and Kata (`--runtime`) | src/flowforge/runtime.py | docs/migration-parity.md | none | dropped: by the owner on 2026-12-22 |
 | flowforge | CPU and memory limits | src/flowforge/runtime.py | runner/executor.go | TestContainerArgsAreTheSandbox | ported: `runner.cpus` and `runner.memory`; the default is 4g, and was 2g |
 | flowforge | `pids_limit` | src/flowforge/config.py | runner/executor.go | TestFlowForge | ported: `runner.pids` |
 | flowforge | `state_dir`, `refresh_hz`, `vcs_type`, `workspace` | src/flowforge/config.py | migrate/migrate.go | TestNoSettingGoesWithoutAWord | dropped: runs are in `.local-ci/runs`, the view updates on events, the rest is detected |

@@ -24,12 +24,16 @@ func TestTheReleaseBuildsWhatTargetsSays(t *testing.T) {
 			IDs     []string
 			Formats []string
 		}
+		Universal []struct{ Replace bool } `yaml:"universal_binaries"`
 	}
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
 	}
 	if len(cfg.Builds) != 1 {
 		t.Fatalf("%d builds, want 1", len(cfg.Builds))
+	}
+	if len(cfg.Universal) != 1 || cfg.Universal[0].Replace {
+		t.Errorf("one universal macOS program beside the two others is wanted: %+v", cfg.Universal)
 	}
 	var built []string
 	b := cfg.Builds[0]

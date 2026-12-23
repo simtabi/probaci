@@ -64,7 +64,7 @@ jobs:
 			text[ev.Job] = append(text[ev.Job], ev.Text)
 		case runner.EventFinish:
 			finished++
-			if state[ev.Job] != "started" || ev.Done != finished || ev.Total != got[0].Total || ev.Status != job(res.Record, ev.Job).Status {
+			if state[ev.Job] != "started" || ev.Done != finished || ev.Total != got[0].Total || ev.Status != job(res.Record, ev.Job).Status || ev.ExitCode != job(res.Record, ev.Job).ExitCode || ev.DurationMS != job(res.Record, ev.Job).DurationMS {
 				t.Errorf("finish %+v in state %q", ev, state[ev.Job])
 			}
 			state[ev.Job] = "finished"
