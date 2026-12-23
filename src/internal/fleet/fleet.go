@@ -55,6 +55,7 @@ type Pool struct {
 	CPUs    int      `yaml:"cpus" json:"cpus"` // of each runner
 	Memory  string   `yaml:"memory" json:"memory"`
 	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
+	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
 }
 
 // Setup is the file.
@@ -69,6 +70,7 @@ var (
 	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
+	imageRe  = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 	// A name after env: is upper case, so a token pasted there does not fit.
 	envRe = regexp.MustCompile(`^env:[A-Z_][A-Z0-9_]{0,99}$`)
 	refRe = regexp.MustCompile(`^(keychain:[A-Za-z0-9._ -]{1,100}|op://[^\s]{1,300})$`)
@@ -201,6 +203,9 @@ func (p Pool) check() error {
 		return fmt.Errorf("%s: %d runners of %d processors do not fit in the %d of this computer", p.Name, p.Max, p.CPUs, runtime.NumCPU())
 	case !memoryRe.MatchString(p.Memory):
 		return fmt.Errorf("%s: memory %q is not a size like 8g", p.Name, p.Memory)
+	}
+	if p.Image != "" && (p.Backend != "container" || !imageRe.MatchString(p.Image)) {
+		return fmt.Errorf("%s: an image is for --backend container, and is named with its checksum: NAME@sha256:…", p.Name)
 	}
 	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
 		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)

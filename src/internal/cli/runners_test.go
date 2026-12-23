@@ -65,3 +65,30 @@ func TestRunnersFromTheCommandLine(t *testing.T) {
 		t.Errorf("%d %s", code, out)
 	}
 }
+
+func TestRunnersUpWithoutAPool(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	// Every program probaci looks for is one that ends well.
+	testutil.Write(t, dir, map[string]string{"bin/docker": "#!/bin/sh\n", "bin/docker.bat": "@exit /b 0\n"})
+	if err := os.Chmod(filepath.Join(dir, "bin", "docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, code := pbc(t, dir, "runners", "up"); code != 2 {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "logs", "postgres"); code != 2 {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "events", "--last", "0"); code != 2 {
+		t.Errorf("%d %s", code, out)
+	}
+	out, code := pbc(t, dir, "runners", "events", "--json")
+	if code != 0 || len(oneJSON(t, out)["events"].([]any)) != 0 {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "clean", "--dry-run", "--json"); code != 0 || oneJSON(t, out)["left"] != 0.0 {
+		t.Errorf("%d %s", code, out)
+	}
+}

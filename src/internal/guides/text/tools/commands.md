@@ -38,7 +38,10 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
-| `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--i-understand`, `--dry-run` |
+| `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--image`, `--i-understand`, `--dry-run` |
+| `runners up` | start runners when jobs wait, until Ctrl-C; `--pool`, `--once` |
+| `runners events`, `runners logs <runner>` | what `up` did (`--last`), and what a runner printed |
+| `runners clean` | remove what a killed `up` left; `--dry-run` |
 | `runners list [connection]` | every runner registered there, probaci's and others |
 | `runners check [path]` | jobs in `.github/workflows` that a fork could send to a runner of your own |
 | `runners snippet <pool>` | a workflow job that uses a pool and keeps forks away |

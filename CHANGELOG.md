@@ -15,11 +15,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The first release is 0.2.0. Version 0.1.0 of this Go module was an earlier tool of the same name, called
   probaci 0.1 here, and is retracted.
 
-### Added: your own runners, first part
+### Added: your own runners
 
+- `runners up` starts a runner in a container when a job waits for a pool, and removes it after that one job.
+  `--once` takes one job and ends; Ctrl-C waits for running jobs. A container gets no folder of the computer, no
+  runtime socket and no added rights. A supervisor that was killed is picked up by the next one. Pools of VMs, and
+  jobs directly on the computer, cannot be started yet.
+- `runners events` and `runners logs` show what happened; `runners clean` removes what a killed `up` left.
 - `runners connect`, `connections`, `disconnect`, `pool add`, `pool remove`, `pools` and `list` keep the GitHub
   repositories and organisations your own runners serve, and show the runners registered there. Only where a
-  token is gets kept. A public repository is refused. Starting runners is not possible yet.
+  token is gets kept. A public repository is refused.
 - `runners check` reports jobs that a fork's pull request could run on your computer, labels no pool has, and jobs
   without a time limit. `runners snippet` prints a job that passes it.
 

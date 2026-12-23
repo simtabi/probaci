@@ -18,12 +18,12 @@ func cmdRunners(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "runners", Short: "Your own runners for GitHub Actions: where they serve, their pools, and safe workflows",
 		Long: `runners keeps the places your own CI runners serve and the pools of runners for them,
-lists the runners registered there, and checks workflows for jobs a stranger could
-send to your computer. It does not start runners yet.
+starts them when jobs wait, and checks workflows for jobs a stranger could send to your
+computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersList(g), runnersCheck(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersUp(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersSnippet(g))
 	return c
 }
 
@@ -215,6 +215,7 @@ where vmpal is installed, else a container.`,
 	f.IntVar(&p.Max, "max", 1, "how many run at once")
 	f.IntVar(&p.CPUs, "cpus", 2, "processors for each")
 	f.StringVar(&p.Memory, "memory", "8g", "memory for each")
+	f.StringVar(&p.Image, "image", "", "container image with GitHub's runner, as NAME@sha256:… (default: GitHub's own)")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
 	f.BoolVar(&understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
 	f.BoolVar(&dry, "dry-run", false, "say what would be added")

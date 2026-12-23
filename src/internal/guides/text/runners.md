@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can keep the places your own GitHub Actions runners serve, list the runners there, and find workflows that would let a stranger run code on your computer. It does not start runners yet.
+probaci can run your GitHub Actions jobs on this computer: it starts a runner in a container when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ## Connect a repository
 
@@ -45,6 +45,36 @@ probaci runners pools
 
 All runners of a pool together cannot have more processors than the computer.
 
+## Start runners
+
+```bash
+probaci runners pool add fast --on widgets --backend container --max 2 --labels linux,arm64
+probaci runners up
+```
+
+`up` works in this terminal until Ctrl-C. Every 30 seconds it asks GitHub which jobs wait for the labels of a pool, and starts a container for each, up to `--max`. `--min` keeps some ready. A runner takes one job, then GitHub forgets it and probaci removes its container.
+
+- **Only containers work so far.** `up` refuses a pool with `vm` or `host`; choose another with `--pool`.
+- **An organisation needs `--min 1` or more**, because probaci counts waiting jobs only for a repository.
+- **`up --once`** starts one runner, waits until it has done a job, and ends.
+- **Ctrl-C** removes idle runners and waits for running jobs. A second Ctrl-C leaves those running, and the next `up` finds them.
+- **A job that takes longer than `--timeout`** is stopped. The time starts again when `up` does.
+- **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes.
+
+| To see or clear up | Command |
+|---|---|
+| what `up` did, and why | `probaci runners events` |
+| what one runner printed | `probaci runners logs <runner>` |
+| what a killed `up` left | `probaci runners clean --dry-run`, then without it |
+
+### What a job can reach
+
+The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
+
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work there.
+
+The image is GitHub's own, named with its checksum. GitHub stops accepting runners that are months old; `--image NAME@sha256:…` chooses a newer one before probaci does.
+
 ## Check your workflows
 
 ```bash
@@ -65,7 +95,7 @@ probaci knows the usual forms of the condition and reports any other, even one t
 
 ## Where it is kept
 
-In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner.
+In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. Events and the logs of ended runners are in `runners/`, beside probaci's own logs, with secrets it recognises replaced by `***`.
 
 ---
 
