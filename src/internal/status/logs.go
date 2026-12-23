@@ -150,19 +150,27 @@ func (c Client) FailedLogs(ctx context.Context, repo, sha string, run int64, lin
 			case status != http.StatusOK:
 				return nil, fmt.Errorf("GitHub answered %d for the log of job %d", status, j.ID)
 			default:
-				all := strings.Split(strings.TrimRight(clean(string(body)), "\n"), "\n")
-				if len(all) > lines {
-					all, rj.Truncated = all[len(all)-lines:], true
-				}
-				for _, l := range all {
-					rj.Log = append(rj.Log, stamp.ReplaceAllString(l, ""))
-				}
+				rj.Log, rj.Truncated = end(clean(string(body)), lines, stamp)
 			}
 			rr.Jobs = append(rr.Jobs, rj)
 		}
 		out.Failed = append(out.Failed, rr)
 	}
 	return out, nil
+}
+
+// end returns the last lines of a log, without the time stamp each begins with.
+func end(log string, lines int, stamp *regexp.Regexp) ([]string, bool) {
+	all := strings.Split(strings.TrimRight(log, "\n"), "\n")
+	long := len(all) > lines
+	if long {
+		all = all[len(all)-lines:]
+	}
+	out := []string{}
+	for _, l := range all {
+		out = append(out, stamp.ReplaceAllString(l, ""))
+	}
+	return out, long
 }
 
 func (c Client) get(ctx context.Context, repo, path string, into any) error {
@@ -187,9 +195,7 @@ func answered(status int, body []byte) error {
 	return fmt.Errorf("GitHub answered %d: %s", status, msg)
 }
 
-// fetch calls the API for one repository. Of an answer longer than limit it keeps
-// the end, which is where a log says what failed. Following GitHub's redirect to
-// its log storage, Go's client leaves the token behind.
+// fetch calls the API for one repository.
 func (c Client) fetch(ctx context.Context, method, repo, path string, body io.Reader, limit int) ([]byte, int, error) {
 	if !repoRe.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") {
 		return nil, 0, fmt.Errorf("%q is not a GitHub repository (owner/name)", repo)
@@ -205,7 +211,13 @@ func (c Client) fetch(ctx context.Context, method, repo, path string, body io.Re
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	hc := c.HTTP
+	return call(c.HTTP, req, limit)
+}
+
+// call sends req. Of an answer longer than limit it keeps the end, which is where a
+// log says what failed. Following a redirect to a log storage elsewhere, Go's client
+// leaves the token behind.
+func call(hc *http.Client, req *http.Request, limit int) ([]byte, int, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
