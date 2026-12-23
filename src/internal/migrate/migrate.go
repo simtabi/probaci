@@ -560,9 +560,7 @@ func (m *migration) flowforge() error {
 		if closed {
 			j.Network = "none"
 		}
-		if strings.Contains(j.Run, "FLOWFORGE_ARTIFACTS") {
-			j.Run = `export FLOWFORGE_ARTIFACTS="$LOCAL_CI_OUT"` + "\n" + j.Run
-		}
+		j.Run = `export FLOWFORGE_ARTIFACTS="$LOCAL_CI_OUT"` + "\n" + j.Run // for the scripts a step starts too
 	}
 	if !closed && network+allow != "" && slices.ContainsFunc(m.cfg.Jobs, func(j config.Job) bool { return imported(j) && j.Network != "open" }) {
 		m.note("network", "a workflow's job reaches the package registries only; set network: open on one that needs more")

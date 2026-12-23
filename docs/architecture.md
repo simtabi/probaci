@@ -48,10 +48,10 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 - Aliases and merge keys are written out first.
 - Each combination of a matrix, after `exclude` and `include`, becomes a job, up to 32. Combinations that do the same here are imported once. Those for macOS or Windows are left out when others run on Linux. Values keep their YAML type, so `false` is false in an `if:`.
 - Setup actions choose the image, with the version they name. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
-- Every job has `GITHUB_ACTIONS`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS`, `RUNNER_TEMP` and the files behind `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`.
+- Every job has `GITHUB_ACTIONS`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS`, `RUNNER_TEMP` and the files behind `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`. What a step, or a script it starts, writes to `GITHUB_ENV` and `GITHUB_PATH` reaches the steps after it. `RUNNER_OS` is `Linux` unless a step of a Windows or macOS job names it.
 - `needs` becomes `needs`. An `if:` that is false for a pull request leaves its step or job out. A workflow that others call is read as for a pull request.
 
-The jobs are a copy. When a workflow changes, `local-ci doctor` names the jobs that are new, gone or different; `local-ci detect --json` prints the new ones.
+The jobs are a copy. When a workflow changes, `local-ci doctor` names the jobs that are new or gone, and those whose steps, directory, image, platform, timeout, `env`, `needs`, service names or secrets differ; `local-ci detect --json` prints the new ones. It cannot tell a change in the workflow from one made to the job in `.local-ci.yml`, except for lines put before the steps, nor a new job from one left out on purpose, so such a project gets the warning each time and `doctor --strict` exits 4. The image of a service is not compared.
 
 Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, other `${{ }}` expressions, and macOS or Windows `runs-on`, which need a VM.
 

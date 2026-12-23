@@ -58,12 +58,13 @@ func Imported(name string) bool {
 }
 
 // Changed names what differs between the imported jobs of a configuration and what an
-// import makes of the workflows now: jobs that are new, gone, or have other steps. A
-// configuration without imported jobs left them out on purpose, so it gets nothing.
+// import makes of the workflows now: jobs that are new, gone, or have other steps or
+// settings. A configuration without imported jobs left them out on purpose, so it gets
+// nothing. Lines before the steps are a person's own.
 func (r *Result) Changed(jobs []config.Job) []string {
-	now, had := map[string]string{}, map[string]bool{}
+	now, had := map[string]config.Job{}, map[string]bool{}
 	for _, j := range r.Jobs {
-		now[j.Name] = j.Run
+		now[j.Name] = j
 	}
 	var out []string
 	for _, j := range jobs {
@@ -71,10 +72,12 @@ func (r *Result) Changed(jobs []config.Job) []string {
 			continue
 		}
 		had[j.Name] = true
-		if run, ok := now[j.Name]; !ok {
+		if to, ok := now[j.Name]; !ok {
 			out = append(out, j.Name+" (gone)")
-		} else if !strings.Contains(j.Run, strings.TrimSpace(run)) { // lines may have been added
+		} else if !strings.HasSuffix(strings.TrimSpace(j.Run), strings.TrimSpace(to.Run)) {
 			out = append(out, j.Name+" (other steps)")
+		} else if !sameSettings(j, to) {
+			out = append(out, j.Name+" (other settings)")
 		}
 	}
 	for _, j := range r.Jobs {
@@ -83,6 +86,13 @@ func (r *Result) Changed(jobs []config.Job) []string {
 		}
 	}
 	return out
+}
+
+// sameSettings compares what a workflow decides besides the steps. The tiers, the
+// network and the retries are local-ci's own.
+func sameSettings(a, b config.Job) bool {
+	return a.Dir == b.Dir && a.Image == b.Image && a.Platform == b.Platform && a.Timeout == b.Timeout && maps.Equal(a.Env, b.Env) &&
+		slices.Equal(a.Needs, b.Needs) && slices.Equal(a.Services, b.Services) && slices.Equal(a.Secrets, b.Secrets)
 }
 
 type workflow struct {

@@ -53,6 +53,7 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"GITHUB_ENV with several lines", "      - run: printf 'V<<END\\none=1\\ntwo\\nEND\\nW=3\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$V][$W]\"\n", "[one=1\ntwo][3]", ""},
 		{"the names GitHub gives the run", "      - run: echo \"$GITHUB_ACTIONS $GITHUB_JOB $GITHUB_WORKFLOW\"\n", "true t .github/workflows/ci.yml", ""},
 		{"a script reads the names too", "      - run: printf 'echo \"[$%s_ACTIONS][$%s_TEMP]\" >&2; echo x=1 >> \"$%s_OUTPUT\"' GITHUB RUNNER GITHUB > t.sh\n      - run: sh ./t.sh\n", "[true][/", ""},
+		{"a script writes GITHUB_ENV and GITHUB_PATH", "      - run: printf 'echo V=set >> \"$%s_ENV\"; echo /added >> \"$%s_PATH\"' GITHUB GITHUB > t.sh\n      - run: sh ./t.sh\n      - run: echo \"[$V][${PATH%%:*}]\"\n", "[set][/added]", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
@@ -76,10 +77,13 @@ func TestAChangedWorkflowIsNoticed(t *testing.T) {
 	had[0].Run = "export MINE=1\n" + had[0].Run
 	had = append(had, config.Job{Name: "lint", Run: "true"})
 	for name, c := range map[string]struct{ text, want string }{
-		"the same":    {one, ""},
-		"other steps": {strings.ReplaceAll(one, "echo a", "echo b"), "gha:ci:a (other steps)"},
-		"new job":     {one + "  b:\n    steps: [{run: 'false'}]\n", "gha:ci:b (new)"},
-		"renamed":     {strings.ReplaceAll(one, "  a:", "  c:"), "gha:ci:a (gone), gha:ci:c (new)"},
+		"the same":      {one, ""},
+		"other steps":   {strings.ReplaceAll(one, "echo a", "echo b"), "gha:ci:a (other steps)"},
+		"new job":       {one + "  b:\n    steps: [{run: 'false'}]\n", "gha:ci:b (new)"},
+		"other env":     {strings.ReplaceAll(one, "steps:", "env: {V: b}\n    steps:"), "gha:ci:a (other settings)"},
+		"other limit":   {strings.ReplaceAll(one, "steps:", "timeout-minutes: 7\n    steps:"), "gha:ci:a (other settings)"},
+		"one step more": {strings.ReplaceAll(one, "'echo a'}", "'echo a'}, {run: 'echo b'}"), "gha:ci:a (other steps)"},
+		"renamed":       {strings.ReplaceAll(one, "  a:", "  c:"), "gha:ci:a (gone), gha:ci:c (new)"},
 	} {
 		now := importFile(t, c.text)
 		if got := strings.Join(now.Changed(had), ", "); got != c.want {
@@ -88,6 +92,14 @@ func TestAChangedWorkflowIsNoticed(t *testing.T) {
 		if got := now.Changed(had[1:]); len(got) != 0 {
 			t.Errorf("%s: a configuration that left the workflow out: %q", name, got)
 		}
+	}
+}
+
+func TestAStepTakenOutOfAWorkflowIsNoticed(t *testing.T) {
+	const three = "on: push\njobs:\n  a:\n    steps: [{run: 'echo a'}, {run: 'echo b'}, {run: 'echo c'}]\n"
+	now := importFile(t, strings.ReplaceAll(three, ", {run: 'echo c'}", ""))
+	if got := strings.Join(now.Changed(importFile(t, three).Jobs), ", "); got != "gha:ci:a (other steps)" {
+		t.Error(got)
 	}
 }
 
