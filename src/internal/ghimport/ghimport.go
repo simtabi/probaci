@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -89,10 +90,22 @@ func (r *Result) Changed(jobs []config.Job) []string {
 }
 
 // sameSettings compares what a workflow decides besides the steps. The tiers, the
-// network and the retries are local-ci's own.
+// network and the retries are local-ci's own. So may a shorter timeout be, which config
+// migrate sets, and an image where the workflow names none that an import can use.
 func sameSettings(a, b config.Job) bool {
-	return a.Dir == b.Dir && a.Image == b.Image && a.Platform == b.Platform && a.Timeout == b.Timeout && maps.Equal(a.Env, b.Env) &&
+	return a.Dir == b.Dir && (a.Image == b.Image || b.Image == "base") && a.Platform == b.Platform && !longer(a.Timeout, b.Timeout) && maps.Equal(a.Env, b.Env) &&
 		slices.Equal(a.Needs, b.Needs) && slices.Equal(a.Services, b.Services) && slices.Equal(a.Secrets, b.Secrets)
+}
+
+// longer reports whether a job may take longer than the workflow lets it. Without a
+// timeout the limit is the configuration's.
+func longer(job, workflow string) bool {
+	most, err := time.ParseDuration(workflow)
+	if err != nil {
+		return job != workflow
+	}
+	d, err := time.ParseDuration(job)
+	return err != nil || d > most
 }
 
 type workflow struct {

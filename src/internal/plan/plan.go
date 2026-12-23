@@ -138,7 +138,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			it.Skip, it.Reason = true, "not selected by --job"
 		case req.OnlyFailed && passed[j.Name] && !alwaysRun[j.Builtin]:
 			it.Skip, it.Reason = true, passedIn+req.Last.ID
-		case req.ChangedOnly && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
+		case req.ChangedOnly && !failed[j.Name] && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
 			it.Skip, it.Reason = true, "not affected by changed files"
 		}
 		items = append(items, it)

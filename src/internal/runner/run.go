@@ -372,7 +372,9 @@ func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request,
 	if err != nil {
 		return req, nil, exitcode.New(exitcode.Usage, "%v", err)
 	}
-	if !req.AnyTier && !slices.ContainsFunc(cfg.Jobs, func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }) {
+	inTier := func(j config.Job) bool { return slices.Contains(j.Tiers, req.Tier) }
+	own := func(it plan.Item) bool { return !it.Skip && it.Job.Builtin == "" }
+	if !slices.ContainsFunc(cfg.Jobs, inTier) && !(req.AnyTier && slices.ContainsFunc(items, own)) {
 		return req, nil, exitcode.New(exitcode.ConfigError, "no job runs in tier %s, so it would pass without checking anything; add the tier to a job in %s", req.Tier, config.FileName)
 	}
 	return req, items, nil

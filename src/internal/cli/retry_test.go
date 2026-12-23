@@ -9,6 +9,21 @@ import (
 	"github.com/simtabi/local-ci/src/internal/testutil"
 )
 
+// A pre-commit run looks at changed files only. Committing one does not mend the job.
+func TestOnlyFailedRetriesAJobWhoseFileWasCommittedSince(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{".local-ci.yml": jobsHead + "  - {name: q, kind: custom, tiers: [pre-commit], paths: ['a/**'], run: 'false'}\n"})
+	testutil.Write(t, dir, map[string]string{"a/x": "1"})
+	if out, code := lci(t, dir, "run", "--tier", "pre-commit"); code != 1 {
+		t.Fatalf("%d %s", code, out)
+	}
+	testutil.Git(t, dir, "add", "-A")
+	testutil.Git(t, dir, "commit", "-q", "-m", "x")
+	if out, code := lci(t, dir, "run", "--only-failed"); code != 1 {
+		t.Errorf("the failed job was not tried again: %d %s", code, out)
+	}
+}
+
 // `run --only-failed` is what a failed run suggests next, so it must try that run's
 // jobs again, in whatever tier they are.
 func TestOnlyFailedRunsWhatTheLastRunRan(t *testing.T) {

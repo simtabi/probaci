@@ -23,11 +23,11 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | `--skip`, and a stage switched off for one run | src/internal/cli/root.go | plan/plan.go | `local-ci run --help` | dropped: one flag could hide a failing check; a job is removed in the reviewed configuration |
 | probaci | `--dry-run` | src/internal/cli/run.go | cli/commands.go | TestDryRunListsTheJobsAndRunsNothing | ported |
 | probaci | `--json` | src/internal/report/report.go | report/write.go | TestEveryAnswerWithJSONIsOneDocument | ported |
-| probaci | `--ci`, plain output, `-q` | src/internal/cli/root.go | cli/commands.go | TestEveryAnswerWithJSONIsOneDocument | ported: output is plain without a terminal; `--quiet` |
+| probaci | `--ci`, plain output, `-q` | src/internal/cli/root.go | cli/commands.go | TestJSONAndExitCodes | ported: output is plain without a terminal; `--quiet`, with TestARunSaysThatItTestsUncommittedChanges |
 | probaci | `-v` log level | src/internal/cli/root.go | runner/run.go | `local-ci failures` | dropped: it only set the level of probaci's own diagnostic log |
 | probaci | `-C`, `--chdir` | src/internal/cli/root.go | cli/commands.go | TestFind | ported: a path argument |
 | probaci | `--config FILE` | src/internal/cli/root.go | config/config.go | TestFind | dropped: another file would skip the reviewed one and its guardrails |
-| probaci | `--no-docker` | src/internal/cli/root.go | runner/run.go | TestNoRuntimeIsEnvironmentError | ported: `runner.isolation: host` in the configuration. It runs every job on this machine, where probaci skipped what needs a container; `config migrate` says so |
+| probaci | `--no-docker` | src/internal/cli/root.go | runner/run.go | TestOnlyFailedRunsWhatTheLastRunRan | ported: `runner.isolation: host` in the configuration. It runs every job on this machine, where probaci skipped what needs a container; `config migrate` says so |
 | probaci | `--backend auto, docker, rootless, podman` | src/internal/docker/broker.go | runner/executor.go | TestDoctorChecksTheConfiguredRuntime | ported: `runner.runtime`; a rootless daemon is reported by `doctor` |
 | probaci | `--pull missing, always, never` | src/internal/cli/root.go | runner/executor.go | TestImagesArePinned | dropped: probaci checked the value and never used it; an image pinned by digest is the same whenever it is pulled |
 | probaci | `--platform` for the workflow stages | src/internal/cli/root.go | plan/plan.go | TestOnlyFailedAndJob | ported: `--job` with the workflow's jobs |
@@ -65,7 +65,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | probaci | JSON Schema for editors | src/internal/config/manage.go | config/schema | TestPublishedSchemaMatchesEmbedded | ported: `local-ci schema config` prints it. The address in a generated file answers only once this repository is public |
 | probaci | System, user and project layers | src/internal/config/load.go | config/config.go | TestFind | dropped: one reviewed file decides what is checked |
 | probaci | `PROBACI_BACKEND`, `PROBACI_PULL`, `PROBACI_NO_DOCKER`, `PROBACI_VERIFY_IMAGES` | src/internal/config/load.go | config/config.go | TestDefaultsAndProtectedCannotBeRemoved | dropped: a variable could relax a check without a trace |
-| probaci | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestEachProjectHasItsOwnCache | ported: `LOCAL_CI_CONFIG_DIR`, which every test sets, and `LOCAL_CI_CACHE_DIR` |
+| probaci | `PROBACI_HOME`, `XDG_CONFIG_HOME` | src/internal/paths/paths.go | docs/configuration.md | TestTheCacheFolderCanBeNamed | ported: `LOCAL_CI_CACHE_DIR`, and `LOCAL_CI_CONFIG_DIR`, which every test sets |
 | probaci | `project.install_cmd`, `test_cmd`, `lint_cmd`, `audit_cmd` | src/internal/stage/util.go | migrate/migrate.go | TestProbaci | ported: `run` and `install` of a job |
 | probaci | `project.languages` | src/internal/config/config.go | detect/detect.go | TestDetectors | ported: detected |
 | probaci | `docker.resources` memory and cpus | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
@@ -118,7 +118,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 |---|---|---|---|---|---|
 | probaci | No capabilities, no new privileges, read-only root, `/tmp` in memory | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
 | probaci | Host user on Linux | src/internal/docker/broker.go | runner/executor.go | TestAJobIsNeverRoot | ported |
-| probaci | No network unless a tool needs it | src/internal/docker/broker.go | runner/run.go | TestContainerArgsAreTheSandbox | ported |
+| probaci | No network unless a tool needs it | src/internal/docker/broker.go | runner/run.go | TestAJobHasNoNetworkUnlessItAsksForOne | ported |
 | probaci | Labels for user and run | src/internal/docker/broker.go | runner/executor.go | TestContainerArgsAreTheSandbox | ported |
 | probaci | Images pinned by digest | src/internal/tool/digests.json | config/images.go | TestImagesArePinned | ported |
 | probaci | Script that refreshes digests | src/scripts/pin-digests.sh | src/scripts/refresh-digests.sh | TestRefreshDigests | ported |
@@ -190,7 +190,7 @@ Every feature of the two tools local-ci replaces, where it was, and where it is 
 | flowforge | CPU and memory limits | src/flowforge/runtime.py | runner/executor.go | TestContainerArgsAreTheSandbox | ported: `runner.cpus` and `runner.memory`; the default is 4g, and was 2g |
 | flowforge | `pids_limit` | src/flowforge/config.py | runner/executor.go | TestFlowForge | ported: `runner.pids` |
 | flowforge | `state_dir`, `refresh_hz`, `vcs_type`, `workspace` | src/flowforge/config.py | migrate/migrate.go | TestNoSettingGoesWithoutAWord | dropped: runs are in `.local-ci/runs`, the view updates on events, the rest is detected |
-| flowforge | Read-only root, no capabilities, no new privileges, default seccomp, init, non-root | src/flowforge/runtime.py | runner/executor.go | TestContainerRootIsReadOnly | ported |
+| flowforge | Read-only root, no capabilities, no new privileges, default seccomp, init, non-root | src/flowforge/runtime.py | runner/executor.go | TestContainerArgsAreTheSandbox | ported: with TestContainerRootIsReadOnly and TestAJobIsWhoeverStartedIt. Nothing turns the runtime's own seccomp profile off |
 | flowforge | AppArmor `docker-default` named in the hardened profile | src/flowforge/runtime.py | docs/sandbox.md | none | dropped: Docker applies that profile by itself where AppArmor is on |
 | flowforge | `/tmp` mounted without execute | src/flowforge/runtime.py | runner/executor.go | TestContainerArgsAreTheSandbox | dropped: compilers and test runners start programs from `/tmp` |
 | flowforge | Labels, unique names, clean-up after a signal | src/flowforge/runtime.py | runner/run.go | TestCancelStopsRun | ported |

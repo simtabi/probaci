@@ -373,7 +373,11 @@ func (c Container) Args(s Spec) []string {
 		// Built on this machine only; a pull would go looking for a registry.
 		args = append(args, "--pull", "never")
 	}
-	return append(args, s.Image, "sh", "-c", "mkdir -p \"$HOME\" && "+s.Script)
+	start := "mkdir -p \"$HOME\" && "
+	if s.Caches != "" {
+		start = "export PATH=\"$PATH:" + cacheEnv["GOPATH"] + "/bin\" && " + start // where go install puts a program
+	}
+	return append(args, s.Image, "sh", "-c", start+s.Script)
 }
 
 // bind mounts a host folder. -v splits at colons, so a path with one takes the

@@ -26,26 +26,33 @@ trap 'rm -rf "$RUNNER_TEMP"' EXIT
 export GITHUB_ENV="$RUNNER_TEMP/env" GITHUB_PATH="$RUNNER_TEMP/path" GITHUB_OUTPUT="$RUNNER_TEMP/output" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
 touch "$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"`
 
-const readFiles = `read_env() {
-  while IFS= read -r line; do
+// A name that no shell variable can have is said and left out.
+const readFiles = `set_env() {
+  case "$1" in
+    ''|[0-9]*|*[!A-Za-z0-9_]*) echo "local-ci: GITHUB_ENV: $1 cannot be set here" >&2 ;;
+    *) export "$1=$2" ;;
+  esac
+}
+read_env() {
+  while IFS= read -r line || [ -n "$line" ]; do
     name=${line%%<<*}
     case "$name" in
-      *=*) export "$line" ;;
+      *=*) set_env "${line%%=*}" "${line#*=}" ;;
       "$line") ;;
       *)
         end=${line#*<<} value=
-        while IFS= read -r line && [ "$line" != "$end" ]; do
+        while { IFS= read -r line || [ -n "$line" ]; } && [ "$line" != "$end" ]; do
           value="$value${value:+
 }$line"
         done
-        export "$name=$value"
+        set_env "$name" "$value"
         ;;
     esac
   done <"$GITHUB_ENV"
   : >"$GITHUB_ENV"
 }
 read_path() {
-  while IFS= read -r line; do PATH="$line:$PATH"; done <"$GITHUB_PATH"
+  while IFS= read -r line || [ -n "$line" ]; do PATH="$line:$PATH"; done <"$GITHUB_PATH"
   export PATH
   : >"$GITHUB_PATH"
 }`

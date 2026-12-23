@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +55,8 @@ func TestStepsBehaveAsOnGitHub(t *testing.T) {
 		{"the names GitHub gives the run", "      - run: echo \"$GITHUB_ACTIONS $GITHUB_JOB $GITHUB_WORKFLOW\"\n", "true t .github/workflows/ci.yml", ""},
 		{"a script reads the names too", "      - run: printf 'echo \"[$%s_ACTIONS][$%s_TEMP]\" >&2; echo x=1 >> \"$%s_OUTPUT\"' GITHUB RUNNER GITHUB > t.sh\n      - run: sh ./t.sh\n", "[true][/", ""},
 		{"a script writes GITHUB_ENV and GITHUB_PATH", "      - run: printf 'echo V=set >> \"$%s_ENV\"; echo /added >> \"$%s_PATH\"' GITHUB GITHUB > t.sh\n      - run: sh ./t.sh\n      - run: echo \"[$V][${PATH%%:*}]\"\n", "[set][/added]", ""},
+		{"no newline at the end", "      - run: printf Z=1 >> \"$GITHUB_ENV\"; printf /added >> \"$GITHUB_PATH\"\n      - run: echo \"[$Z][${PATH%%:*}]\"\n", "[1][/added]", ""},
+		{"a name no variable can have", "      - run: printf 'a-b=1\\nW=2\\n' >> \"$GITHUB_ENV\"\n      - run: echo \"[$W]\"\n", "[2]", ""},
 		{"GITHUB_PATH", "      - run: echo /added >> \"$GITHUB_PATH\"\n      - run: echo \"${PATH%%:*}\"\n", "/added", ""},
 		{"GITHUB_OUTPUT is a file", "      - run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo reached\n", "reached", ""},
 		{"the workspace is the checkout", "      - run: basename \"$GITHUB_WORKSPACE\"\n", "work", ""},
@@ -92,6 +95,20 @@ func TestAChangedWorkflowIsNoticed(t *testing.T) {
 		if got := now.Changed(had[1:]); len(got) != 0 {
 			t.Errorf("%s: a configuration that left the workflow out: %q", name, got)
 		}
+	}
+}
+
+// What config migrate and the advice of init change is not a change of the workflow.
+func TestAShorterTimeoutAndAnImageSetByHandAreNoChange(t *testing.T) {
+	now := importFile(t, "on: push\njobs:\n  a:\n    timeout-minutes: 30\n    container: {image: 'x:1', options: --cpus 1}\n    steps: [{run: 'echo a'}]\n")
+	mine := slices.Clone(now.Jobs)
+	mine[0].Timeout, mine[0].Image = "60s", "mine"
+	if got := now.Changed(mine); len(got) != 0 {
+		t.Error(got)
+	}
+	mine[0].Timeout = "31m"
+	if got := now.Changed(mine); len(got) != 1 {
+		t.Errorf("a workflow that allows less now: %q", got)
 	}
 }
 

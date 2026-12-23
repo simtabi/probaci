@@ -231,7 +231,7 @@ func prepare(in RunInput) (runner.Options, error) {
 			return runner.Options{}, exitcode.New(exitcode.Usage, "%v", err)
 		}
 	}
-	anyTier := in.Tier == ""
+	anyTier := in.Tier == "" && (len(in.Jobs) > 0 || in.OnlyFailed)
 	if anyTier && last != nil && len(in.Jobs) == 0 {
 		in.Tier = last.Tier
 	}
