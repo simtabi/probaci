@@ -350,8 +350,8 @@ with a report per project.`,
 			if err := folders(args); err != nil {
 				return err
 			}
-			if !c.Flags().Changed("tier") && len(in.Jobs) > 0 {
-				in.Tier = "" // the named jobs, whatever their tier
+			if !c.Flags().Changed("tier") && (len(in.Jobs) > 0 || in.OnlyFailed) {
+				in.Tier = "" // the named jobs, or those that failed, whatever their tier
 			}
 			if len(args) > 1 && dry {
 				all, code := app.PlanMany(args, in)

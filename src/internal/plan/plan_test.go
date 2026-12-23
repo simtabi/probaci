@@ -117,6 +117,17 @@ func TestANamedJobRunsWhateverItsTier(t *testing.T) {
 	}
 }
 
+// Leaving one of several out in silence would look as if it had passed.
+func TestEveryNamedJobMustBeInTheTierAskedFor(t *testing.T) {
+	_, err := plan.Select(cfg, plan.Request{Tier: "pre-push", Jobs: []string{"api:test", "e2e"}})
+	if err == nil || !strings.Contains(err.Error(), "--job e2e is in tier pre-push") {
+		t.Error(err)
+	}
+	if s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"*e*"}})); s["api:test"] || !s["e2e"] {
+		t.Errorf("a pattern means those of the tier: %v", s)
+	}
+}
+
 func TestAStarInJobStandsForAnyText(t *testing.T) {
 	s := skipped(mustSelect(t, plan.Request{Tier: "pre-push", Jobs: []string{"web:*"}}))
 	if s["web:test"] || !s["api:test"] || s["guardrails"] {

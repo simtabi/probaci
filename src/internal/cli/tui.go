@@ -37,7 +37,7 @@ It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
 			if err := folders(args); err != nil {
 				return err
 			}
-			if !c.Flags().Changed("tier") && len(in.Jobs) > 0 {
+			if !c.Flags().Changed("tier") && (len(in.Jobs) > 0 || in.OnlyFailed) {
 				in.Tier = ""
 			}
 			p := printer(g)

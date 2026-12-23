@@ -16,7 +16,7 @@ import (
 // request can change what a job does or relax a guardrail.
 type Request struct {
 	Tier        string
-	AnyTier     bool     // the jobs named in Jobs run whatever their tier
+	AnyTier     bool     // the jobs named in Jobs, or those that failed in Last, run whatever their tier
 	Jobs        []string // --job, repeatable
 	ChangedOnly bool
 	OnlyFailed  bool
@@ -75,7 +75,10 @@ func withEgress(cfg *config.Config, jobs []config.Job) []config.Job {
 	return append(append([]config.Job{}, jobs...), config.Job{Name: name, Kind: "guardrail", Builtin: "egress"})
 }
 
-const passedIn = "passed in run "
+const (
+	passedIn = "passed in run "
+	heldBack = "it needs " // begins what a run says of a job whose need did not pass
+)
 
 // named returns the job names --job asks for. A * stands for any text, so one
 // workflow's jobs are gha:ci:*. A pattern without a job stays as it is, unknown.
@@ -103,7 +106,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	default:
 		return nil, fmt.Errorf("unknown tier %q (pre-commit, pre-push, full)", req.Tier)
 	}
-	passed := map[string]bool{}
+	passed, failed := map[string]bool{}, map[string]bool{}
 	if req.OnlyFailed {
 		if req.Last == nil {
 			return nil, fmt.Errorf("--only-failed needs a previous run in this worktree")
@@ -113,20 +116,21 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			if j.Status == report.StatusPass || j.Status == report.StatusFlaky || j.Status == report.StatusSkipped && strings.HasPrefix(j.Reason, passedIn) {
 				passed[j.Name] = true
 			}
+			failed[j.Name] = !passed[j.Name] && (j.Status != report.StatusSkipped || strings.HasPrefix(j.Reason, heldBack))
 		}
 	}
 	var items []Item
-	found, chosen := map[string]bool{}, false
+	found, chosen := map[string]bool{}, map[string]bool{}
 	jobs := withEgress(cfg, withGuardrails(cfg.Jobs))
 	wanted := named(jobs, req.Jobs)
 	for _, j := range jobs {
 		it := Item{Job: j}
 		named := wanted[j.Name]
-		inTier := req.AnyTier && named || contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
+		inTier := req.AnyTier && (named || len(wanted) == 0 && failed[j.Name]) || contains(j.Tiers, req.Tier) || j.Builtin == "guardrails" || j.Builtin == "egress" || len(j.Tiers) == 0 // the added checks run in every tier
 		found[j.Name] = found[j.Name] || len(wanted) == 0 || named
-		chosen = chosen || named && inTier
+		chosen[j.Name] = chosen[j.Name] || named && inTier
 		switch {
-		case !inTier && req.AnyTier:
+		case !inTier && req.AnyTier && len(wanted) > 0:
 			it.Skip, it.Reason = true, "not selected by --job"
 		case !inTier:
 			it.Skip, it.Reason = true, "not in tier "+req.Tier
@@ -149,8 +153,14 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			return nil, fmt.Errorf("unknown job %q; jobs: %s", n, strings.Join(names, ", "))
 		}
 	}
-	if len(wanted) > 0 && !chosen { // a run of nothing would pass
-		return nil, fmt.Errorf("no job named by --job is in tier %s; leave the tier out to run it whatever its tier", req.Tier)
+	for _, asked := range req.Jobs { // one left out in silence would look like one that passed
+		some := false
+		for n := range named(jobs, []string{asked}) {
+			some = some || chosen[n]
+		}
+		if !some {
+			return nil, fmt.Errorf("no job named by --job %s is in tier %s; leave the tier out to run it whatever its tier", asked, req.Tier)
+		}
 	}
 	return items, nil
 }

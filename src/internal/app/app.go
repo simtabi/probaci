@@ -81,7 +81,7 @@ func Propose(det *DetectOutput) *config.Config {
 // guardrails, thresholds or spending: those live only in the protected config.
 type RunInput struct {
 	Path           string   `json:"path,omitempty" jsonschema:"project directory; defaults to the current directory"`
-	Tier           string   `json:"tier" jsonschema:"pre-commit, pre-push or full; without it, pre-push, or the jobs named in jobs whatever their tier"`
+	Tier           string   `json:"tier,omitempty" jsonschema:"pre-commit, pre-push or full; without it, pre-push, or the jobs named in jobs whatever their tier, or with only_failed the tier of the last run and whatever failed in it"`
 	Jobs           []string `json:"jobs,omitempty" jsonschema:"run only these jobs (guardrails still run)"`
 	ChangedOnly    bool     `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
 	OnlyFailed     bool     `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
@@ -225,18 +225,20 @@ func prepare(in RunInput) (runner.Options, error) {
 			return runner.Options{}, err
 		}
 	}
-	anyTier := in.Tier == "" && len(in.Jobs) > 0
-	in.Tier = cmp.Or(in.Tier, "pre-push")
-	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed}
-	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
-		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
-	}
+	var last *report.Record
 	if in.OnlyFailed {
-		last, err := LastRecord(root, "")
-		if err != nil {
+		if last, err = LastRecord(root, ""); err != nil {
 			return runner.Options{}, exitcode.New(exitcode.Usage, "%v", err)
 		}
-		req.Last = last
+	}
+	anyTier := in.Tier == ""
+	if anyTier && last != nil && len(in.Jobs) == 0 {
+		in.Tier = last.Tier
+	}
+	in.Tier = cmp.Or(in.Tier, "pre-push")
+	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed, Last: last}
+	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
+		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
 	}
 	return runner.Options{Root: root, Config: cfg, Request: req, Staged: in.Staged, Committed: in.Committed, MaxReportBytes: in.MaxReportBytes}, nil
 }
