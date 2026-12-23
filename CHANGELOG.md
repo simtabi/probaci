@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added: your own runners, first part
+
+- `runners connect`, `connections`, `disconnect`, `pool add`, `pool remove`, `pools` and `list` keep the GitHub
+  repositories and organisations your own runners serve, and show the runners registered there. Only where a
+  token is gets kept. A public repository is refused. Starting runners is not possible yet.
+- `runners check` reports jobs that a fork's pull request could run on your computer, labels no pool has, and jobs
+  without a time limit. `runners snippet` prints a job that passes it.
+
 ### Added: the features first left out of the port
 
 - **Settings of your own.** `config init`, `edit`, `reset` and `restore` keep a file for this machine: container

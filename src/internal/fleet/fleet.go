@@ -1,0 +1,296 @@
+// Package fleet keeps this person's own CI runners: the places that hand out jobs, and
+// the pools of runners for them. The code calls it fleet because package runner is
+// local-ci's job engine; people see the word runners.
+//
+// It is kept per person and never read from a project: cloning a repository must not
+// be able to start a runner.
+package fleet
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/secrets"
+	"github.com/simtabi/local-ci/src/internal/status"
+	"github.com/simtabi/local-ci/src/internal/store"
+)
+
+// Connection is one place that hands out jobs.
+type Connection struct {
+	Name     string `yaml:"name" json:"name"`
+	Platform string `yaml:"platform" json:"platform"`
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"` // OWNER/NAME
+	Org      string `yaml:"org,omitempty" json:"org,omitempty"`
+	API      string `yaml:"api,omitempty" json:"api,omitempty"` // of a server of one's own
+	Token    string `yaml:"token" json:"token_from"`            // where the token is, never the token
+}
+
+// Place is the repository or organisation.
+func (c Connection) Place() string { return c.Repo + c.Org }
+
+// Pool is a number of equal runners for one connection.
+type Pool struct {
+	Name    string   `yaml:"name" json:"name"`
+	On      string   `yaml:"on" json:"on"`
+	Backend string   `yaml:"backend" json:"backend"` // vm | container | host
+	Labels  []string `yaml:"labels" json:"labels"`
+	Min     int      `yaml:"min" json:"min"`
+	Max     int      `yaml:"max" json:"max"`
+	CPUs    int      `yaml:"cpus" json:"cpus"` // of each runner
+	Memory  string   `yaml:"memory" json:"memory"`
+	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
+}
+
+// Setup is the file.
+type Setup struct {
+	Connections []Connection `yaml:"connections,omitempty" json:"connections"`
+	Pools       []Pool       `yaml:"pools,omitempty" json:"pools"`
+}
+
+var (
+	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	repoRe   = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
+	// A name after env: is upper case, so a token pasted there does not fit.
+	envRe = regexp.MustCompile(`^env:[A-Z_][A-Z0-9_]{0,99}$`)
+	refRe = regexp.MustCompile(`^(keychain:[A-Za-z0-9._ -]{1,100}|op://[^\s]{1,300})$`)
+)
+
+// File is where the setup is kept.
+func File() (string, error) {
+	dir := report.KeyDir()
+	if dir == "" {
+		return "", exitcode.New(exitcode.Environment, "this user has no configuration folder; set LOCAL_CI_CONFIG_DIR")
+	}
+	return filepath.Join(dir, "runners.yml"), nil
+}
+
+// Load reads the setup. No file is an empty one.
+func Load() (*Setup, error) {
+	file, err := File()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return &Setup{}, nil
+	}
+	if err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%v", err)
+	}
+	var s Setup
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&s); err != nil && !errors.Is(err, io.EOF) {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
+	}
+	if err := s.check(); err != nil {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
+	}
+	return &s, nil
+}
+
+// Update changes the setup while no other local-ci can, and keeps it only if change
+// succeeds and the result is right.
+func Update(ctx context.Context, change func(*Setup) error) error {
+	file, err := File()
+	if err != nil {
+		return err
+	}
+	lock, err := store.AcquireFile(ctx, file+".lock", 10*time.Second)
+	if err != nil {
+		return exitcode.New(exitcode.Environment, "%v", err)
+	}
+	defer lock.Release()
+	s, err := Load()
+	if err != nil {
+		return err
+	}
+	if err := change(s); err != nil {
+		return exitcode.New(exitcode.Usage, "%v", err)
+	}
+	if err := s.check(); err != nil {
+		return exitcode.New(exitcode.Usage, "%v", err)
+	}
+	raw, err := yaml.Marshal(s)
+	if err != nil {
+		return err
+	}
+	// The temporary file it renames is made with mode 0600.
+	return store.WriteFileAtomic(file, append([]byte("# Written by local-ci runners. It says where tokens are, and holds none.\n"), raw...))
+}
+
+func (s *Setup) check() error {
+	seen := map[string]bool{}
+	for _, c := range s.Connections {
+		if err := c.check(); err != nil {
+			return err
+		}
+		if seen[c.Name] {
+			return fmt.Errorf("two connections are called %s", c.Name)
+		}
+		seen[c.Name] = true
+	}
+	pools := map[string]bool{}
+	for _, p := range s.Pools {
+		if err := p.check(); err != nil {
+			return err
+		}
+		if !seen[p.On] {
+			return fmt.Errorf("pool %s is on %q, which is not a connection", p.Name, p.On)
+		}
+		if pools[p.Name] {
+			return fmt.Errorf("two pools are called %s", p.Name)
+		}
+		pools[p.Name] = true
+	}
+	return nil
+}
+
+func (c Connection) check() error {
+	switch {
+	case !nameRe.MatchString(c.Name):
+		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", c.Name)
+	case c.Platform != "github":
+		return fmt.Errorf("%s: platform %q is not one local-ci can use yet; github is", c.Name, c.Platform)
+	case (c.Repo == "") == (c.Org == ""):
+		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
+	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
+		return fmt.Errorf("%q is not a repository (OWNER/NAME)", c.Repo)
+	case c.Org != "" && !orgRe.MatchString(c.Org):
+		return fmt.Errorf("%q is not the name of an organisation", c.Org)
+	case c.Token != "gh" && !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		// It may be the token itself, so it is not repeated.
+		return fmt.Errorf("%s: that does not say where the token is; use gh, env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	}
+	if c.API != "" {
+		if u, err := url.Parse(c.API); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("%s: the API address must be like https://HOST/api/v3", c.Name)
+		}
+	}
+	return nil
+}
+
+func (p Pool) check() error {
+	switch {
+	case !nameRe.MatchString(p.Name):
+		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", p.Name)
+	case !slices.Contains([]string{"vm", "container", "host"}, p.Backend):
+		return fmt.Errorf("%s: jobs can run in vm, container or host, not %q", p.Name, p.Backend)
+	case p.Max < 1 || p.Min < 0 || p.Min > p.Max:
+		return fmt.Errorf("%s: from %d to %d runners is not possible; the most is at least 1 and the least is not above it", p.Name, p.Min, p.Max)
+	case p.CPUs < 1 || p.Max > runtime.NumCPU()/p.CPUs:
+		return fmt.Errorf("%s: %d runners of %d processors do not fit in the %d of this computer", p.Name, p.Max, p.CPUs, runtime.NumCPU())
+	case !memoryRe.MatchString(p.Memory):
+		return fmt.Errorf("%s: memory %q is not a size like 8g", p.Name, p.Memory)
+	}
+	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
+		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)
+	}
+	for _, l := range p.Labels {
+		if !labelRe.MatchString(l) {
+			return fmt.Errorf("%s: %q cannot be a label: letters, digits, dots, dashes and underscores", p.Name, l)
+		}
+		if hostedRe.MatchString(l) {
+			return fmt.Errorf("%s: %q is a label of GitHub's own runners, so jobs meant for those would come here", p.Name, l)
+		}
+	}
+	return nil
+}
+
+// Connection finds one by name.
+func (s *Setup) Connection(name string) (Connection, bool) {
+	i := slices.IndexFunc(s.Connections, func(c Connection) bool { return c.Name == name })
+	if i < 0 {
+		return Connection{}, false
+	}
+	return s.Connections[i], true
+}
+
+// Connect adds a connection.
+func (s *Setup) Connect(c Connection) error {
+	s.Connections = append(s.Connections, c)
+	return s.check()
+}
+
+// Disconnect removes a connection that has no pool.
+func (s *Setup) Disconnect(name string) error {
+	if _, ok := s.Connection(name); !ok {
+		return fmt.Errorf("there is no connection %q", name)
+	}
+	for _, p := range s.Pools {
+		if p.On == name {
+			return fmt.Errorf("pool %s uses %s; remove the pool first", p.Name, name)
+		}
+	}
+	s.Connections = slices.DeleteFunc(s.Connections, func(c Connection) bool { return c.Name == name })
+	return nil
+}
+
+// AddPool adds a pool, with GitHub's own label for a runner that is not theirs.
+func (s *Setup) AddPool(p Pool) error {
+	if !slices.Contains(p.Labels, "self-hosted") {
+		p.Labels = append([]string{"self-hosted"}, p.Labels...)
+	}
+	if p.Memory == "" {
+		p.Memory = "8g"
+	}
+	if p.Timeout == "" {
+		p.Timeout = "3h"
+	}
+	s.Pools = append(s.Pools, p)
+	return s.check()
+}
+
+// RemovePool removes a pool.
+func (s *Setup) RemovePool(name string) error {
+	n := len(s.Pools)
+	if s.Pools = slices.DeleteFunc(s.Pools, func(p Pool) bool { return p.Name == name }); len(s.Pools) == n {
+		return fmt.Errorf("there is no pool %q", name)
+	}
+	return nil
+}
+
+// Secret reads the connection's token from where it is kept.
+func (c Connection) Secret() (string, error) {
+	var token string
+	var err error
+	if c.Token == "gh" {
+		token, err = status.Token(c.API)
+	} else {
+		def := config.Secret{From: "1password", Ref: c.Token}
+		if name, ok := strings.CutPrefix(c.Token, "env:"); ok {
+			def = config.Secret{From: "env", Ref: name}
+		} else if name, ok := strings.CutPrefix(c.Token, "keychain:"); ok {
+			def = config.Secret{From: "keychain", Ref: name}
+		}
+		var got map[string]string
+		got, err = (&secrets.Resolver{Defs: map[string]config.Secret{c.Name: def}}).Resolve([]string{c.Name})
+		token = got[c.Name]
+	}
+	if err == nil && token == "" {
+		err = fmt.Errorf("the token of %s is empty", c.Name)
+	}
+	if err != nil {
+		return "", exitcode.New(exitcode.Environment, "%v", err)
+	}
+	return token, nil
+}

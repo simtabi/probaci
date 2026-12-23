@@ -161,7 +161,7 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
 		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdVersion(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
-		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g),
+		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g), cmdRunners(g),
 	)
 	for _, c := range root.Commands() {
 		refuseUnknown(c)

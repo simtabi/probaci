@@ -1,6 +1,6 @@
 # Commands and exit codes
 
-Twenty-five commands, each with `--help`, examples and `--json`.
+Twenty-six commands, each with `--help`, examples and `--json`.
 
 | Command | Does |
 |---|---|
@@ -37,6 +37,11 @@ Twenty-five commands, each with `--help`, examples and `--json`.
 | `config migrate [file]` | `.local-ci.yml` from a `probaci.json`, `ci-local.config.json` or `flowforge.toml`; lists every setting it could not carry over or carried over with a difference. It reads that one file: settings in your home folder or in `PROBACI_*` and `FLOWFORGE_*` variables are not looked at; `--force` |
 | `licenses` | the licences of the Go modules, Go itself and the web assets inside the binary |
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
+| `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
+| `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--i-understand`, `--dry-run` |
+| `runners list [connection]` | every runner registered there, local-ci's and others |
+| `runners check [path]` | jobs in `.github/workflows` that a fork could send to a runner of your own |
+| `runners snippet <pool>` | a workflow job that uses a pool and keeps forks away |
 | `remote workflow\|protection\|cost` | trimmed workflow, branch ruleset, cost estimate |
 | `remote logs` | the end of each failed job's log for HEAD, masked, and how many runs have not finished, on GitHub or GitLab, whichever `origin` is on; `--run`, `--lines`, `--api-url` (`https://HOST/api/v3` for GitHub Enterprise, `https://HOST/api/v4` for a GitLab server). GitLab needs `GITLAB_TOKEN` with the `read_api` scope, and gives a job's stage as its failed step |
 

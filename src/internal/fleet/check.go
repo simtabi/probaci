@@ -1,0 +1,283 @@
+package fleet
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/simtabi/local-ci/src/internal/exitcode"
+)
+
+// Finding is one thing about a job that uses a runner of one's own.
+type Finding struct {
+	File    string `json:"file"`
+	Line    int    `json:"line"`
+	Job     string `json:"job"`
+	Kind    string `json:"kind"` // fork | labels | timeout
+	Problem bool   `json:"problem"`
+	Text    string `json:"text"`
+}
+
+// Report is what CheckWorkflows saw.
+type Report struct {
+	Files    int       `json:"files"`
+	Jobs     int       `json:"jobs"` // that can reach a runner of one's own
+	Findings []Finding `json:"findings"`
+}
+
+// Guard keeps a job that others could start with a fork's pull request off the runner.
+const Guard = "github.event_name != 'pull_request' || " + sameRepo
+
+const (
+	sameRepo = "github.event.pull_request.head.repo.full_name == github.repository"
+	notFork  = "github.event.pull_request.head.repo.fork == false"
+	notPull  = "github.event_name != 'pull_request'"
+)
+
+type workflow struct {
+	On   yaml.Node            `yaml:"on"`
+	Jobs map[string]yaml.Node `yaml:"jobs"`
+}
+
+type job struct {
+	If       string    `yaml:"if"`
+	RunsOn   yaml.Node `yaml:"runs-on"`
+	Timeout  any       `yaml:"timeout-minutes"`
+	Strategy yaml.Node `yaml:"strategy"`
+}
+
+// CheckWorkflows reads the workflows of the project at root and reports the jobs that a
+// fork could send to a runner of one's own, that no pool would take, or that have no
+// time limit.
+func CheckWorkflows(root string, pools []Pool) (*Report, error) {
+	out := &Report{Findings: []Finding{}}
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		files, _ := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				return nil, exitcode.New(exitcode.Environment, "%v", err)
+			}
+			var w workflow
+			if err := yaml.Unmarshal(raw, &w); err != nil {
+				return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
+			}
+			out.Files++
+			name := filepath.ToSlash(filepath.Join(".github", "workflows", filepath.Base(file)))
+			if err := out.read(name, w, pools); err != nil {
+				return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
+			}
+		}
+	}
+	if out.Files == 0 {
+		return nil, exitcode.New(exitcode.Usage, "%s has no workflows in .github/workflows", root)
+	}
+	return out, nil
+}
+
+func (r *Report) read(file string, w workflow, pools []Pool) error {
+	events := words(&w.On)
+	ids := make([]string, 0, len(w.Jobs))
+	for id := range w.Jobs {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		node := w.Jobs[id]
+		var j job
+		if err := node.Decode(&j); err != nil {
+			return fmt.Errorf("job %s: %w", id, err)
+		}
+		labels, own := ownRunner(j)
+		if !own {
+			continue
+		}
+		r.Jobs++
+		add := func(kind string, problem bool, text string) {
+			r.Findings = append(r.Findings, Finding{File: file, Line: node.Line, Job: id, Kind: kind, Problem: problem, Text: text})
+		}
+		if !guarded(j.If, events) {
+			add("fork", true, "a pull request from a fork could run its code on this runner; add the condition that `local-ci runners snippet` prints")
+		}
+		if len(labels) > 0 && len(pools) > 0 && !slices.ContainsFunc(pools, func(p Pool) bool { return p.takes(labels) }) {
+			add("labels", true, "no pool has all of its labels ("+strings.Join(labels, ", ")+"), so it would wait")
+		}
+		if j.Timeout == nil {
+			add("timeout", false, "it has no timeout-minutes, so it can hold a runner for 6 hours")
+		}
+	}
+	return nil
+}
+
+func (p Pool) takes(labels []string) bool {
+	for _, l := range labels {
+		if !slices.ContainsFunc(p.Labels, func(have string) bool { return strings.EqualFold(have, l) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// hostedRe is how the labels of GitHub's own runners begin.
+var hostedRe = regexp.MustCompile(`(?i)^(ubuntu|windows|macos)-`)
+
+var matrixRe = regexp.MustCompile(`matrix\.([A-Za-z0-9_-]+)`)
+
+// ownRunner says whether a job can reach a runner of one's own, and the labels it asks
+// for where the file states them all. A runner that the file does not name is taken for
+// one, and so is a label that is not one of GitHub's.
+func ownRunner(j job) (labels []string, own bool) {
+	if j.RunsOn.Kind == yaml.MappingNode {
+		return nil, true // a runner group
+	}
+	stated := true
+	for _, a := range words(&j.RunsOn) {
+		if !strings.Contains(a, "${{") {
+			labels = append(labels, a)
+			own = own || !hostedRe.MatchString(a)
+			continue
+		}
+		stated = false
+		key := matrixRe.FindStringSubmatch(a)
+		if key == nil {
+			own = true
+			continue
+		}
+		values := under(&j.Strategy, key[1])
+		own = own || len(values) == 0 || slices.ContainsFunc(values, func(v string) bool { return !hostedRe.MatchString(v) })
+	}
+	if !stated {
+		labels = nil
+	}
+	return labels, own
+}
+
+// under is every scalar that n has below the key, at any depth.
+func under(n *yaml.Node, key string) []string {
+	var out []string
+	if n.Kind == yaml.AliasNode {
+		return under(n.Alias, key)
+	}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].Value == key {
+			out = append(out, words(c)...)
+			continue
+		}
+		out = append(out, under(c, key)...)
+	}
+	return out
+}
+
+// words is every scalar and key in n.
+func words(n *yaml.Node) []string {
+	if n.Kind == yaml.ScalarNode {
+		return []string{n.Value}
+	}
+	if n.Kind == yaml.AliasNode {
+		return words(n.Alias)
+	}
+	var out []string
+	for _, c := range n.Content {
+		out = append(out, words(c)...)
+	}
+	return out
+}
+
+// guarded says whether cond surely keeps a fork's pull request away. It knows a few
+// forms, and calls anything else unguarded. A workflow that others call is taken for one
+// that a pull request starts.
+func guarded(cond string, events []string) bool {
+	pull, other := false, false
+	for _, e := range events {
+		pull = pull || e == "pull_request" || e == "workflow_call"
+		other = other || strings.HasPrefix(e, "pull_request_")
+	}
+	if !pull && !other {
+		return true
+	}
+	known := []string{sameRepo, notFork}
+	if !other {
+		// pull_request_target and pull_request_review have names of their own, so this
+		// would let them in.
+		for _, g := range []string{sameRepo, notFork} {
+			known = append(known, notPull+" || "+g, g+" || "+notPull)
+		}
+	}
+	cond = strings.TrimSpace(cond)
+	if inner, ok := strings.CutPrefix(cond, "${{"); ok {
+		cond = strings.TrimSuffix(inner, "}}")
+	}
+	if strings.Contains(cond, "${{") || strings.Contains(cond, "}}") {
+		return false // text around an expression, which GitHub always takes for true
+	}
+	cond = bare(strings.Join(strings.Fields(cond), " "))
+	if slices.Contains(known, cond) {
+		return true
+	}
+	if len(split(cond, "||")) > 1 {
+		return false
+	}
+	return slices.ContainsFunc(split(cond, "&&"), func(part string) bool { return slices.Contains(known, bare(part)) })
+}
+
+// split cuts at op outside brackets and quotes.
+func split(s, op string) []string {
+	var out []string
+	depth, quoted, from := 0, false, 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\'':
+			quoted = !quoted
+		case quoted:
+		case s[i] == '(':
+			depth++
+		case s[i] == ')':
+			depth--
+		case depth == 0 && strings.HasPrefix(s[i:], op):
+			out = append(out, strings.TrimSpace(s[from:i]))
+			i += len(op) - 1
+			from = i + 1
+		}
+	}
+	return append(out, strings.TrimSpace(s[from:]))
+}
+
+// bare takes away brackets around the whole of s.
+func bare(s string) string {
+	for s = strings.TrimSpace(s); strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")"); s = strings.TrimSpace(s[1 : len(s)-1]) {
+		depth := 0
+		for i := 0; i < len(s)-1; i++ {
+			switch s[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				return s // the first bracket closes before the end
+			}
+		}
+	}
+	return s
+}
+
+// Snippet is a job that uses the pool.
+func Snippet(p Pool) string {
+	limit, _ := time.ParseDuration(p.Timeout) // checked when the pool was read
+	return fmt.Sprintf(`jobs:
+  test:
+    if: %s
+    runs-on: [%s]
+    timeout-minutes: %d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+`, Guard, strings.Join(p.Labels, ", "), int(limit.Minutes()))
+}
