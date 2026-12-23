@@ -26,6 +26,11 @@ func TestReleaseHasTheSourceAndSBOMs(t *testing.T) {
 		SBOMs []struct {
 			Artifacts string `yaml:"artifacts"`
 		} `yaml:"sboms"`
+		Signs []struct {
+			Cmd       string   `yaml:"cmd"`
+			Artifacts string   `yaml:"artifacts"`
+			Args      []string `yaml:"args"`
+		} `yaml:"signs"`
 	}
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
@@ -35,6 +40,9 @@ func TestReleaseHasTheSourceAndSBOMs(t *testing.T) {
 	}
 	if len(cfg.SBOMs) != 1 || cfg.SBOMs[0].Artifacts != "archive" {
 		t.Errorf("sboms %+v: want one for each archive", cfg.SBOMs)
+	}
+	if len(cfg.Signs) != 1 || cfg.Signs[0].Cmd != "cosign" || cfg.Signs[0].Artifacts != "checksum" || !strings.Contains(strings.Join(cfg.Signs[0].Args, " "), "--bundle=") {
+		t.Errorf("signs %+v: want the checksums signed", cfg.Signs)
 	}
 }
 

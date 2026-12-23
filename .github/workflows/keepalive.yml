@@ -1,0 +1,32 @@
+name: Keepalive
+
+# GitHub turns off a public repository's schedules after 60 days without a push. This
+# turns them on again each week, once the repository variable PUBLIC_CHECKS is "true".
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  keepalive:
+    if: vars.PUBLIC_CHECKS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # A workflow that a person turned off is "disabled_manually", and stays off.
+      - name: Turn the scheduled workflows on again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in ci codeql scorecard keepalive; do
+            state=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${file}.yml" --jq .state)
+            echo "${file}: ${state}"
+            if [ "${state}" != disabled_manually ]; then
+              gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${file}.yml/enable"
+            fi
+          done
