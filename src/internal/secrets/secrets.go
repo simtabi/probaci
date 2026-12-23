@@ -114,7 +114,7 @@ func (r *Resolver) MaskBeside(m *Masker, names []string) error {
 			continue
 		}
 		read[r.dotenvPath(def)] = true
-		err := eachDotenv(r.dotenvPath(def), func(k, v string) bool {
+		err := EachDotenv(r.dotenvPath(def), func(k, v string) bool {
 			for _, form := range dotenvForms(v) {
 				maskNeighbour(m, k, form)
 			}
@@ -205,7 +205,7 @@ func (r *Resolver) dotenvPath(def config.Secret) string {
 
 func readDotenv(path, key string) (string, error) {
 	val, found := "", false
-	err := eachDotenv(path, func(k, v string) bool {
+	err := EachDotenv(path, func(k, v string) bool {
 		if k == key {
 			val, found = v, true
 		}
@@ -220,8 +220,8 @@ func readDotenv(path, key string) (string, error) {
 	return val, nil
 }
 
-// eachDotenv calls do with each name and value in the file until it returns false.
-func eachDotenv(path string, do func(k, v string) bool) error {
+// EachDotenv calls do with each name and value in the file until it returns false.
+func EachDotenv(path string, do func(k, v string) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err

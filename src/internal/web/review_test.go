@@ -23,10 +23,10 @@ func TestAJobThatNeverStartedTookNoTime(t *testing.T) {
 // Browsers leave :80 out of the Host header.
 func TestHostsOnTheUsualPort(t *testing.T) {
 	loop := net.IPv4(127, 0, 0, 1)
-	if got := allowedHosts(&net.TCPAddr{IP: loop, Port: 80}); !slices.Contains(got, "127.0.0.1") || !slices.Contains(got, "localhost") || !slices.Contains(got, "[::1]") {
+	if got := allowedHosts(&net.TCPAddr{IP: loop, Port: 80}, nil); !slices.Contains(got, "127.0.0.1") || !slices.Contains(got, "localhost") || !slices.Contains(got, "[::1]") {
 		t.Errorf("%v", got)
 	}
-	if got := allowedHosts(&net.TCPAddr{IP: loop, Port: 81}); slices.Contains(got, "127.0.0.1") {
+	if got := allowedHosts(&net.TCPAddr{IP: loop, Port: 81}, nil); slices.Contains(got, "127.0.0.1") {
 		t.Errorf("%v", got)
 	}
 }

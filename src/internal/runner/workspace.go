@@ -13,8 +13,8 @@ import (
 // workspace gives a job its own copy of the project, taken after its install, so
 // what one job writes cannot change what another one tests. drop removes it.
 func (e *engine) workspace(slug string) (dir string, drop func(), err error) {
-	if e.cfg.Runner.Workspace == "shared" {
-		return e.work, func() {}, nil
+	if w := e.cfg.Runner.Workspace; w == "shared" || w == "checkout" {
+		return e.shared(), func() {}, nil
 	}
 	dir = filepath.Join(e.runDir, "workspaces", slug)
 	drop = func() { removeTree(dir) }
@@ -25,6 +25,15 @@ func (e *engine) workspace(slug string) (dir string, drop func(), err error) {
 		return "", nil, err
 	}
 	return dir, drop, nil
+}
+
+// shared is the copy of the project that installs write to and jobs start from, or
+// the checkout itself with workspace: checkout.
+func (e *engine) shared() string {
+	if e.cfg.Runner.Workspace == "checkout" {
+		return e.opt.Root
+	}
+	return e.work
 }
 
 // removeTree removes dir, including folders a job made read-only, as a Go module
@@ -56,24 +65,36 @@ func written(p string) bool {
 func (e *engine) markOldReports(jobs []config.Job) error {
 	var old []string
 	for _, j := range jobs {
-		old = append(old, report.ExpandReports(filepath.Join(e.work, j.Dir), []string{j.JUnit, j.SARIF})...)
+		old = append(old, report.ExpandReports(filepath.Join(e.shared(), j.Dir), []string{j.JUnit, j.SARIF})...)
 	}
 	if c := e.cfg.Coverage; c != nil && c.Report != "" {
-		old = append(old, filepath.Join(e.work, c.Report))
+		old = append(old, filepath.Join(e.shared(), c.Report))
 	}
 	if g := e.cfg.AI.Goldens; g != nil {
-		files, _ := filepath.Glob(filepath.Join(e.work, g.Outputs, "*"))
+		files, _ := filepath.Glob(filepath.Join(e.shared(), g.Outputs, "*"))
 		old = append(old, files...)
 	}
 	for _, p := range old {
-		if !inside(p, e.work) {
+		if !inside(p, e.shared()) {
 			continue
+		}
+		if fi, err := os.Stat(p); err == nil && e.shared() == e.opt.Root {
+			e.oldTimes[p] = fi.ModTime()
 		}
 		if err := os.Chtimes(p, beforeRun, beforeRun); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// restoreTimes gives the files of a checkout that no job wrote the time they had.
+func (e *engine) restoreTimes() {
+	for p, at := range e.oldTimes {
+		if !written(p) {
+			_ = os.Chtimes(p, at, at)
+		}
+	}
 }
 
 // keepResults copies the coverage report and the model outputs a job wrote in its

@@ -19,7 +19,9 @@ import (
 	"github.com/simtabi/local-ci/src/internal/detect"
 	"github.com/simtabi/local-ci/src/internal/ghimport"
 	"github.com/simtabi/local-ci/src/internal/gitx"
+	"github.com/simtabi/local-ci/src/internal/hooks"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/settings"
 	"github.com/simtabi/local-ci/src/internal/store"
 )
 
@@ -45,8 +47,11 @@ var Probe = func(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// LookPath is replaced in tests.
-var LookPath = exec.LookPath
+// LookPath and GOOS are replaced in tests.
+var (
+	LookPath = exec.LookPath
+	GOOS     = runtime.GOOS
+)
 
 // FreeBytes is the free space at a path; replaced in tests.
 var FreeBytes = freeBytes
@@ -70,6 +75,13 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 		add(Check{Name: "config", Status: "fail", Detail: cfgErr.Error(), Fix: "local-ci init, or fix the field named above"})
 	case cfg != nil:
 		add(Check{Name: "config", Status: "ok", Detail: config.FileName + " valid, " + cfg.Hash()})
+	}
+
+	if _, err := settings.Load(); err != nil {
+		add(Check{Name: "settings", Status: "fail", Detail: err.Error(), Fix: "local-ci config edit, or local-ci config reset, which keeps a copy"})
+	}
+	if old := hooks.Outdated(root); len(old) > 0 {
+		add(Check{Name: "hooks", Status: "warn", Detail: "an earlier local-ci wrote " + strings.Join(old, " and ") + "; they accept a run that .env or a variable relaxed", Fix: "local-ci hooks install"})
 	}
 
 	isolation := "container"
@@ -100,7 +112,18 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			}
 			add(Check{Name: "container-runtime", Status: status, Detail: runtimeFound + " is installed but the daemon is not reachable: " + firstLine(out), Fix: "start the runtime (Docker Desktop, OrbStack, `colima start`, `podman machine start`)"})
 		} else {
-			add(Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + lastLine(out) + rights(runtimeFound)})
+			c := Check{Name: "container-runtime", Status: "ok", Detail: runtimeFound + " " + lastLine(out)}
+			switch rights(runtimeFound) {
+			case "rootless":
+				c.Detail += ", rootless"
+			case "rootful":
+				c.Detail += ", rootful (its daemon has root rights, in its own VM on macOS and Windows)"
+				if GOOS == "linux" { // no VM between the daemon and this machine
+					c.Status, c.Detail = "warn", strings.TrimSuffix(c.Detail, ", in its own VM on macOS and Windows)")+" on this machine)"
+					c.Fix = "use rootless Podman or rootless Docker (https://docs.docker.com/engine/security/rootless/), so a job that breaks out is an ordinary user"
+				}
+			}
+			add(c)
 			if strings.Contains(out, "Docker Desktop") {
 				add(Check{Name: "docker-desktop-licence", Status: "warn", Detail: "Docker Desktop needs a paid subscription in organisations with 250+ employees or $10M+ annual revenue (docker.com/pricing, checked 2026-11-04)", Fix: "use Colima (MIT), Podman or Rancher Desktop (Apache-2.0) if your company is above either threshold; OrbStack is $8/user/month for commercial use"})
 			}
@@ -126,6 +149,7 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 	optional := []struct{ bin, why, fix string }{
 		{"gitleaks", "second secret scanner alongside the builtin one", "brew install gitleaks, or use the local-ci image"},
 		{"syft", "full SBOM with licences (otherwise a lockfile-derived SBOM)", "brew install syft"},
+		{"grype", "the grype job of `init --with grype`", "brew install grype, or use the local-ci image"},
 		{"trivy", "image-scan jobs and the audit of Java, Ruby and Yarn 1 projects", "brew install trivy"},
 		{"actionlint", "workflow-lint jobs for GitHub, Gitea and Forgejo", "brew install actionlint, or use the local-ci image"},
 		{"yamllint", "yaml-lint jobs, and workflow-lint for the other CI platforms", "brew install yamllint, or use the local-ci image"},
@@ -195,6 +219,15 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				add(Check{Name: "cosign", Status: "ok", Detail: "images must be signed by " + cfg.Runner.Signer.Identity})
 			}
 		}
+		if f := cfg.Guardrails.ApprovalsFile; f != "" {
+			if _, err := os.Stat(filepath.Join(root, f)); err == nil {
+				c := Check{Name: "approvals", Status: "ok", Detail: "a commit that approves something has to be signed"}
+				if !cfg.Guardrails.RequireSignedApprovals {
+					c = Check{Name: "approvals", Status: "warn", Detail: "the name under by: in " + f + " is not checked; only the committer is, against agent_identities", Fix: "sign your commits and set guardrails.require_signed_approvals: true"}
+				}
+				add(c)
+			}
+		}
 		if len(cfg.Matrix) > 0 {
 			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
 		}
@@ -231,7 +264,7 @@ const maxRuns = 50
 // project describes what local-ci sees in the folder.
 func project(root string, cfg *config.Config, add func(Check)) {
 	if n := len(store.New(root).Runs()); n > maxRuns {
-		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, filepath.Join(store.Dir, "runs")), Fix: "local-ci clean --keep 20"})
+		add(Check{Name: "runs", Status: "warn", Detail: fmt.Sprintf("%d runs are kept in %s", n, store.New(root).RunsDir()), Fix: "local-ci clean --keep 20"})
 	}
 	det, err := detect.Run(root, detect.Options{})
 	if err != nil {
@@ -276,8 +309,8 @@ func lints(cfg *config.Config, dir, tool string) bool {
 	})
 }
 
-// rights says whether the runtime's daemon runs as an ordinary user, or nothing
-// when it does not tell.
+// rights is "rootless" or "rootful", as the runtime's daemon is, or "" when it does not
+// tell.
 func rights(bin string) string {
 	format := "{{json .SecurityOptions}}"
 	if bin == "podman" {
@@ -288,9 +321,9 @@ func rights(bin string) string {
 	case err != nil:
 		return ""
 	case lastLine(out) == "true" || strings.Contains(out, "rootless"):
-		return ", rootless"
+		return "rootless"
 	}
-	return ", rootful (its daemon has root rights, in its own VM on macOS and Windows)"
+	return "rootful"
 }
 
 // runtimeQuery asks a runtime for its server's version, which fails when the server

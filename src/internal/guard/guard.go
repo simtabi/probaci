@@ -830,8 +830,30 @@ func diffRunner(add addFunc, o, n *config.Config) {
 	if o.Runner.Signer != nil && !reflect.DeepEqual(o.Runner.Signer, n.Runner.Signer) {
 		add("runner image_signer changed")
 	}
-	// The timeout counts through the jobs that use it; the rest is only speed.
-	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace", "PIDs", "Unpinned", "AllowUnpinned", "Signer") {
+	if o.Runner.Workspace != "checkout" && n.Runner.Workspace == "checkout" {
+		add("jobs write to the checkout itself (runner workspace changed to checkout)")
+	}
+	if o.Runner.OCIRuntime != "" && n.Runner.OCIRuntime != o.Runner.OCIRuntime {
+		add("runner oci_runtime changed from %s", o.Runner.OCIRuntime)
+	}
+	if o.Runner.Profile == "hardened" && n.Runner.Profile != "hardened" {
+		add("runner profile is no longer hardened")
+	}
+	if !o.Runner.AllowNetwork && n.Runner.AllowNetwork {
+		add("runner allow_network turned on")
+	}
+	if o.Runner.AppArmor != "" && n.Runner.AppArmor != o.Runner.AppArmor {
+		add("runner apparmor changed from %s", o.Runner.AppArmor)
+	}
+	if o.Runner.TmpNoExec && !n.Runner.TmpNoExec {
+		add("programs in /tmp may run again")
+	}
+	if !o.Runner.AllowSocket && n.Runner.AllowSocket {
+		add("jobs may use the container runtime's socket")
+	}
+	// The timeouts count through the jobs that use them; the rest is only speed.
+	for _, f := range changedFields(o.Runner, n.Runner, "Isolation", "Registry", "Timeout", "Runtime", "CPUs", "Memory", "Parallel", "Workspace", "PIDs", "Unpinned", "AllowUnpinned", "Signer",
+		"Pull", "OCIRuntime", "Profile", "AllowNetwork", "AppArmor", "TmpNoExec", "MaxTimeout", "Clean", "AllowSocket", "Network") {
 		add("runner %s changed", f)
 	}
 }

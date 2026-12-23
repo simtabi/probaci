@@ -70,28 +70,38 @@ func TestDoctorNoticesPiledUpRuns(t *testing.T) {
 func TestDoctorSaysWhoseRightsTheRuntimeHas(t *testing.T) {
 	look, probe := doctor.LookPath, doctor.Probe
 	t.Cleanup(func() { doctor.LookPath, doctor.Probe = look, probe })
+	system := doctor.GOOS
+	t.Cleanup(func() { doctor.GOOS = system })
 	doctor.LookPath = func(f string) (string, error) { return "/bin/" + f, nil }
-	for _, c := range []struct{ bin, answer, want string }{
-		{"docker", `["name=seccomp,profile=builtin","name=rootless"]`, "rootless"},
-		{"docker", `["name=seccomp,profile=builtin"]`, "rootful"},
-		{"podman", "true", "rootless"},
-		{"podman", "false", "rootful"},
-		{"podman", "time=\"now\" level=warning msg=\"x\"\ntrue", "rootless"},
-		{"nerdctl", `["name=rootless"]`, "rootless"},
-		{"docker", "", ""}, // no answer: nothing is claimed
-	} {
-		doctor.Probe = func(_ string, args ...string) (string, error) {
-			if f := args[len(args)-1]; strings.Contains(f, "SecurityOptions") || strings.Contains(f, "Rootless") {
-				if c.answer == "" {
-					return "no such field", errors.New("exit 1")
+	for _, doctor.GOOS = range []string{"darwin", "linux"} {
+		for _, c := range []struct{ bin, answer, want string }{
+			{"docker", `["name=seccomp,profile=builtin","name=rootless"]`, "rootless"},
+			{"docker", `["name=seccomp,profile=builtin"]`, "rootful"},
+			{"podman", "true", "rootless"},
+			{"podman", "false", "rootful"},
+			{"podman", "time=\"now\" level=warning msg=\"x\"\ntrue", "rootless"},
+			{"nerdctl", `["name=rootless"]`, "rootless"},
+			{"docker", "", ""}, // no answer: nothing is claimed
+		} {
+			doctor.Probe = func(_ string, args ...string) (string, error) {
+				if f := args[len(args)-1]; strings.Contains(f, "SecurityOptions") || strings.Contains(f, "Rootless") {
+					if c.answer == "" {
+						return "no such field", errors.New("exit 1")
+					}
+					return c.answer, nil
 				}
-				return c.answer, nil
+				return "5.0.0", nil
 			}
-			return "5.0.0", nil
-		}
-		got := byName(doctor.Run(t.TempDir(), &config.Config{Runner: config.Runner{Isolation: "container", Runtime: c.bin}}, nil))["container-runtime"]
-		if got.Status != "ok" || c.want != "" && !strings.Contains(got.Detail, c.want) || c.want == "" && strings.Contains(got.Detail, "root") {
-			t.Errorf("%s answering %q: %+v", c.bin, c.answer, got)
+			got := byName(doctor.Run(t.TempDir(), &config.Config{Runner: config.Runner{Isolation: "container", Runtime: c.bin}}, nil))["container-runtime"]
+			if doctor.GOOS == "linux" {
+				if warned := got.Status == "warn"; warned != (c.want == "rootful") || warned && !strings.Contains(got.Fix, "rootless") {
+					t.Errorf("%s answering %q on Linux: %+v", c.bin, c.answer, got)
+				}
+				continue
+			}
+			if got.Status != "ok" || c.want != "" && !strings.Contains(got.Detail, c.want) || c.want == "" && strings.Contains(got.Detail, "root") {
+				t.Errorf("%s answering %q: %+v", c.bin, c.answer, got)
+			}
 		}
 	}
 }
@@ -138,5 +148,22 @@ func TestDoctorLooksForCosignWhenImagesMustBeSigned(t *testing.T) {
 	}
 	if c, ok := byName(doctor.Run(t.TempDir(), &config.Config{}, nil))["cosign"]; ok {
 		t.Errorf("no signer is asked for: %+v", c)
+	}
+}
+
+func TestDoctorSaysWhatHasNoEffectAndWhatIsNotVerified(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Write(t, dir, map[string]string{".local-ci/approvals.yml": "approvals: []\n"})
+	cfg := &config.Config{}
+	cfg.Guardrails.ApprovalsFile = ".local-ci/approvals.yml"
+	if c := byName(doctor.Run(dir, cfg, nil))["approvals"]; c.Status != "warn" || !strings.Contains(c.Detail, "name") || !strings.Contains(c.Fix, "require_signed_approvals") {
+		t.Errorf("%+v", c)
+	}
+	cfg.Guardrails.RequireSignedApprovals = true
+	if c := byName(doctor.Run(dir, cfg, nil))["approvals"]; c.Status != "ok" {
+		t.Errorf("%+v", c)
+	}
+	if c, there := byName(doctor.Run(t.TempDir(), cfg, nil))["approvals"]; there {
+		t.Errorf("there are no approvals: %+v", c)
 	}
 }

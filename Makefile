@@ -18,7 +18,7 @@ export GONOSUMDB ?= github.com/simtabi/*
 VERSION := $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/simtabi/local-ci/src/internal/version.Version=$(VERSION)
 
-.PHONY: build test vet fmt fmt-check lint schemas ci self image tools-image cross snapshot check-build notices container-check
+.PHONY: build test vet fmt fmt-check lint schemas guides ci self image tools-image socket-image gosec cross snapshot check-build notices container-check
 
 build:
 	@mkdir -p $(dir $(BIN))
@@ -41,6 +41,27 @@ fmt-check:
 
 lint:
 	cd $(MODULE) && golangci-lint run
+
+# Security rules on local-ci's own code (also in CI). Left out everywhere: unchecked errors,
+# which errcheck has, and running commands and using files at paths a person gives, which
+# is what the program is for. Left out of one file each, after reading what was found:
+#   images.go    the "credentials" are names of variables
+#   render.go    marks local-ci's own embedded icons as HTML
+#   security.go  the cookie cannot be Secure, because the server has no TLS
+#   pages.go     sends a run's record as a JSON download, which no browser renders
+#   aiproxy.go   forwards to the provider whose address the configuration names
+#   G122         walks the run's own copy and caches, after the jobs in them ended
+GOSEC := github.com/securego/gosec/v2/cmd/gosec@v2.31.0
+gosec:
+	cd $(MODULE) && go run $(GOSEC) -quiet -exclude=G104,G204,G301,G302,G304,G306,G703 \
+	  --exclude-rules='internal/config/images\.go:G101;internal/web/render\.go:G203;internal/web/security\.go:G124;internal/web/pages\.go:G705;internal/aiproxy/aiproxy\.go:G704;internal/(cli/prune|runner/[a-z_]+|testutil/testutil)\.go:G122' ./...
+
+# `local-ci docs` prints docs/ from copies in the program; a test compares them.
+guides:
+	rm -rf src/internal/guides/text
+	mkdir -p src/internal/guides/text/tools
+	cp docs/*.md src/internal/guides/text/
+	cp docs/tools/*.md src/internal/guides/text/tools/
 
 # The published schemas in docs/schema are copies of the embedded ones; a test
 # fails when they drift, and this target refreshes them.
@@ -74,6 +95,11 @@ image:
 CONTAINER ?= docker
 tools-image:
 	$(CONTAINER) build --target tools --build-arg VERSION=$(VERSION) -t localhost/local-ci:tools -f image/Dockerfile .
+
+# The same with the docker command inside, for a container that is given the host's
+# runtime socket (docs/sandbox.md).
+socket-image:
+	$(CONTAINER) build --target socket --build-arg VERSION=$(VERSION) -t localhost/local-ci:socket -f image/Dockerfile .
 
 # GoReleaser snapshots, nothing published. GoReleaser writes into its scratch
 # dist, .cache/goreleaser; flatdist copies only what ships out of it and

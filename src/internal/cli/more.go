@@ -494,7 +494,7 @@ func cmdHook(g *globals) *cobra.Command {
 					return nil
 				}
 			}
-			rep, code, err := app.Run(c.Context(), app.RunInput{Path: root, Tier: tier, MaxReportBytes: 3000}, nil)
+			rep, code, err := app.Run(c.Context(), app.RunInput{Path: root, Tier: tier, MaxReportBytes: 3000, ReviewedOnly: true}, nil)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
 				if exitcode.Of(err) != exitcode.ConfigError {

@@ -41,8 +41,9 @@ It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
 				in.Tier = ""
 			}
 			p := printer(g)
+			look := tui.Look{Theme: g.settings.TUI.Theme, RefreshHz: g.settings.TUI.RefreshHz}
 			if len(args) > 1 {
-				res, err := tui.RunMany(c.Context(), in, args, parallel)
+				res, err := tui.RunMany(c.Context(), in, args, parallel, look)
 				if err != nil {
 					return exitcode.New(exitcode.Environment, "the terminal view stopped: %v", err)
 				}
@@ -56,7 +57,7 @@ It needs a person at a terminal. Scripts and agents use "local-ci run --json".`,
 			if err != nil {
 				return err
 			}
-			res, err := tui.Run(c.Context(), in, root)
+			res, err := tui.Run(c.Context(), in, root, look)
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "the terminal view stopped: %v", err)
 			}

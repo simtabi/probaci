@@ -15,10 +15,11 @@ import (
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/migrate"
 	"github.com/simtabi/local-ci/src/internal/report"
+	"github.com/simtabi/local-ci/src/internal/store"
 )
 
 func cmdConfig(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .local-ci.yml"}
+	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .local-ci.yml, and manage your own settings"}
 	path := &cobra.Command{
 		Use: "path [path]", Short: "Print which .local-ci.yml applies",
 		Example: "  local-ci config path",
@@ -104,7 +105,7 @@ equivalent is listed with what to do about it.`,
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "keep a copy of %s: %v", target, err)
 			}
-			if err := os.WriteFile(target, raw, 0o644); err != nil {
+			if err := store.WriteIn(root, target, raw, 0o644); err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
 			if _, err := ensureGitignore(root); err != nil {
@@ -131,5 +132,6 @@ equivalent is listed with what to do about it.`,
 	}
 	mig.Flags().BoolVar(&force, "force", false, "replace an existing .local-ci.yml")
 	c.AddCommand(path, show, validate, mig)
+	c.AddCommand(personalCommands(g)...)
 	return c
 }

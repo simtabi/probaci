@@ -19,7 +19,7 @@ Records are signed with an ed25519 key kept in the user's config directory (`~/L
 
 ## Bypasses are visible
 
-The pre-push git hook (`local-ci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. A hook installed by an earlier version lacks this check until you run `local-ci hooks install` again. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
+The pre-push git hook (`local-ci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `local-ci hooks install` again; `doctor` says when that is so. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
 
 ## The trimmed remote workflow
 
@@ -47,7 +47,7 @@ The ruleset requires a pull request with one approval (zero for a solo maintaine
 
 `local-ci serve` starts runs, and **a run executes the commands in the project's `.local-ci.yml` as you**, exactly as `local-ci run` does. Read that file before you run a project you do not know. The start form names it.
 
-- It listens on this machine only. There is no option to open it to a network.
+- It listens on this machine only, unless you start it with `--allow-remote`. It has no TLS, so then the sign-in crosses the network in plain text ([Web UI](tools/web-ui.md)).
 - The printed address signs in one browser, once. The session ends after 12 hours or with the server.
 - A page elsewhere cannot use it: requests need this server's own host name, a same-site cookie, this server's origin and a token from the page.
 - The browser sends a project number, a tier, job names that are in the config and two switches. It cannot send a command, a path or a setting.

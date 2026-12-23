@@ -23,6 +23,8 @@ ARG TARGETARCH
 ARG GITLEAKS=8.30.1 SYFT=1.54.1 TRIVY=0.76.1 HADOLINT=2.15.1 SHFMT=3.14.1
 # actionlint: resolved from its GitHub release on 2026-12-22.
 ARG ACTIONLINT=1.7.12
+# grype: resolved from its GitHub release on 2026-12-23.
+ARG GRYPE=0.124.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN set -eu; \
@@ -32,19 +34,22 @@ RUN set -eu; \
              tv=64bit; tvs=c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0; \
              hl=x86_64; hls=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507; \
              als=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8; \
-             sfs=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf ;; \
+             sfs=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf; \
+             gys=eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe ;; \
       arm64) gl=arm64; gls=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080; \
              sys=dfdf0537610113edbefe1f1fc6548bc957b2d77439636ec824fcf0e10d46d054; \
              tv=ARM64; tvs=e174dff2a6dba5e3ae41f8d0537a6324405bd08132497340304c6b20e0f16a1f; \
              hl=arm64; hls=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d; \
              als=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6; \
-             sfs=5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489 ;; \
+             sfs=5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489; \
+             gys=aa47fcf12b17facbb55c7d620ce2eb819e2bc4a2fd3f1b5a67c416532cb5f145 ;; \
       *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; cd /tmp; \
     get() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
     get gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS}/gitleaks_${GITLEAKS}_linux_${gl}.tar.gz" "$gls"; tar -xzf gl.tgz -C /out gitleaks; \
     get sy.tgz "https://github.com/anchore/syft/releases/download/v${SYFT}/syft_${SYFT}_linux_${TARGETARCH}.tar.gz" "$sys"; tar -xzf sy.tgz -C /out syft; \
+    get gy.tgz "https://github.com/anchore/grype/releases/download/v${GRYPE}/grype_${GRYPE}_linux_${TARGETARCH}.tar.gz" "$gys"; tar -xzf gy.tgz -C /out grype; \
     get tv.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY}/trivy_${TRIVY}_Linux-${tv}.tar.gz" "$tvs"; tar -xzf tv.tgz -C /out trivy; \
     get /out/hadolint "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT}/hadolint-linux-${hl}" "$hls"; \
     get /out/shfmt "https://github.com/mvdan/sh/releases/download/v${SHFMT}/shfmt_v${SHFMT}_linux_${TARGETARCH}" "$sfs"; \
@@ -70,6 +75,13 @@ LABEL org.opencontainers.image.source="https://github.com/simtabi/local-ci" \
       org.opencontainers.image.description="local-ci with linters and scanners; an agent sandbox when run with bin/local-ci-sandbox"
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["local-ci", "--help"]
+
+# The tools with a container runtime's command, for running jobs in containers from
+# inside a container. It works only with the host's runtime socket mounted, which is
+# root on the host: docs/sandbox.md says how and when. `make socket-image` builds it.
+FROM tools AS socket
+COPY --from=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 /usr/local/bin/docker /usr/local/bin/docker
+ENV LOCAL_CI_ISOLATION=container
 
 # Ecosystem variants layer a digest-pinned toolchain under the same tools, so a
 # Go project does not carry Node and vice versa. Selected with --target.

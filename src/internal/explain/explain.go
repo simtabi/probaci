@@ -40,7 +40,7 @@ var catalogue = map[string]Entry{
 		Fix: []string{"upgrade the reported package to a fixed version within its range"}, Never: []string{"pin to an exact old version or add an audit ignore without a human"}},
 	"license": {What: "Requires a LICENSE file and flags strong-copyleft dependency licences (AGPL, SSPL, BUSL) found in the SBOM.", Why: "Licence obligations travel with the dependency.",
 		Fix: []string{"add a LICENSE file", "replace the dependency, or ask a human to approve it"}},
-	"sast": {What: "Static security analysis with Semgrep, using the project's own rules.", Why: "Some bugs are patterns a rule can name before anyone exploits them.",
+	"sast": {What: "Static security analysis with Semgrep, using the project's own rules. `local-ci init --with semgrep-registry` adds a job with Semgrep's.", Why: "Some bugs are patterns a rule can name before anyone exploits them.",
 		Fix: []string{"change the code the rule points at", "local-ci ships no rules; write yours in .semgrep.yml"}, Never: []string{"tell Semgrep to ignore the line, or remove the rule"}},
 	"versions": {What: "Compares the language versions CI workflows set up with the project's own version files. It warns and never fails.", Why: "Tests that run on another version than the one shipped prove less than they seem to.",
 		Fix: []string{"use go-version-file, node-version-file or the like in the workflow, or bring the two in line"}},

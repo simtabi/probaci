@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/simtabi/local-ci/src/internal/store"
 )
 
 const (
@@ -79,7 +81,7 @@ func Upsert(path string) (bool, error) {
 	if next == s {
 		return false, nil
 	}
-	return true, os.WriteFile(path, []byte(next), 0o644)
+	return true, store.WriteIn(filepath.Dir(path), path, []byte(next), 0o644)
 }
 
 // Write updates AGENTS.md and CLAUDE.md in root. CLAUDE.md is created when
@@ -134,7 +136,7 @@ func ClaudeSettings(root string) (string, bool, error) {
 		return path, false, nil
 	}
 	doc["hooks"] = hooks
-	return path, true, writeJSON(path, doc)
+	return path, true, writeJSON(root, path, doc)
 }
 
 // CodexHooks writes .codex/hooks.json in the same shape Claude Code uses, which
@@ -148,7 +150,7 @@ func CodexHooks(root string) (string, bool, error) {
 		"PostToolUse": []any{map[string]any{"matcher": "apply_patch|edit|write", "hooks": []any{map[string]any{"type": "command", "command": "local-ci hook codex post-edit", "timeout": 60}}}},
 		"Stop":        []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "local-ci hook codex stop", "timeout": 900}}}},
 	}}
-	return path, true, writeJSON(path, doc)
+	return path, true, writeJSON(root, path, doc)
 }
 
 // CursorHooks writes .cursor/hooks.json (version 1, camelCase events).
@@ -161,7 +163,7 @@ func CursorHooks(root string) (string, bool, error) {
 		"afterFileEdit": []any{map[string]any{"command": "local-ci hook cursor post-edit"}},
 		"stop":          []any{map[string]any{"command": "local-ci hook cursor stop"}},
 	}}
-	return path, true, writeJSON(path, doc)
+	return path, true, writeJSON(root, path, doc)
 }
 
 // CursorRule writes .cursor/rules/local-ci.mdc so Cursor loads the section even
@@ -172,10 +174,7 @@ func CursorRule(root string) (string, bool, error) {
 	if b, err := os.ReadFile(path); err == nil && string(b) == body {
 		return path, false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, false, err
-	}
-	return path, true, os.WriteFile(path, []byte(body), 0o644)
+	return path, true, store.WriteIn(root, path, []byte(body), 0o644)
 }
 
 func containsCommand(list []any, prefix string) bool {
@@ -192,13 +191,10 @@ func containsCommand(list []any, prefix string) bool {
 	return false
 }
 
-func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
+func writeJSON(root, path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return store.WriteIn(root, path, append(b, '\n'), 0o644)
 }

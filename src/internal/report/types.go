@@ -78,6 +78,8 @@ type EgressEvent struct {
 // Selection records what was asked for, so a partial run is never mistaken for a full one.
 type Selection struct {
 	Jobs        []string `json:"jobs,omitempty"`
+	Skip        []string `json:"skip,omitempty"`
+	Relaxed     []string `json:"relaxed,omitempty"` // what changed the reviewed configuration for this run
 	ChangedOnly bool     `json:"changed_only,omitempty"`
 	OnlyFailed  bool     `json:"only_failed,omitempty"`
 	Staged      bool     `json:"staged_only,omitempty"`

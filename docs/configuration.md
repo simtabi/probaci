@@ -35,7 +35,17 @@
 | `unpinned_images` | `warn` | `warn`: `doctor` lists images without a digest; `refuse`: a job or service with one is a config error (exit 3) |
 | `allow_unpinned` | none | images that need no digest and no signature, as `name`, `name:tag`, or a folder such as `ghcr.io/acme` |
 | `image_signer` | none | `{identity, issuer}`: every image must carry a [cosign](https://docs.sigstore.dev/cosign/) signature by that identity, checked once per run before anything of it starts. It needs `cosign` and a digest on every image that `allow_unpinned` does not list; anything else is exit 4 |
-| `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote |
+| `image_signer.advice` | `false` | `true`: an image that is unsigned or signed by someone else is a warning, and the run goes on |
+| `pull` | the runtime's own | when images are pulled: `missing`, `always`, `never` |
+| `workspace` | `isolated` | `isolated`: each job gets its own copy of the project, taken after its install; `shared`: jobs use one folder and see what earlier ones wrote; `checkout`: jobs work in your checkout itself, and what they write stays there |
+| `profile` | `standard` | `hardened`: no job has a network, whatever its own `network` says; installs still reach the registries |
+| `allow_network` | `false` | under `hardened`, keep each job's own `network` |
+| `oci_runtime` | none | what starts the containers: `runsc` for gVisor, `kata-runtime` for Kata ([Sandbox](sandbox.md#gvisor-and-kata)) |
+| `apparmor` | the runtime's own | an AppArmor profile by name, such as `docker-default` |
+| `tmp_noexec` | `false` | nothing in `/tmp` can be started. Compilers and test runners often do that |
+| `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
+| `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
+| `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
 | `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
 
 ## `jobs[]`
@@ -60,7 +70,18 @@
 | `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
+| `socket` | mount the container runtime's socket; needs `runner.allow_socket_mount` ([Sandbox](sandbox.md#jobs-that-need-containers)) |
 | `env`, `explain` | extra variables; a note shown by `explain` |
+
+### Checks that are off until you ask
+
+`local-ci init --with <name>` adds these to a new `.local-ci.yml`:
+
+| Name | Job | Does | Why it is not on by itself |
+|---|---|---|---|
+| `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with local-ci |
+| `fs-scan` | `fs-scan`, tiers pre-push and full | trivy on the project's files: vulnerable packages and misconfiguration, without a Dockerfile | the audit jobs read the same lockfiles |
+| `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
 
 ## `secrets`
 
@@ -108,14 +129,60 @@ vms:
 
 `status_context` (default `local-ci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
 
+## <a name="your-own-settings"></a>Your own settings
+
+What is checked belongs to the project, in `.local-ci.yml`. How fast it runs on your machine, and with which programs, is yours. `local-ci config init` writes a file for that in which every line is a comment; `config edit`, `config reset` and `config restore` change it and keep copies.
+
+| Setting | Values |
+|---|---|
+| `runtime` | `auto`, `docker`, `podman`, `nerdctl` |
+| `oci_runtime` | `runsc`, `kata-runtime`, or another your runtime has |
+| `pull` | `missing`, `always`, `never` |
+| `cpus`, `memory`, `parallel` | as under `runner` |
+| `state_dir` | a full path that keeps runs there instead of in each project's `.local-ci/` |
+| `vcs` | `git`, `hg`, `svn`, `fossil`, `bzr`, `sl`, `p4`, `cvs`: look for this one only |
+| `banner` | `false` leaves out the banner of the bare command |
+| `tui.theme`, `tui.refresh_hz` | `auto`, `mono` or `ascii`; 1 to 60 redraws a second |
+
+Later wins:
+
+1. the file for every user: `/etc/local-ci/config.yml`, `/Library/Application Support/local-ci/config.yml` on macOS, `%ProgramData%\local-ci\config.yml` on Windows;
+2. your file, whose path `local-ci config init` prints;
+3. the project's `.local-ci.yml`;
+4. the lines of the project's `.env` that begin with `LOCAL_CI_`;
+5. the environment;
+6. a flag.
+
 ## Environment variables
 
-Four variables change where local-ci looks or writes. None of them can relax a tier, a guardrail or a cap.
+These set the same as your own settings. A run that uses them is an ordinary run.
+
+| Variable | Sets |
+|---|---|
+| `LOCAL_CI_RUNTIME`, `LOCAL_CI_PULL`, `LOCAL_CI_CPUS`, `LOCAL_CI_MEMORY`, `LOCAL_CI_PARALLEL` | the setting of that name |
+| `LOCAL_CI_OCI_RUNTIME` | `oci_runtime`. If the project names another one, the run is partial, as with `LOCAL_CI_PULL` and `pull` |
+| `LOCAL_CI_STATE_DIR` | `state_dir`; not read from a project's `.env` |
+
+These change what the reviewed configuration says. **A run that uses one is partial**: it says which, never counts as the last passing run, and cannot be posted as a commit status. The git and agent hooks refuse such a run (`run --reviewed-only`), so a push needs the run the file asks for.
+
+| Variable | Flag of `run` | Does |
+|---|---|---|
+| `LOCAL_CI_NO_CONTAINER=true` | `--no-container` | runs every job on this machine |
+| `LOCAL_CI_PROFILE` | `--profile` | `standard` or `hardened` |
+| `LOCAL_CI_NETWORK` | `--network` | `none`, `registry` or `open` for every job |
+| `LOCAL_CI_ALLOW_NETWORK=true` | `--allow-network` | keeps each job's network under `hardened` |
+| `LOCAL_CI_TIMEOUT` | | the timeout of jobs without their own |
+| `LOCAL_CI_VERIFY_IMAGES` | | `off` skips `image_signer` and `unpinned_images: refuse`; `on` makes a bad signature stop the run, and leaves it a full one |
+
+Guardrails, coverage and spending limits are in the reviewed file only. `init --env-example` lists the variables, as comments, in `.env.example`.
+
+These say where local-ci looks or writes:
 
 | Variable | Default | What it sets |
 |---|---|---|
+| `LOCAL_CI_PROJECTS` | none | the projects of a `run` without a path, separated as in `PATH` |
 | `LOCAL_CI_CACHE_DIR` | the user cache dir plus `local-ci` (`~/Library/Caches/local-ci` on macOS) | holds `local-ci-projects`, one dependency cache per project; installs hold its lock |
-| `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key lives |
+| `LOCAL_CI_CONFIG_DIR` | the user config dir plus `local-ci` | where the run-record signing key and your own settings live |
 | `LOCAL_CI_PACKER_DIR` | `share/local-ci/packer` beside the binary, else `vm/packer` | the Packer templates `local-ci vm build` uses |
 | `LOCAL_CI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside local-ci's own image (see [Installation](installation.md)) |
 

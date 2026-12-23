@@ -92,10 +92,13 @@ func TestProbaci(t *testing.T) {
 	if r := cfg.Runner; r.PIDs != 99 || r.Mirror != "mirror.example" || r.Unpinned != "refuse" {
 		t.Errorf("limits and image rules: %+v", r)
 	}
-	if cfg.Runner.Runtime != "podman" || cfg.Runner.Memory != "3g" || cfg.Runner.CPUs != "2" {
+	if jobNamed(cfg, "sast-registry") == nil || !slices.Contains(cfg.Runner.Registry, "semgrep.dev") {
+		t.Error("sast was on, so its job must be there and able to fetch the rules")
+	}
+	if !cfg.Runner.AllowSocket || cfg.Runner.Pull != "always" || cfg.Runner.Runtime != "podman" || cfg.Runner.Memory != "3g" || cfg.Runner.CPUs != "2" {
 		t.Errorf("runner: %+v", cfg.Runner)
 	}
-	want := []string{"docker.allow_socket_mount", "docker.pull", "members", "platforms.github.enabled", "platforms.gitlab.base_url", "project.test_cmd", "secrets_file",
+	want := []string{"docker.allow_socket_mount", "members", "platforms.github.enabled", "platforms.gitlab.base_url", "project.test_cmd", "secrets_file",
 		"stages.clean-clone", "stages.sast", "stages.sast.options", "stages.secrets", "surprise.deep", "tools.eslint.image", "tui.theme"}
 	var got []string
 	for k := range notes {
@@ -119,7 +122,7 @@ func TestLegacyShellTool(t *testing.T) {
 
 func TestFlowForge(t *testing.T) {
 	cfg, notes := convert(t, "flowforge.toml", "# comment\nprofile = \"hardened\"\nsandbox = 'runsc' # gVisor\nnetwork = \"bridge\"\nmax_concurrent = 4\ncpu_limit = 2.0\nmemory_limit = \"2g\"\npids_limit = 512\ntimeout_seconds = 1_200\nrunner_image = \"ubuntu:24.04\"\nodd = 1\n")
-	if r := cfg.Runner; r.Parallel != 4 || r.Memory != "2g" || r.CPUs != "2.0" || r.Timeout != "1200s" || r.PIDs != 512 || cfg.Images["base"] != "ubuntu:24.04" {
+	if r := cfg.Runner; r.Parallel != 4 || r.Memory != "2g" || r.CPUs != "2.0" || r.Timeout != "1200s" || r.PIDs != 512 || r.OCIRuntime != "runsc" || cfg.Images["base"] != "ubuntu:24.04" {
 		t.Errorf("runner %+v, images %v", r, cfg.Images)
 	}
 	gha := 0
@@ -134,7 +137,7 @@ func TestFlowForge(t *testing.T) {
 	if gha == 0 {
 		t.Error("the workflow's job is missing")
 	}
-	if len(notes) != 2 || notes["sandbox"] == "" || notes["odd"] == "" {
+	if len(notes) != 1 || notes["odd"] == "" {
 		t.Errorf("listed: %v", notes)
 	}
 }

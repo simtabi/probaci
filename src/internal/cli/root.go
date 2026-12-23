@@ -13,16 +13,23 @@ import (
 	"runtime"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/simtabi/local-ci/src/internal/app"
+	"github.com/simtabi/local-ci/src/internal/diag"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/output"
+	"github.com/simtabi/local-ci/src/internal/settings"
+	"github.com/simtabi/local-ci/src/internal/tui"
 	"github.com/simtabi/local-ci/src/internal/version"
 )
 
 type globals struct {
-	json bool
+	json     bool
+	verbose  bool
+	settings settings.Settings
 }
 
 // codeErr lets a command finish normally (its output already printed) while still
@@ -44,7 +51,27 @@ func Execute() int {
 	defer stop()
 	g := &globals{}
 	root := newRoot(g)
+	var log io.Closer = io.NopCloser(nil)
+	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		log = diag.Open(diag.Dir(), g.verbose, time.Now())
+		diag.Log().Info("command", "name", c.CommandPath(), "flags", flagNames(c), "folder", here(), "version", version.Version)
+		if c.HasParent() && c.Parent().Name() == "config" && c.Name() != "show" {
+			return nil // some of these repair a settings file that cannot be read
+		}
+		mine, err := app.UseMachineSettings()
+		switch {
+		case err == nil:
+			g.settings = *mine
+		case !slices.Contains([]string{"version", "docs", "licenses", "schema", "install", "uninstall", "doctor", "help"}, c.Name()):
+			return err // the commands named here need no settings, and doctor says what is wrong
+		}
+		return nil
+	}
 	err := root.ExecuteContext(ctx)
+	defer func() {
+		_ = log.Close()
+	}()
+	diag.Log().Info("end", "exit", int(codeOf(err)))
 	if err == nil {
 		return 0
 	}
@@ -52,10 +79,7 @@ func Execute() int {
 	if errors.As(err, &ce) {
 		return int(ce.code)
 	}
-	code := exitcode.Of(err)
-	if code == exitcode.Internal && isUsage(err) {
-		code = exitcode.Usage
-	}
+	code := codeOf(err)
 	if g.json || slices.Contains(os.Args[1:], "--json") { // a bad flag stops parsing before --json is read
 		b, _ := json.Marshal(map[string]any{"error": err.Error(), "exit_code": int(code), "exit_name": code.Name()})
 		fmt.Fprintln(os.Stdout, string(b))
@@ -63,6 +87,22 @@ func Execute() int {
 		fmt.Fprintln(os.Stderr, "local-ci: "+err.Error())
 	}
 	return int(code)
+}
+
+// codeOf is the exit code for what a command returned.
+func codeOf(err error) exitcode.Code {
+	if err == nil {
+		return exitcode.Pass
+	}
+	var ce codeErr
+	if errors.As(err, &ce) {
+		return ce.code
+	}
+	code := exitcode.Of(err)
+	if code == exitcode.Internal && isUsage(err) {
+		code = exitcode.Usage
+	}
+	return code
 }
 
 // isUsage recognises cobra's own argument and flag errors.
@@ -114,15 +154,26 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "put more in local-ci's log about itself (local-ci logs --self)")
 	root.PersistentFlags().BoolVar(&g.json, "json", false, "print one JSON document on stdout")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return exitcode.New(exitcode.Usage, "%v", err) })
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
 		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
 		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdVersion(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
+		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g),
 	)
 	for _, c := range root.Commands() {
 		refuseUnknown(c)
+	}
+	root.RunE = func(c *cobra.Command, _ []string) error {
+		if g.json {
+			return exitcode.New(exitcode.Usage, "local-ci needs a command; --help lists them")
+		}
+		if showBanner(os.Getenv, stdoutIsTerminal(), g.settings.Banner) {
+			fmt.Fprint(c.OutOrStdout(), banner(tui.PlainMarks()))
+		}
+		return c.Help()
 	}
 	return root
 }

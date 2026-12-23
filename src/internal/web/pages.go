@@ -404,7 +404,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		s.noProject(w, r)
 		return
 	}
-	d := configData{picker: p, Address: "http://" + s.ln.Addr().String(), Runs: filepath.Join(p.Root, store.Dir, "runs")}
+	d := configData{picker: p, Address: "http://" + s.ln.Addr().String(), Runs: store.New(p.Root).RunsDir()}
 	shown, err := app.ShowConfig(p.Root)
 	if err != nil {
 		d.Err = report.Plain(err.Error())

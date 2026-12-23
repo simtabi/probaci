@@ -21,6 +21,7 @@ import (
 
 	"github.com/simtabi/local-ci/src/internal/aiproxy"
 	"github.com/simtabi/local-ci/src/internal/config"
+	"github.com/simtabi/local-ci/src/internal/diag"
 	"github.com/simtabi/local-ci/src/internal/egress"
 	"github.com/simtabi/local-ci/src/internal/exitcode"
 	"github.com/simtabi/local-ci/src/internal/gitx"
@@ -44,7 +45,10 @@ type Options struct {
 	Executor       Executor    // overrides isolation (tests)
 	SigningDir     string      // where the ed25519 key lives; "" = user config dir
 	NoSign         bool
-	CacheDir       string // shared dependency caches; "" = user cache dir
+	// SkipUnavailable leaves out the jobs that need a container runtime where there is
+	// none. The run is partial.
+	SkipUnavailable bool
+	CacheDir        string // shared dependency caches; "" = user cache dir
 }
 
 // Result is a finished run.
@@ -82,6 +86,8 @@ type engine struct {
 	instMu   sync.Mutex
 	events   *emitter
 
+	oldTimes map[string]time.Time // of the reports in a checkout that jobs work in
+
 	signMu      sync.Mutex
 	signChecked map[string]string // image to what is wrong with its signature
 }
@@ -104,11 +110,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, signChecked: map[string]string{}, events: &emitter{to: opt.Events, runID: id}}
+	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, signChecked: map[string]string{}, oldTimes: map[string]time.Time{}, events: &emitter{to: opt.Events, runID: id}}
 	recorded := false
 	defer func() {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
 		// run that ended before its record was written leaves nothing worth keeping.
+		e.restoreTimes()
 		removeTree(e.work)
 		removeTree(filepath.Join(e.runDir, "workspaces"))
 		if !recorded {
@@ -133,7 +140,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		return nil, err
 	}
 	e.opt.Request = req
-	e.rec.Selection = report.Selection{Jobs: req.Jobs, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
+	e.rec.Selection = report.Selection{Jobs: req.Jobs, Skip: req.Skip, Relaxed: req.Relaxed, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
 	if req.AnyTier {
@@ -157,6 +164,9 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if fileExists(filepath.Join(opt.Root, ".gitmodules")) {
 		fmt.Fprintln(os.Stderr, "local-ci: git submodules are not part of a run; jobs do not see their files")
 	}
+	if opt.Request.Relaxed != nil {
+		fmt.Fprintf(os.Stderr, "local-ci: this run is partial and cannot be posted: %s\n", strings.Join(opt.Request.Relaxed, "; "))
+	}
 	if err := e.markOldReports(cfg.Jobs); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "read the snapshot: %v", err)
 	}
@@ -174,6 +184,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		}
 	}
 	e.pickExecutor(items)
+	if c, ok := e.exec.(Container); ok && cfg.Runner.Clean {
+		_, notes := PruneContainers(rctx, RuntimeCommand(c.Bin), false, false)
+		for _, n := range notes {
+			fmt.Fprintln(os.Stderr, "local-ci: leftover containers: "+n)
+		}
+	}
 	if err := e.startServers(items); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
@@ -290,6 +306,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		return nil, exitcode.New(exitcode.Environment, "write run record: %v", err)
 	}
 	recorded = true
+	diag.Log().Info("run", "id", id, "tier", req.Tier, "project", opt.Root, "exit", int(code), "partial", e.rec.Selection.Partial)
 	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
 }
 
@@ -448,7 +465,7 @@ func (e *engine) inContainer() bool {
 func (e *engine) startServers(items []plan.Item) error {
 	needProxy := false
 	for _, it := range items {
-		if !it.Skip && (it.Job.Network == "registry" || it.Job.Network == "open") {
+		if n := e.cfg.JobNetwork(it.Job); !it.Skip && (n == "registry" || n == "open") {
 			needProxy = true
 		}
 	}
@@ -573,6 +590,11 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		vmCfg = &v
 		ex = VMExec{}
 	}
+	if ex == nil && e.opt.SkipUnavailable {
+		r.Status, r.Runner, r.Reason = report.StatusSkipped, "-", "no container runtime here, and --skip-unavailable was given"
+		r.Warnings = []string{"not run: " + e.execErr.Error()}
+		return r
+	}
 	if ex == nil {
 		r.Status, r.Runner, r.Reason = report.StatusError, "-", e.execErr.Error()
 		r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: e.execErr.Error(), Next: "local-ci doctor"}}
@@ -585,7 +607,9 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 		e.mu.Lock()
 		e.rec.Images[j.Name] = r.Image
 		e.mu.Unlock()
-		if why := e.unsigned(ctx, e.cfg.Image(j)); why != "" {
+		if why := e.unsigned(ctx, e.cfg.Image(j)); why != "" && e.cfg.Runner.Signer.Advice {
+			r.Warnings = append(r.Warnings, why)
+		} else if why != "" {
 			r.Status, r.Reason = report.StatusError, why
 			r.Failures = []report.Failure{{Job: j.Name, Check: j.Kind, Message: why, Next: "local-ci doctor"}}
 			return r
@@ -695,6 +719,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	// keeps the variable: a path pasted into it would be read as shell.
 	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
+	e.started(&spec)
+	diag.Log().Debug("start", "job", j.Name, "runner", ex.Name(), "image", spec.Image, "network", spec.Network, "timeout", e.cfg.JobTimeout(j).String(), "attempt", n)
+	spec.Socket = j.Socket
 	if e.inContainer() && vmCfg == nil {
 		spec.Caches = e.cacheDir()
 		if spec.Network == "registry" && len(j.Services) > 0 {
@@ -705,7 +732,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if spec.Network == "registry" && proxy != nil {
 		tok := token()
 		pol := egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts}
-		if j.Network == "open" {
+		if e.cfg.JobNetwork(j) == "open" {
 			pol.Allow = []string{"*"} // paid hosts are still refused
 		}
 		if e.ai != nil {
@@ -772,7 +799,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			p.Failures[i].Log[k] = e.masker.String(p.Failures[i].Log[k])
 		}
 	}
-	if failed && j.Network != "" && j.Network != "none" && networkFailure(logText) {
+	if failed && e.needsRoute(j) && networkFailure(logText) {
 		// The job could not reach the network it was allowed; fixing code will not help.
 		return code, report.Parsed{Failures: []report.Failure{{Job: j.Name, Check: j.Kind, Message: "network unreachable: " + networkLine(logText), Next: "local-ci doctor; check the proxy, DNS and certificates"}}}, report.StatusError, "network unreachable"
 	}
@@ -859,10 +886,10 @@ func lastLine(s string) string {
 }
 
 func (e *engine) networkFor(j config.Job) string {
-	if len(j.Services) > 0 && e.network != "" && !needsRoute(j) {
+	if len(j.Services) > 0 && e.network != "" && !e.needsRoute(j) {
 		return "internal:" + e.network
 	}
-	switch j.Network {
+	switch e.cfg.JobNetwork(j) {
 	case "registry", "open":
 		// Without a proxy (a host that forbids listening) a host-runner job uses
 		// the host's own route; containers never get here without one.
@@ -872,7 +899,10 @@ func (e *engine) networkFor(j config.Job) string {
 }
 
 // needsRoute reports whether j may reach beyond its own network.
-func needsRoute(j config.Job) bool { return j.Network == "registry" || j.Network == "open" }
+func (e *engine) needsRoute(j config.Job) bool {
+	n := e.cfg.JobNetwork(j)
+	return n == "registry" || n == "open"
+}
 
 // needsRelay reports whether j runs in a container that has no route to the AI
 // replay server: everything but a job on the registry network.
@@ -965,7 +995,8 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 			return
 		}
 		mw, flush := e.output(f, j.Name)
-		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.work, Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.shared(), Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		e.started(&spec)
 		if e.inContainer() {
 			spec.Caches = cache
 			spec.Script = fetchNodeTools(e.work, j) + j.Install
@@ -1002,6 +1033,15 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		}
 	})
 	return ir.ok, ir.msg, ir.env
+}
+
+// started fills in how a job's container is started.
+func (e *engine) started(s *Spec) {
+	r := e.cfg.Runner
+	s.Pull, s.OCIRuntime, s.AppArmor, s.TmpNoExec = r.Pull, r.OCIRuntime, r.AppArmor, r.TmpNoExec
+	if c, ok := e.exec.(Container); ok && c.Bin == "docker" && s.AppArmor == "" && r.Profile == "hardened" {
+		s.AppArmor = "docker-default" // docker passes over it where the machine has no AppArmor
+	}
 }
 
 // currentProxy returns the proxy if one is running, without starting one.
@@ -1058,7 +1098,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		}
 		for _, s := range j.Services {
 			need[s] = true
-			if needsRoute(j) {
+			if e.needsRoute(j) {
 				routed[s] = true
 			}
 		}
@@ -1102,7 +1142,9 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	for s := range need {
 		svc := e.cfg.Service(s)
 		image := e.cfg.Mirrored(svc.Image)
-		if why := e.unsigned(ctx, svc.Image); why != "" {
+		if why := e.unsigned(ctx, svc.Image); why != "" && e.cfg.Runner.Signer.Advice {
+			fmt.Fprintln(os.Stderr, "local-ci: "+why)
+		} else if why != "" {
 			e.svcErr[s] = why
 			continue
 		}

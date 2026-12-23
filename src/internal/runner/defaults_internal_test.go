@@ -9,7 +9,7 @@ import (
 )
 
 func TestAJobHasNoNetworkUnlessItAsksForOne(t *testing.T) {
-	e := &engine{}
+	e := &engine{cfg: &config.Config{}}
 	for asked, want := range map[string]string{"": "none", "none": "none", "registry": "registry", "open": "registry"} {
 		if got := e.networkFor(config.Job{Network: asked}); got != want {
 			t.Errorf("network %q: %s, want %s", asked, got, want)

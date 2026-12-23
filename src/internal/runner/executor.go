@@ -53,6 +53,10 @@ type Spec struct {
 	join   string // container whose network namespace the job shares
 	Stdout io.Writer
 	VM     *config.VM
+	// How the container is started; empty is the runtime's own default.
+	Pull, OCIRuntime, AppArmor string
+	TmpNoExec                  bool
+	Socket                     bool // mount the runtime's own socket
 }
 
 // Executor runs a Spec and returns the command's exit status.
@@ -321,6 +325,10 @@ func slug(s string) string {
 // Args builds the `run` argv. Exposed for tests: it is the security boundary.
 func (c Container) Args(s Spec) []string {
 	name := ContainerName(s.RunID, s.Job)
+	tmp := "exec"
+	if s.TmpNoExec {
+		tmp = "noexec"
+	}
 	args := append([]string{"run", "--rm", "--name", name, "--label", "local-ci.job=" + s.Job}, Labels(s.RunID)...)
 	args = append(args,
 		"--init", "--pids-limit", strconv.Itoa(cmp.Or(s.PIDs, 1024)),
@@ -328,7 +336,7 @@ func (c Container) Args(s Spec) []string {
 		"--cap-drop", "ALL",
 		"--cpus", s.CPUs, "--memory", s.Memory,
 		// Jobs write to /work, /out, /cache and /tmp; the image itself stays as built.
-		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g",
+		"--read-only", "--tmpfs", "/tmp:rw,"+tmp+",nosuid,nodev,size=1g",
 		"-e", "HOME=/tmp/home", "-e", "CI=true", "-e", "LOCAL_CI_OUT=/out",
 		"-w", "/work/"+strings.TrimPrefix(filepath.ToSlash(s.Subdir), "./"),
 	)
@@ -337,6 +345,16 @@ func (c Container) Args(s Spec) []string {
 	args = append(args, c.user()...)
 	if s.Platform != "" {
 		args = append(args, "--platform", s.Platform)
+	}
+	if s.OCIRuntime != "" {
+		args = append(args, "--runtime", s.OCIRuntime)
+	}
+	if s.AppArmor != "" {
+		args = append(args, "--security-opt", "apparmor="+s.AppArmor)
+	}
+	if s.Socket {
+		socket, group := runtimeSocket()
+		args = append(append(args, bind(socket, "/var/run/docker.sock")...), "--group-add", group)
 	}
 	if s.Caches != "" {
 		args = append(args, bind(s.Caches, "/cache")...)
@@ -372,12 +390,27 @@ func (c Container) Args(s Spec) []string {
 	if s.Image == config.ToolsImage {
 		// Built on this machine only; a pull would go looking for a registry.
 		args = append(args, "--pull", "never")
+	} else if s.Pull != "" {
+		args = append(args, "--pull", s.Pull)
 	}
 	start := "mkdir -p \"$HOME\" && "
 	if s.Caches != "" {
 		start = "export PATH=\"$PATH:" + cacheEnv["GOPATH"] + "/bin\" && " + start // where go install puts a program
 	}
 	return append(args, s.Image, "sh", "-c", start+s.Script)
+}
+
+// runtimeSocket is the socket of the container runtime and the group that may use it.
+// On macOS and Windows the socket is inside the runtime's own VM, where it is root's.
+func runtimeSocket() (path, group string) {
+	path = "/var/run/docker.sock"
+	if runtime.GOOS != "linux" {
+		return path, "0"
+	}
+	if p, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok {
+		path = p
+	}
+	return path, fileGroup(path)
 }
 
 // bind mounts a host folder. -v splits at colons, so a path with one takes the
