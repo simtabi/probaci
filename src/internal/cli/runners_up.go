@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,7 +34,7 @@ func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 		return nil, err
 	}
 	vmpal, _ := exec.LookPath("vmpal")
-	bin, err := runner.DetectRuntime(mine.Runtime)
+	bin, err := runner.DetectRuntime(cmp.Or(os.Getenv("PROBACI_RUNTIME"), mine.Runtime)) // as for a run
 	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}

@@ -25,7 +25,8 @@ import (
 const fakeRuntime = `#!/bin/sh
 d=$(dirname "$0")
 case "$1" in
-image) exit 0 ;;
+image) [ ! -f "$d/absent" ] ;;
+pull) exec sleep 20 ;;
 run)
   printf '%s\n' "$*" >> "$d/argv"
   while [ $# -gt 0 ]; do
@@ -33,15 +34,15 @@ run)
     --name) name=$2 ;;
     --env-file) env=$2 ;;
     --label) case "$2" in
-      probaci.pool=*) pool=${2#*=} ;; probaci.on=*) on=${2#*=} ;;
+      probaci.pool=*) pool=${2#*=} ;; probaci.on=*) on=${2#*=} ;; probaci.place=*) place=${2#*=} ;; probaci.limit=*) limit=${2#*=} ;;
       probaci.runner=*) id=${2#*=} ;; probaci.started=*) started=${2#*=} ;; esac ;;
     esac
     shift
   done
   if [ -f "$d/refuse" ]; then echo "no space left on device" >&2; exit 125; fi
   cat "$env" >> "$d/given"
-  echo "$pool|$on|$id|$started" > "$d/c/$name"; echo running > "$d/s/$name"; echo 0 > "$d/x/$name" ;;
-ps) ls "$d/c" ;;
+  echo "$pool|$on|$id|$started|$place|$limit" > "$d/c/$name"; echo running > "$d/s/$name"; echo 0 > "$d/x/$name" ;;
+ps) [ ! -f "$d/off" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }; ls "$d/c" ;;
 inspect)
   shift 3
   for n in "$@"; do echo "/$n|$(cat "$d/s/$n")|$(cat "$d/x/$n")|$(cat "$d/c/$n")"; done ;;
@@ -67,8 +68,9 @@ type world struct {
 	next    int64
 	now     time.Time
 	events  []Event
-	limit   int // requests an hour; 0 is a server without a limit
-	looked  int // how often the waiting jobs were read
+	gone    bool // the run was deleted after the list of runs was read
+	limit   int  // requests an hour; 0 is a server without a limit
+	looked  int  // how often the waiting jobs were read
 }
 
 func newWorld(t *testing.T, pool string) *world {
@@ -162,12 +164,18 @@ func newWorld(t *testing.T, pool string) *world {
 		}
 		return 200, map[string]any{"workflow_runs": runs}
 	})
-	reply("GET"+base+"/actions/runs/1/jobs", func(*http.Request) (int, any) {
+	reply("GET"+base+"/actions/runs/1/jobs", func(r *http.Request) (int, any) {
+		if w.gone {
+			return 404, nil
+		}
 		jobs := []any{map[string]any{"status": "in_progress", "labels": []string{"linux"}}}
 		for _, l := range w.waiting {
 			jobs = append(jobs, map[string]any{"status": "queued", "labels": l})
 		}
-		return 200, map[string]any{"jobs": jobs}
+		total, page := len(jobs), 1
+		_, _ = fmt.Sscan(r.URL.Query().Get("page"), &page)
+		jobs = jobs[min(total, (page-1)*100):min(total, page*100)]
+		return 200, map[string]any{"total_count": total, "jobs": jobs}
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -315,7 +323,7 @@ func TestAKilledSupervisorLeavesNothingTheNextOneDoesNotFind(t *testing.T) {
 	w.runners[8] = &Runner{ID: 8, Name: "office-mac", Status: "offline"}
 	w.runners[9] = &Runner{ID: 9, Name: "probaci-fast-00000000-bbbbbb", Status: "offline"} // of another computer
 	half := "probaci-fast-" + first.id + "-cccccc"
-	w.ok(os.WriteFile(filepath.Join(w.dir, "c", half), []byte("fast|widgets|10|1800000000"), 0o600))
+	w.ok(os.WriteFile(filepath.Join(w.dir, "c", half), []byte("fast|widgets|10|1800000000||"), 0o600))
 	w.set(half, "created", 0)
 	dir, err := Dir()
 	w.ok(err)
@@ -559,7 +567,7 @@ func TestAPoolThatCannotBeStartedIsExplained(t *testing.T) {
 }
 
 func TestARunnerGetsNothingOfThisComputer(t *testing.T) {
-	args := Args(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "n", "on", "id", 7, time.Unix(9, 0), "/f")
+	args := Args(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "n", "on", "a/b", "id", 7, time.Unix(9, 0), "/f")
 	line := strings.Join(args, " ")
 	for _, want := range []string{"--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit ", "--cpus 2", "--memory 4g", "--env-file /f", Image} {
 		if !strings.Contains(line, want) {

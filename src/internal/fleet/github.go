@@ -253,19 +253,29 @@ func (g GitHub) Queued(ctx context.Context, c Connection) (jobs [][]string, aske
 				return nil, asked, err
 			}
 			for _, r := range runs.Runs {
-				var got struct {
-					Jobs []struct {
-						Status string   `json:"status"`
-						Labels []string `json:"labels"`
-					} `json:"jobs"`
-				}
-				asked++
-				if err := g.get(ctx, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", repo, r.ID), &got); err != nil {
-					return nil, asked, err
-				}
-				for _, j := range got.Jobs {
-					if j.Status == "queued" {
-						jobs = append(jobs, j.Labels)
+				for page, read := 1, 0; page <= 10; page++ {
+					var got struct {
+						Total int `json:"total_count"`
+						Jobs  []struct {
+							Status string   `json:"status"`
+							Labels []string `json:"labels"`
+						} `json:"jobs"`
+					}
+					asked++
+					code, err := g.send(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, r.ID, page), nil, &got)
+					if code == http.StatusNotFound {
+						break // the run was deleted since the list was read
+					}
+					if err != nil {
+						return nil, asked, err
+					}
+					for _, j := range got.Jobs {
+						if j.Status == "queued" {
+							jobs = append(jobs, j.Labels)
+						}
+					}
+					if read += len(got.Jobs); len(got.Jobs) == 0 || read >= got.Total {
+						break
 					}
 				}
 			}

@@ -16,9 +16,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +46,11 @@ type Connection struct {
 
 // Place is the repository or organisation.
 func (c Connection) Place() string { return c.Repo + c.Org }
+
+// where is the place and its server, as a runner started for it remembers them.
+func (c Connection) where() string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(c.API, "/") + " " + c.Place()))
+}
 
 // Pool is a number of equal runners for one connection.
 type Pool struct {
@@ -131,11 +138,8 @@ func Update(ctx context.Context, change func(*Setup) error) error {
 	if err != nil {
 		return err
 	}
-	if err := change(s); err != nil {
-		return exitcode.New(exitcode.Usage, "%v", err)
-	}
-	if err := s.check(); err != nil {
-		return exitcode.New(exitcode.Usage, "%v", err)
+	if err := s.apply(change); err != nil {
+		return err
 	}
 	raw, err := yaml.Marshal(s)
 	if err != nil {
@@ -144,6 +148,48 @@ func Update(ctx context.Context, change func(*Setup) error) error {
 	// The temporary file it renames is made with mode 0600.
 	return store.WriteFileAtomic(file, append([]byte("# Written by probaci runners. It says where tokens are, and holds none.\n"), raw...))
 }
+
+// Try makes a change as Update does, and keeps nothing.
+func Try(change func(*Setup) error) (*Setup, error) {
+	s, err := Load()
+	if err != nil {
+		return nil, err
+	}
+	return s, s.apply(change)
+}
+
+func (s *Setup) apply(change func(*Setup) error) error {
+	before := slices.Clone(s.Pools)
+	err := change(s)
+	if err == nil {
+		err = s.check()
+	}
+	for _, p := range s.Pools {
+		if err == nil && !slices.ContainsFunc(before, func(b Pool) bool { return reflect.DeepEqual(b, p) }) {
+			err = p.fits(memory()) // a pool that is there already goes on working
+		}
+	}
+	if err != nil {
+		return exitcode.New(exitcode.Usage, "%v", err)
+	}
+	return nil
+}
+
+// fits says why this computer cannot hold a pool, given its memory in gigabytes, or 0
+// where that is not known.
+func (p Pool) fits(gigabytes int) error {
+	each, _ := strconv.Atoi(strings.TrimSuffix(p.Memory, "g")) // checked before
+	if gigabytes > 0 && each*p.Max > gigabytes {
+		return fmt.Errorf("%s: %d runners with %s each do not fit in the %dg of this computer", p.Name, p.Max, p.Memory, gigabytes)
+	}
+	if d, _ := time.ParseDuration(p.Timeout); p.Backend == "vm" && d > longestVM {
+		return fmt.Errorf("%s: a job in a VM can take %s at most, not %s", p.Name, longestVM, p.Timeout)
+	}
+	return nil
+}
+
+// longestVM leaves a new clone an hour to wait for its job.
+const longestVM = 22 * time.Hour
 
 func (s *Setup) check() error {
 	seen := map[string]bool{}
@@ -242,6 +288,11 @@ func (s *Setup) Connection(name string) (Connection, bool) {
 
 // Connect adds a connection.
 func (s *Setup) Connect(c Connection) error {
+	for _, have := range s.Connections {
+		if have.where() == c.where() { // each would clear up after the other
+			return fmt.Errorf("%s is already the connection %s", c.Place(), have.Name)
+		}
+	}
 	s.Connections = append(s.Connections, c)
 	return s.check()
 }

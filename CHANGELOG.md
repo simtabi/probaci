@@ -15,6 +15,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   own git configuration says which program and keys count, and a key must be fully trusted.
 - probaci runs gosec on itself in the pre-push and full tiers, as its CI does.
 - **Runners.** Runners that wait for a job are removed when their repository becomes public.
+  - `up` never removes a registration by number alone, so a connection that was changed to another place cannot cost
+    someone else their runner. One place can be connected once.
+  - One incomplete list from GitHub no longer stops a running job, and a deleted run no longer ends a look. Runs with more
+    than 100 jobs are read to the end.
+  - An idle VM is renewed before its day is over, instead of ending in the middle of a job. A new or changed VM pool may
+    have a time limit of 22 hours at most, and a pool may not have more memory than the computer.
+  - VM pools go on while the container runtime is off. A job of a removed pool still has its time limit. A runner that ends
+    without a job counts as a failure, so a broken pool waits instead of starting one after another.
+  - `up` no longer ends while GitHub cannot be asked and something may be left. `up --once` exits 4 when its runner fails.
+    Ctrl-C stops the download of an image. A job's very long line no longer breaks `runners events`.
+  - `PROBACI_RUNTIME` counts here too. `runners check` reads expressions around a matrix value, and warns of workflows
+    called from another repository.
 - **`init`** works when two languages share a folder: jobs with the same name get the language in front, such as
   `php-audit` and `node-audit`. Members of a pnpm, Yarn, Bun or npm workspace are installed and run with the workspace's
   package manager and lock file, and a change of that file runs their jobs. The format jobs of Python, .NET and Elixir

@@ -67,9 +67,15 @@ echo "$code" >"$exit.new" && mv "$exit.new" "$exit"`
 type vmFile struct {
 	Pool    string `json:"pool"`
 	On      string `json:"on"`
+	Place   string `json:"place,omitempty"`
+	Limit   string `json:"limit,omitempty"`
 	Runner  int64  `json:"runner"`
 	Started int64  `json:"started"`
 }
+
+// cloneLimit is how long a clone lives, less some time to end in. vmpal counts the time a
+// runner waits for a job too.
+const cloneLimit = 24*time.Hour - 15*time.Minute
 
 // Base is the VM that is cloned for each job.
 func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
@@ -81,7 +87,7 @@ func VMArgs(p Pool, name, jit string) []string {
 	return []string{
 		"run", p.Base(), "--name", name, "--isolated", "--in-background",
 		"--cpus", strconv.Itoa(p.CPUs), "--memory", strings.ToUpper(p.Memory),
-		"--timeout", "24h", // the most it takes; the supervisor stops a long job itself
+		"--timeout", "24h", // the most it takes, counted from the start; see cloneLimit
 		"--copy-in", jit + ":probaci-jit",
 		"--", "/bin/sh", "-c", inClone,
 	}
@@ -168,7 +174,7 @@ func (s *Supervisor) launchVM(p Pool, m machine, registration string) error {
 		return err
 	}
 	// First, so that whatever follows is found if this is cut off.
-	if err := store.WriteJSON(file+"vm", vmFile{Pool: m.pool, On: m.on, Runner: m.runner, Started: m.started.Unix()}); err != nil {
+	if err := store.WriteJSON(file+"vm", vmFile{Pool: m.pool, On: m.on, Place: m.place, Limit: p.Timeout, Runner: m.runner, Started: m.started.Unix()}); err != nil {
 		return err
 	}
 	if err := os.WriteFile(file+"jit", []byte(registration), 0o600); err != nil {
@@ -196,7 +202,8 @@ func (s *Supervisor) vms() ([]machine, error) {
 		if err := store.ReadJSON(file, &v); err != nil {
 			return nil, exitcode.New(exitcode.Environment, "%s: %v", file, err)
 		}
-		m := machine{name: name, pool: part[1], on: v.On, vm: true, runner: v.Runner, started: time.Unix(v.Started, 0), exit: -1}
+		m := machine{name: name, pool: part[1], on: v.On, place: v.Place, vm: true, runner: v.Runner, started: time.Unix(v.Started, 0), exit: -1}
+		m.limit, _ = time.ParseDuration(v.Limit)
 		// The lock is asked first: a runner that ends in between has written its exit by then.
 		m.alive = locked(strings.TrimSuffix(file, "vm") + "lock")
 		if raw, err := os.ReadFile(strings.TrimSuffix(file, "vm") + "exit"); err == nil && !m.alive {
@@ -274,11 +281,10 @@ func vmLog(name string) (string, bool) {
 		return "", false
 	}
 	defer f.Close()
-	const most = 4 << 20
-	if fi, err := f.Stat(); err == nil && fi.Size() > most {
-		_, _ = f.Seek(-most, io.SeekEnd)
+	if fi, err := f.Stat(); err == nil && fi.Size() > logBytes {
+		_, _ = f.Seek(-logBytes, io.SeekEnd)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, most))
+	raw, err := io.ReadAll(io.LimitReader(f, logBytes))
 	return clean(string(raw)), err == nil
 }
 

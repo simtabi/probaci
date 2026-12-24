@@ -332,7 +332,7 @@ func runnersCheck(g *globals) *cobra.Command {
 		Use: "check [path]", Short: "Check workflows for jobs a fork could send to your own runners",
 		Long: `check reads .github/workflows and reports, for each job that can reach a runner of your
 own: no condition that keeps a fork's pull request away, labels no pool of yours has,
-and no time limit. It knows the usual forms of the condition and reports any other.
+no time limit, and calls to workflows elsewhere. It knows the usual forms of the condition and reports any other.
 The first two make it exit 1.`,
 		Example: "  probaci runners check\n  probaci runners check ../widgets --json",
 		Args:    cobra.MaximumNArgs(1),
