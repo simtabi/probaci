@@ -66,6 +66,7 @@ type Supervisor struct {
 
 	id       string
 	clients  map[string]GitHub
+	looks    map[string]look      // by connection
 	busy     map[string]time.Time // since when, by runner
 	quiet    map[string]time.Time // no new runner before, by pool
 	failures map[string]int
@@ -76,6 +77,12 @@ type Supervisor struct {
 	refused  error             // why Once could not start it
 	seen     *Status           // what this look saw, for the pages; nil outside Up
 	why      map[string]string // the last failure, by pool
+}
+
+// look is the last time the waiting jobs of a connection were read.
+type look struct {
+	jobs [][]string
+	next time.Time
 }
 
 // machine is one container or clone of ours.
@@ -126,7 +133,7 @@ func (s *Supervisor) open(ctx context.Context) (*store.Lock, error) {
 	}
 	s.clients, s.busy, s.quiet = map[string]GitHub{}, map[string]time.Time{}, map[string]time.Time{}
 	s.failures, s.said, s.images = map[string]int{}, map[string]string{}, map[string]bool{}
-	s.halted, s.why = map[string]bool{}, map[string]string{}
+	s.halted, s.why, s.looks = map[string]bool{}, map[string]string{}, map[string]look{}
 	return lock, nil
 }
 
@@ -307,7 +314,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		if len(here) == 0 && len(pools) == 0 {
 			continue
 		}
-		kept, err := s.place(ctx, c, pools, here, drain, stage)
+		kept, err := s.place(ctx, c, pools, here, drain, stage, len(setup.Connections))
 		alive = append(alive, kept...)
 		if err != nil {
 			delete(s.clients, c.Name) // the token may have been replaced
@@ -341,7 +348,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 }
 
 // place looks after the runners of one connection, and notes the stage of each.
-func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here []machine, drain bool, stage map[string]string) ([]machine, error) {
+func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here []machine, drain bool, stage map[string]string, connections int) ([]machine, error) {
 	alive := slices.DeleteFunc(slices.Clone(here), func(m machine) bool { return !m.alive })
 	g, ok := s.clients[c.Name]
 	if !ok {
@@ -454,6 +461,12 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 	if drain {
 		return alive, nil
 	}
+	fresh := false
+	if !s.Once && slices.ContainsFunc(pools, func(p Pool) bool { return !p.Paused }) {
+		if fresh, err = s.look(ctx, g, c, connections); err != nil {
+			return alive, err
+		}
+	}
 	for _, p := range pools {
 		if p.Paused {
 			continue
@@ -466,15 +479,22 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 			if waiting = 1; len(idle[p.Name]) > 0 { // left by an earlier supervisor
 				s.once = idle[p.Name][0].name
 			}
-		} else if c.Org == "" {
-			if waiting, err = g.Waiting(ctx, c, p.Labels); err != nil {
-				return alive, err
+		} else {
+			for _, job := range s.looks[c.Name].jobs {
+				if serves(p.Labels, job) {
+					waiting++
+				}
 			}
 		}
 		if s.seen != nil {
 			s.seen.Waiting[p.Name] = waiting
 		}
-		want := min(max(p.Min, waiting), p.Max-working[p.Name])
+		need := waiting
+		if !s.Once && !fresh {
+			// Those jobs may have begun since, so what is there stays and nothing is added.
+			need = len(idle[p.Name])
+		}
+		want := min(max(p.Min, need), p.Max-working[p.Name])
 		for _, m := range idle[p.Name][min(len(idle[p.Name]), max(want, 0)):] {
 			if s.Now().Sub(m.started) > settle && !s.Once {
 				if err := retire(m, "nothing waits for it"); err != nil {
@@ -502,6 +522,28 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 		}
 	}
 	return alive, nil
+}
+
+// look reads the jobs that wait, unless it is too soon for that, and says whether it did.
+func (s *Supervisor) look(ctx context.Context, g GitHub, c Connection, connections int) (bool, error) {
+	last := s.looks[c.Name]
+	if s.Now().Before(last.next) {
+		return false, nil
+	}
+	limit, err := g.Limit(ctx)
+	if err != nil {
+		return false, err
+	}
+	jobs, asked, err := g.Queued(ctx, c)
+	last.next = time.Time{}
+	if wait := Pace(asked, limit, connections); wait > poll {
+		last.next = s.Now().Add(wait) // also after a failure, which used requests as well
+	}
+	if err == nil {
+		last.jobs = jobs
+	}
+	s.looks[c.Name] = last
+	return err == nil, err
 }
 
 // start registers a runner and starts its container.

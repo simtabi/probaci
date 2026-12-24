@@ -331,9 +331,6 @@ func (s *Setup) Obstacle(p Pool) string {
 	if p.Backend == "host" {
 		return "it runs jobs directly on this computer, which probaci cannot start yet; use a pool with --backend vm or container"
 	}
-	if c, _ := s.Connection(p.On); c.Org != "" && p.Min == 0 {
-		return "it serves an organisation, where probaci cannot see which jobs wait; its least number of runners has to be 1 or more (--min 1)"
-	}
 	return ""
 }
 

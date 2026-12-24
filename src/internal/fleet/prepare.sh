@@ -11,6 +11,11 @@ case "$(uname -m)" in
 esac
 command -v apt-get >/dev/null || { echo "this needs Ubuntu or Debian" >&2; exit 1; }
 
+# Ubuntu updates itself soon after it starts, and holds apt's locks meanwhile. That would
+# get in the way here and in every job, since each job's clone has just started.
+# Without their timers these still start, so they are masked.
+systemctl mask --now apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service
+
 # Finish what an earlier try left half done; apt refuses to work before that.
 dpkg --configure -a || true
 
@@ -22,8 +27,14 @@ if ! getent hosts github.com >/dev/null; then
   getent hosts github.com >/dev/null || { echo "the VM cannot look up names" >&2; exit 1; }
 fi
 
-apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl git jq unzip xz-utils zip \
+# One that had begun may still be finishing.
+tries=0
+until apt-get update; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 24 ] || { echo "apt cannot read its package lists" >&2; exit 1; }
+  sleep 5
+done
+apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl git jq unzip xz-utils zip \
   build-essential python3 python3-venv sudo docker.io docker-buildx docker-compose-v2
 usermod -aG docker "$account"
 systemctl enable --now docker

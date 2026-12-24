@@ -40,6 +40,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
 | `runners pool add\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--image`, `--vm`, `--i-understand`, `--dry-run` |
 | `runners vm prepare [vm]` | install GitHub's runner, git and Docker in a VM, for pools with `--backend vm`; `--show` |
+| `runners import ci-vm` | make the connection and pool that ci-vm served; `--repo`, `--org`, `--on`, `--token-from`, `--dry-run` |
 | `runners up` | start runners when jobs wait, until Ctrl-C; `--pool`, `--once` |
 | `runners status`, `runners doctor` | whether `up` is running and what it last saw; what is missing or broken, and how to fix it |
 | `runners pause <pool>`, `runners resume <pool>` | take no new jobs, and take them again |

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/report"
@@ -182,37 +183,108 @@ func (g GitHub) Remove(ctx context.Context, c Connection, id int64) (bool, error
 	return err == nil, err
 }
 
-// Waiting counts the jobs of a repository that wait for a runner with these labels. A run
-// that has begun can still have such jobs, so those are read too, the newest 20 of each.
-func (g GitHub) Waiting(ctx context.Context, c Connection, labels []string) (int, error) {
-	n := 0
-	for _, state := range []string{"queued", "in_progress"} {
-		var runs struct {
-			Runs []struct {
-				ID int64 `json:"id"`
-			} `json:"workflow_runs"`
+// Repos lists the repositories an organisation's runners can serve: its private ones that
+// are still in use. For a repository it is that one.
+func (g GitHub) Repos(ctx context.Context, c Connection) ([]string, error) {
+	if c.Org == "" {
+		return []string{c.Repo}, nil
+	}
+	out := []string{}
+	for page := 1; page <= 100; page++ {
+		var got []struct {
+			Name     string `json:"full_name"`
+			Private  bool   `json:"private"`
+			Archived bool   `json:"archived"`
+			Disabled bool   `json:"disabled"`
 		}
-		if err := g.get(ctx, c.path()+"/actions/runs?per_page=20&status="+state, &runs); err != nil {
-			return 0, err
+		if err := g.get(ctx, fmt.Sprintf("/orgs/%s/repos?type=private&per_page=100&page=%d", c.Org, page), &got); err != nil {
+			return nil, err
 		}
-		for _, r := range runs.Runs {
-			var jobs struct {
-				Jobs []struct {
-					Status string   `json:"status"`
-					Labels []string `json:"labels"`
-				} `json:"jobs"`
+		for _, r := range got {
+			// The name goes into the next address, so only a name gets there.
+			if r.Private && !r.Archived && !r.Disabled && repoRe.MatchString(r.Name) {
+				out = append(out, r.Name)
 			}
-			if err := g.get(ctx, fmt.Sprintf("%s/actions/runs/%d/jobs?per_page=100", c.path(), r.ID), &jobs); err != nil {
-				return 0, err
+		}
+		if len(got) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// Queued returns the labels of each job that waits at the place, and how many requests
+// that took. A run that has begun can still have such jobs, so those are read too, the
+// newest 20 of each.
+func (g GitHub) Queued(ctx context.Context, c Connection) (jobs [][]string, asked int, err error) {
+	repos, err := g.Repos(ctx, c)
+	if err != nil {
+		return nil, 1, err
+	}
+	if c.Org != "" {
+		asked = 1 + len(repos)/100
+	}
+	for _, repo := range repos {
+		for _, state := range []string{"queued", "in_progress"} {
+			var runs struct {
+				Runs []struct {
+					ID int64 `json:"id"`
+				} `json:"workflow_runs"`
 			}
-			for _, j := range jobs.Jobs {
-				if j.Status == "queued" && serves(labels, j.Labels) {
-					n++
+			asked++
+			code, err := g.send(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs?per_page=20&status="+state, nil, &runs)
+			if code == http.StatusNotFound && c.Org != "" {
+				break // it went since the list was read
+			}
+			if err != nil {
+				return nil, asked, err
+			}
+			for _, r := range runs.Runs {
+				var got struct {
+					Jobs []struct {
+						Status string   `json:"status"`
+						Labels []string `json:"labels"`
+					} `json:"jobs"`
+				}
+				asked++
+				if err := g.get(ctx, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", repo, r.ID), &got); err != nil {
+					return nil, asked, err
+				}
+				for _, j := range got.Jobs {
+					if j.Status == "queued" {
+						jobs = append(jobs, j.Labels)
+					}
 				}
 			}
 		}
 	}
-	return n, nil
+	return jobs, asked, nil
+}
+
+// Limit is how many requests GitHub takes from the token in an hour, or 0 where a server
+// has no limit. Asking does not count.
+func (g GitHub) Limit(ctx context.Context) (int, error) {
+	var got struct {
+		Resources struct {
+			Core struct {
+				Limit int `json:"limit"`
+			} `json:"core"`
+		} `json:"resources"`
+	}
+	code, err := g.send(ctx, http.MethodGet, "/rate_limit", nil, &got)
+	if code == http.StatusNotFound {
+		return 0, nil
+	}
+	return got.Resources.Core.Limit, err
+}
+
+// Pace is the time between two looks that take so many requests each: 30 seconds, or
+// longer so that all connections together stay under half of what the token may ask.
+func Pace(asked, limit, connections int) time.Duration {
+	if limit <= 0 {
+		return poll
+	}
+	return max(poll, time.Duration(asked*connections*2)*time.Hour/time.Duration(limit))
 }
 
 // serves reports whether a runner with the labels has gets a job that asks for wants.

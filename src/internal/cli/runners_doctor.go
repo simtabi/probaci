@@ -80,7 +80,21 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			add("connection "+conn.Name, "fail", err.Error(), "give the token what it needs, or disconnect and connect "+conn.Place()+" again")
 			continue
 		}
-		add("connection "+conn.Name, "ok", conn.Place()+" is private and its token may manage runners", "")
+		if conn.Org == "" {
+			add("connection "+conn.Name, "ok", conn.Place()+" is private and its token may manage runners", "")
+			continue
+		}
+		repos, err := client.Repos(ctx, conn)
+		limit := 0
+		if err == nil {
+			limit, err = client.Limit(ctx)
+		}
+		if err != nil {
+			add("connection "+conn.Name, "fail", err.Error(), "give the token the right to read the organisation's private repositories")
+			continue
+		}
+		every := fleet.Pace(1+2*len(repos), limit, len(setup.Connections)).Round(time.Second)
+		add("connection "+conn.Name, "ok", fmt.Sprintf("the token may manage the runners of %s; its %d private repositories are looked at every %s", conn.Place(), len(repos), every), "")
 	}
 	if len(setup.Connections) > 0 && len(setup.Pools) == 0 {
 		add("pools", "warn", "none yet", "probaci runners pool add NAME --on "+setup.Connections[0].Name+" --backend container")

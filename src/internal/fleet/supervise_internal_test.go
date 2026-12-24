@@ -67,6 +67,8 @@ type world struct {
 	next    int64
 	now     time.Time
 	events  []Event
+	limit   int // requests an hour; 0 is a server without a limit
+	looked  int // how often the waiting jobs were read
 }
 
 func newWorld(t *testing.T, pool string) *world {
@@ -103,38 +105,57 @@ func newWorld(t *testing.T, pool string) *world {
 	}
 	const base = " /repos/acme/widgets"
 	reply("GET"+base, func(*http.Request) (int, any) { return 200, map[string]any{"private": !w.public} })
-	reply("GET"+base+"/actions/runners", func(*http.Request) (int, any) {
-		list := []any{}
-		for _, r := range w.runners {
-			list = append(list, map[string]any{"id": r.ID, "name": r.Name, "status": r.Status, "busy": r.Busy})
-		}
-		return 200, map[string]any{"total_count": len(list), "runners": list}
+	reply("GET /orgs/acme/actions/runner-groups/1", func(*http.Request) (int, any) {
+		return 200, map[string]any{"allows_public_repositories": w.public}
 	})
-	reply("POST"+base+"/actions/runners/generate-jitconfig", func(r *http.Request) (int, any) {
-		var in struct {
-			Name   string   `json:"name"`
-			Labels []string `json:"labels"`
+	reply("GET /orgs/acme/repos", func(*http.Request) (int, any) {
+		repo := func(name string, private, archived bool) map[string]any {
+			return map[string]any{"full_name": name, "private": private, "archived": archived}
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !slices.Equal(in.Labels, []string{"self-hosted", "linux"}) {
-			return 400, nil
-		}
-		w.next++
-		w.runners[w.next] = &Runner{ID: w.next, Name: in.Name, Status: "offline"}
-		return 201, map[string]any{"runner": map[string]any{"id": w.next}, "encoded_jit_config": w.secret}
+		// Asking for the runs of any but widgets is answered with 404 by the server.
+		return 200, []any{repo("acme/widgets", true, false), repo("acme/open", false, false), repo("acme/old", true, true), repo("acme/../evil", true, false)}
 	})
-	reply("DELETE"+base+"/actions/runners/{id}", func(r *http.Request) (int, any) {
-		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if w.runners[id] == nil {
+	reply("GET /rate_limit", func(*http.Request) (int, any) {
+		if w.limit == 0 {
 			return 404, nil
 		}
-		if w.runners[id].Busy || w.taken {
-			return 422, nil
-		}
-		delete(w.runners, id)
-		return 204, nil
+		return 200, map[string]any{"resources": map[string]any{"core": map[string]any{"limit": w.limit}}}
 	})
+	for _, base := range []string{base, " /orgs/acme"} {
+		reply("GET"+base+"/actions/runners", func(*http.Request) (int, any) {
+			list := []any{}
+			for _, r := range w.runners {
+				list = append(list, map[string]any{"id": r.ID, "name": r.Name, "status": r.Status, "busy": r.Busy})
+			}
+			return 200, map[string]any{"total_count": len(list), "runners": list}
+		})
+		reply("POST"+base+"/actions/runners/generate-jitconfig", func(r *http.Request) (int, any) {
+			var in struct {
+				Name   string   `json:"name"`
+				Labels []string `json:"labels"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !slices.Equal(in.Labels, []string{"self-hosted", "linux"}) {
+				return 400, nil
+			}
+			w.next++
+			w.runners[w.next] = &Runner{ID: w.next, Name: in.Name, Status: "offline"}
+			return 201, map[string]any{"runner": map[string]any{"id": w.next}, "encoded_jit_config": w.secret}
+		})
+		reply("DELETE"+base+"/actions/runners/{id}", func(r *http.Request) (int, any) {
+			id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if w.runners[id] == nil {
+				return 404, nil
+			}
+			if w.runners[id].Busy || w.taken {
+				return 422, nil
+			}
+			delete(w.runners, id)
+			return 204, nil
+		})
+	}
 	reply("GET"+base+"/actions/runs", func(r *http.Request) (int, any) {
 		// One run that has begun, whose other jobs still wait.
+		w.looked++
 		runs := []any{}
 		if r.URL.Query().Get("status") == "in_progress" {
 			runs = append(runs, map[string]any{"id": 1})
@@ -496,7 +517,7 @@ func TestAPoolThatCannotBeStartedIsExplained(t *testing.T) {
 		{[]Pool{pool("container", "repo", 0)}, "other", false, "no pool"},
 		{[]Pool{pool("host", "repo", 0)}, "", false, "cannot start yet"},
 		{[]Pool{pool("vm", "repo", 0)}, "", false, ""},
-		{[]Pool{pool("container", "org", 0)}, "", false, "--min 1"},
+		{[]Pool{pool("container", "org", 0)}, "", false, ""},
 		{[]Pool{pool("container", "org", 1)}, "", false, ""},
 		{[]Pool{pool("host", "repo", 0), pool("container", "repo", 0)}, "container", false, ""},
 		{[]Pool{pool("container", "repo", 0), pool("container", "repo", 0)}, "", true, "--pool"},
@@ -654,5 +675,69 @@ func TestWhyAPoolFailsIsWrittenDownAndForgotten(t *testing.T) {
 	w.step(s, false)
 	if st, _ := Last(); len(st.Unread) != 0 {
 		t.Errorf("%+v", st)
+	}
+}
+
+// serveOrg makes the connection one of the whole organisation.
+func (w *world) serveOrg() {
+	file, err := File()
+	w.ok(err)
+	raw, err := os.ReadFile(file)
+	w.ok(err)
+	w.ok(os.WriteFile(file, []byte(strings.Replace(string(raw), "repo: acme/widgets", "org: acme", 1)), 0o600))
+}
+
+func TestAnOrganisationsWaitingJobGetsARunner(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 2")
+	w.serveOrg()
+	s := w.opened()
+	w.step(s, false)
+	if got := w.containers(); len(got) != 0 {
+		t.Fatalf("nothing waits, but %v was started", got)
+	}
+	if w.looked != 2 {
+		t.Errorf("%d lists of runs were read; the one private repository in use has two", w.looked)
+	}
+	w.waiting = [][]string{{"self-hosted", "linux"}, {"windows"}}
+	w.step(s, false)
+	if got := w.containers(); len(got) != 1 {
+		t.Fatalf("one job waits for the pool's labels, but %v was started", got)
+	}
+}
+
+func TestAnOrganisationIsLookedAtLessOftenWhenRequestsAreFew(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 2")
+	w.serveOrg()
+	w.limit = 100 // 4 requests a look, at most 50 an hour: every 288 seconds
+	w.waiting = [][]string{{"self-hosted", "linux"}}
+	s := w.opened()
+	w.step(s, false)
+	if len(w.containers()) != 1 || w.looked != 2 {
+		t.Fatalf("%v after %d reads", w.containers(), w.looked)
+	}
+	// The job has begun, and what was read before says that it waits.
+	w.mu.Lock()
+	w.runner().Status, w.runner().Busy = "online", true
+	w.mu.Unlock()
+	w.now = w.now.Add(287 * time.Second)
+	w.step(s, false)
+	if len(w.containers()) != 1 || w.looked != 2 {
+		t.Errorf("too soon: %v after %d reads", w.containers(), w.looked)
+	}
+	w.now = w.now.Add(time.Second)
+	w.step(s, false)
+	if len(w.containers()) != 2 || w.looked != 4 {
+		t.Errorf("a second job waits: %v after %d reads", w.containers(), w.looked)
+	}
+}
+
+func TestThePaceStaysUnderHalfTheLimit(t *testing.T) {
+	for _, c := range []struct {
+		asked, limit, connections int
+		want                      time.Duration
+	}{{3, 5000, 1, poll}, {91, 5000, 1, 131040 * time.Millisecond}, {91, 5000, 2, 262080 * time.Millisecond}, {91, 0, 1, poll}} {
+		if got := Pace(c.asked, c.limit, c.connections); got != c.want {
+			t.Errorf("%+v: %s", c, got)
+		}
 	}
 }

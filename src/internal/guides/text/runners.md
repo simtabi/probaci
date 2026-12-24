@@ -52,10 +52,10 @@ probaci runners pool add fast --on widgets --backend container --max 2 --labels 
 probaci runners up
 ```
 
-`up` works in this terminal until Ctrl-C. Every 30 seconds it asks GitHub which jobs wait for the labels of a pool, and starts a container or a clone of a VM for each, up to `--max`. `--min` keeps some ready. A runner takes one job, then GitHub forgets it and probaci removes its container or clone.
+`up` works in this terminal until Ctrl-C. Every 30 seconds, or less often [when that takes many requests](#how-often-github-is-asked), it asks GitHub which jobs wait for the labels of a pool, and starts a container or a clone of a VM for each, up to `--max`. `--min` keeps some ready. A runner takes one job, then GitHub forgets it and probaci removes its container or clone.
 
 - **`host` cannot be started yet.** `up` refuses such a pool; choose another with `--pool`.
-- **An organisation needs `--min 1` or more**, because probaci counts waiting jobs only for a repository.
+- **For an organisation**, `up` looks at every private repository that is not archived. The organisation's default runner group has to serve them; for one it does not serve, a runner would start and find no job.
 - **`up --once`** starts one runner, waits until it has done a job, and ends.
 - **Ctrl-C** removes idle runners and waits for running jobs. A second Ctrl-C leaves those running, and the next `up` finds them.
 - **A job that takes longer than `--timeout`** is stopped. The time starts again when `up` does.
@@ -79,6 +79,18 @@ A paused pool takes no new job; its idle runners go and its running jobs finish.
 | what one runner printed | `probaci runners logs <runner>` |
 | what a killed `up` left | `probaci runners clean --dry-run`, then without it |
 
+### How often GitHub is asked
+
+GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended, so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
+
+### Coming from ci-vm
+
+```bash
+probaci runners import ci-vm --repo acme/widgets --dry-run
+```
+
+This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. The VM is used as it is. Nothing of ci-vm's changes: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
+
 ### Jobs in a VM
 
 This needs a Mac with VMPal and its `vmpal` command. Make one Ubuntu VM, and let probaci install GitHub's runner, git, Docker and build tools in it:
@@ -94,6 +106,7 @@ probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g
 
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Another VM** is named with `--vm NAME`. It needs GitHub's runner in `~/actions-runner`, as `vm prepare` and [ci-vm](https://github.com/simtabi/ci-vm) put it there.
+- **Ubuntu's automatic updates are turned off in it**, because they would hold the package lock while a job installs something. Run `vm prepare` now and then for the updates of what it installs.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
 
