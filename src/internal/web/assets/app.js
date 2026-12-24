@@ -1,4 +1,5 @@
-// The pages' own script. Every page works without it, apart from live updates.
+// The pages' own script. Every page works without it, apart from live updates and
+// the choice of a theme.
 // Text is only ever set with textContent. The runners' pages take over one region of
 // the same page as this server drew it anew, where every value is escaped.
 (function () {
@@ -32,14 +33,34 @@
     a.href = u.pathname + u.search;
   });
 
+  document.querySelectorAll("details.accordion-item").forEach(function (d) {
+    d.addEventListener("toggle", function () { d.firstElementChild.classList.toggle("collapsed", !d.open); });
+  });
+
+  // A tab keeps its place in the address, so that a reload and the live pages open it.
+  var Tab = window.tabler && window.tabler.Tab;
+  function tabs(root) {
+    if (!Tab) { return; }
+    root.querySelectorAll('[data-bs-toggle="tab"].active').forEach(function (a) { Tab.getOrCreateInstance(a); });
+  }
+  document.addEventListener("shown.bs.tab", function (ev) {
+    var u = new URL(window.location.href);
+    u.searchParams.set("tab", ev.target.getAttribute("data-bs-target").slice(1));
+    window.history.replaceState(null, "", u);
+  });
+
   var region = document.getElementById("runners");
   var changes = region && region.getAttribute("data-events");
   if (changes && window.EventSource) {
     var pending = 0;
+    var busy = function () {
+      var at = document.activeElement;
+      return region.contains(at) && !at.id || dialog.classList.contains("show");
+    };
     var redraw = function () {
       window.clearTimeout(pending);
-      // Not under someone's cursor, and not behind an open question.
-      if (region.contains(document.activeElement) || dialog.classList.contains("show")) {
+      // Not under someone's cursor, and not behind an open question. A tab is found again.
+      if (busy()) {
         pending = window.setTimeout(redraw, 2000);
         return;
       }
@@ -49,11 +70,16 @@
       }).then(function (text) {
         var fresh = new DOMParser().parseFromString(text, "text/html").getElementById("runners");
         if (!fresh) { return; }
+        if (busy()) { pending = window.setTimeout(redraw, 2000); return; }
+        var at = region.contains(document.activeElement) ? document.activeElement.id : "";
         fresh = document.adoptNode(fresh);
         var said = document.getElementById("runners-said");
         if (said.textContent !== fresh.getAttribute("data-summary")) { said.textContent = fresh.getAttribute("data-summary"); }
         region.replaceWith(fresh);
         region = fresh;
+        tabs(region);
+        var again = at && document.getElementById(at);
+        if (again) { again.focus({ preventScroll: true }); }
       }).catch(function () { /* the next change tries again */ });
     };
     new EventSource(changes).addEventListener("changed", redraw);
@@ -72,6 +98,7 @@
   log.textContent = "";
   var list = document.getElementById("job-list");
   var progress = document.getElementById("progress");
+  var bar = document.getElementById("bar");
   function make(tag, cls, text) {
     var n = document.createElement(tag);
     n.className = cls;
@@ -85,8 +112,10 @@
       var reason = make("span", "d-block text-secondary small");
       reason.setAttribute("data-role", "reason");
       name.appendChild(reason);
-      var status = make("span", "badge");
-      status.setAttribute("data-role", "status");
+      var status = make("span", "status");
+      var word = make("span", "");
+      word.setAttribute("data-role", "status");
+      status.append(make("span", "status-dot"), word);
       var time = make("span", "text-secondary small me-2");
       time.setAttribute("data-role", "time");
       var end = make("span", "text-nowrap ms-2");
@@ -117,13 +146,17 @@
     var e = JSON.parse(msg.data);
     var r = row(e.index, e.job);
     var status = r.querySelector("[data-role=status]");
-    status.className = "badge " + e.class;
     status.textContent = e.status;
+    status.parentNode.className = "status " + e.class;
+    status.previousElementSibling.classList.toggle("status-dot-animated", e.status === "running");
     r.querySelector("[data-role=reason]").textContent = e.reason;
     r.since = e.status === "running" ? performance.now() - e.ms : undefined;
     r.querySelector("[data-role=time]").textContent = e.status === "pending" ? "" : duration(e.ms);
     var all = Array.prototype.map.call(list.children, function (n) { return n.querySelector("[data-role=status]").textContent; });
-    progress.textContent = all.filter(function (s) { return s !== "pending" && s !== "running"; }).length + " of " + all.length;
+    var over = all.filter(function (s) { return s !== "pending" && s !== "running"; }).length;
+    progress.textContent = over + " of " + all.length;
+    bar.max = all.length;
+    bar.value = over;
   });
   source.addEventListener("line", function (msg) {
     var e = JSON.parse(msg.data);

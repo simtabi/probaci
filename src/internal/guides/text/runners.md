@@ -109,7 +109,7 @@ The container image is GitHub's own, named with its checksum. GitHub stops accep
 
 ## In the browser
 
-[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the connections, and the workflow check. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
 
 The pages change nothing unless you allow it:
 

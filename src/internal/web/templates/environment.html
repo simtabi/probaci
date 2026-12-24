@@ -1,12 +1,18 @@
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{$first := "all"}}{{if .Wrong}}{{$first = "fix"}}{{end}}{{$open := $.Open $first "fix" "all"}}
 {{template "header" "Environment"}}
 <div class="page-body"><div class="container-xl">
 {{template "projects" .}}
 <section class="card" aria-label="Checks">
-  <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Details</th><th scope="col">Fix</th></tr></thead>
-    <tbody>{{range .Checks}}<tr><td>{{plain .Name}}</td><td>{{template "status" .Status}}</td><td class="text-break">{{plain .Detail}}</td><td class="text-break">{{plain .Fix}}</td></tr>{{end}}</tbody>
-  </table></div>
+  <div class="card-header"><ul class="nav nav-tabs card-header-tabs" aria-label="Checks">
+    {{template "tab" $.Tab $open "fix" "To look at" (len .Wrong)}}{{template "tab" $.Tab $open "all" "All checks" (len .Checks)}}
+  </ul></div>
+  <div class="tab-content">
+    <div class="tab-pane{{if eq $open "fix"}} active{{end}}" id="fix">{{if .Wrong}}{{template "checks" .Wrong}}{{else}}<div class="empty"><p class="empty-title">Nothing to fix</p><p class="empty-subtitle text-secondary">This machine has all that a run needs.</p></div>{{end}}</div>
+    <div class="tab-pane{{if eq $open "all"}} active{{end}}" id="all">{{template "checks" .Checks}}</div>
+  </div>
 </section>
 </div></div>
 {{end}}{{end}}
+{{define "checks"}}<div class="list-group list-group-flush">
+  {{range .}}<div class="list-group-item"><div class="row g-2 align-items-start"><div class="col"><h2 class="h4 mb-0">{{plain .Name}}</h2><div class="text-secondary text-break">{{plain .Detail}}</div>{{if .Fix}}<div class="text-break mt-1">{{plain .Fix}}</div>{{end}}</div><div class="col-auto">{{template "status" .Status}}</div></div></div>{{end}}
+</div>{{end}}

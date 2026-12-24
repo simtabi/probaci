@@ -1,44 +1,51 @@
-{{define "content"}}{{with .Data}}{{$id := .ID}}
+{{define "content"}}{{with .Data}}{{$id := .ID}}{{$first := "jobs"}}{{if .Wrong}}{{$first = "read"}}{{end}}{{if .Guardrails}}{{$first = "weakened"}}{{end}}
+{{$open := $.Open $first "read" "jobs" "weakened" "details"}}
 <div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center">
-  <div class="col"><div class="page-pretitle">{{base .Project}} · {{plain .Tier}}</div><h1 class="page-title">{{stamp .Started}}<span class="ms-2">{{template "status" .Status}}</span></h1></div>
+  <div class="col"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runs">Runs</a></li><li class="breadcrumb-item active" aria-current="page">{{base .Project}}</li></ol><h1 class="page-title">{{stamp .Started}}<span class="ms-2">{{template "status" .Status}}</span></h1></div>
   <div class="col-auto"><a class="btn" href="/runs/{{$id}}/record.json">{{icon "download"}}Record</a></div>
 </div></div></div>
 <div class="page-body"><div class="container-xl">
 {{if .Verified}}<div class="alert alert-warning" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">This record was changed after it was written</h2><div class="alert-description">{{plain .Verified.Error}}</div></div></div>{{end}}
-<div class="card mb-3"><div class="card-body"><div class="datagrid">
-  <div class="datagrid-item"><div class="datagrid-title">Result</div><div class="datagrid-content">{{plain .ExitName}} (exit {{.ExitCode}})</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Tested</div><div class="datagrid-content">{{if .Selection.Committed}}{{plain .Selection.Committed}}{{else if .Selection.Staged}}the git index{{else}}the files on disk{{end}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Commit</div><div class="datagrid-content">{{if .Commit}}{{short .Commit}}{{if .Branch}} on {{plain .Branch}}{{end}}{{if .Dirty}}, with changes{{end}}{{else}}none{{end}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Selection</div><div class="datagrid-content">{{if .Selection.Partial}}part of the tier{{else}}the whole tier{{end}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Tests</div><div class="datagrid-content">{{.TestCount}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Time</div><div class="datagrid-content">{{dur .DurationMS}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Ran on</div><div class="datagrid-content">{{plain .Host.OS}}/{{plain .Host.Arch}}{{if .Host.Runtime}}, {{plain .Host.Runtime}}{{end}}</div></div>
-  <div class="datagrid-item"><div class="datagrid-title">Config hash</div><div class="datagrid-content">{{short .ConfigHash}}</div></div>
-</div></div></div>
-
-{{if .Guardrails}}
-<section class="card mb-3" aria-labelledby="guardrails">
-  <div class="card-header"><h2 class="card-title" id="guardrails">Weakened checks</h2></div>
-  <div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th scope="col">Rule</th><th scope="col">Where</th><th scope="col">What</th><th scope="col">Approved</th></tr></thead><tbody>
-  {{range .Guardrails}}<tr><td>{{plain .Rule}}</td><td class="text-break">{{plain .File}}{{if .Line}}:{{.Line}}{{end}}</td><td class="text-break">{{plain .Message}}</td><td>{{if .Approved}}yes{{else}}no{{end}}</td></tr>{{end}}
-  </tbody></table></div>
-</section>{{end}}
-
-<section class="card" aria-labelledby="jobs">
-  <div class="card-header"><h2 class="card-title" id="jobs">Jobs</h2></div>
-  <div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th scope="col">Job</th><th scope="col">Result</th><th scope="col">Details</th><th scope="col">Time</th><th scope="col"><span class="visually-hidden">Log</span></th></tr></thead>
-    <tbody>{{range .Jobs}}<tr>
-      <td class="text-break">{{plain .Name}}<div class="text-secondary small">{{plain .Kind}}{{if .Dir}} in {{plain .Dir}}{{end}}</div></td>
-      <td>{{template "status" .Status}}</td>
-      <td class="text-break">{{plain .Reason}}
-        {{range .Warnings}}<div class="small">Warning: {{plain .}}</div>{{end}}
-        {{range .Failures}}<div class="failure"><strong>{{if .File}}{{plain .File}}{{if .Line}}:{{.Line}}{{end}}{{else if .Test}}{{plain .Test}}{{end}}</strong>{{if .Rule}} <span class="text-secondary">{{plain .Rule}}</span>{{end}}<div>{{plain .Message}}</div>{{if .Log}}<pre class="log mt-1" tabindex="0">{{range .Log}}{{plain .}}
-{{end}}</pre>{{end}}</div>{{end}}</td>
-      <td class="text-nowrap text-secondary">{{dur .DurationMS}}</td>
-      <td>{{if .LogPath}}<a class="btn btn-sm" href="/runs/{{$id}}/log?job={{.Name}}" aria-label="Log of {{plain .Name}}">{{icon "file-text"}}Log</a>{{end}}</td>
-    </tr>{{end}}</tbody>
-  </table></div>
-</section>
+<div class="row row-deck row-cards">
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "adjustments"}}</span></div><div class="col"><div class="text-secondary">Tier</div><div class="h3 mb-0">{{plain .Tier}}</div><div class="text-secondary small text-truncate">{{if .Selection.Partial}}part of the tier{{else}}the whole tier{{end}}</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "server"}}</span></div><div class="col"><div class="text-secondary">Jobs</div><div class="h3 mb-0">{{len .Jobs}}</div><div class="text-secondary small text-truncate">{{plain .ExitName}} (exit {{.ExitCode}})</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "file-text"}}</span></div><div class="col"><div class="text-secondary">Tests</div><div class="h3 mb-0">{{.TestCount}}</div><div class="text-secondary small text-truncate">{{if .Commit}}{{short .Commit}}{{if .Branch}} on {{plain .Branch}}{{end}}{{else}}no commit{{end}}</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "clock"}}</span></div><div class="col"><div class="text-secondary">Time</div><div class="h3 mb-0">{{dur .DurationMS}}</div><div class="text-secondary small text-truncate">on {{plain .Host.OS}}/{{plain .Host.Arch}}</div></div></div></div></div></div>
+  <div class="col-12"><section class="card" aria-label="The run">
+    <div class="card-header"><ul class="nav nav-tabs card-header-tabs" aria-label="The run">
+      {{if .Guardrails}}{{template "tab" $.Tab $open "weakened" "Weakened checks" (len .Guardrails)}}{{end}}{{if .Wrong}}{{template "tab" $.Tab $open "read" "To read" (len .Wrong)}}{{end}}{{template "tab" $.Tab $open "jobs" "Jobs" (len .Jobs)}}{{template "tab" $.Tab $open "details" "Details" -1}}
+    </ul></div>
+    <div class="tab-content">
+      {{if .Guardrails}}<div class="tab-pane{{if eq $open "weakened"}} active{{end}}" id="weakened"><div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th scope="col">Rule</th><th scope="col">Where</th><th scope="col">What</th><th scope="col">Approved</th></tr></thead><tbody>
+      {{range .Guardrails}}<tr><td>{{plain .Rule}}</td><td class="text-break">{{plain .File}}{{if .Line}}:{{.Line}}{{end}}</td><td class="text-break">{{plain .Message}}</td><td>{{if .Approved}}yes{{else}}no{{end}}</td></tr>{{end}}
+      </tbody></table></div></div>{{end}}
+      {{if .Wrong}}<div class="tab-pane{{if eq $open "read"}} active{{end}}" id="read"><div class="list-group list-group-flush">
+        {{range .Wrong}}<div class="list-group-item">
+          <div class="row align-items-center g-2"><div class="col"><h2 class="h4 mb-0 text-break">{{plain .Name}}</h2></div><div class="col-auto">{{template "status" .Status}}</div>{{if .LogPath}}<div class="col-auto"><a class="btn btn-sm" href="/runs/{{$id}}/log?job={{.Name}}" aria-label="Log of {{plain .Name}}">{{icon "file-text"}}Log</a></div>{{end}}</div>
+          {{if .Reason}}<p class="text-secondary text-break mt-1 mb-0">{{plain .Reason}}</p>{{end}}
+          {{range .Warnings}}<div class="border-start border-warning border-2 ps-3 mt-2 text-break">{{plain .}}</div>{{end}}
+          {{range .Failures}}<div class="border-start border-danger border-2 ps-3 mt-2 text-break"><strong>{{if .File}}{{plain .File}}{{if .Line}}:{{.Line}}{{end}}{{else if .Test}}{{plain .Test}}{{end}}</strong>{{if .Rule}} <span class="text-secondary">{{plain .Rule}}</span>{{end}}<div>{{plain .Message}}</div>{{if .Log}}<pre class="log mt-1" tabindex="0">{{range .Log}}{{plain .}}
+{{end}}</pre>{{end}}</div>{{end}}
+        </div>{{end}}
+      </div></div>{{end}}
+      <div class="tab-pane{{if eq $open "jobs"}} active{{end}}" id="jobs"><div class="table-responsive"><table class="table table-vcenter card-table">
+        <thead><tr><th scope="col">Job</th><th scope="col">Result</th><th scope="col"><span class="visually-hidden">Log</span></th></tr></thead>
+        <tbody>{{range .Jobs}}<tr>
+          <td><span class="text-nowrap">{{plain .Name}}</span><div class="text-secondary small text-break">{{plain .Kind}}{{if .Dir}} in {{plain .Dir}}{{end}}{{if .Reason}}: {{plain .Reason}}{{end}}</div></td>
+          <td>{{template "status" .Status}}<div class="text-secondary small mt-1">{{dur .DurationMS}}</div></td>
+          <td class="text-end">{{if .LogPath}}<a class="btn btn-sm" href="/runs/{{$id}}/log?job={{.Name}}" aria-label="Log of {{plain .Name}}">{{icon "file-text"}}Log</a>{{end}}</td>
+        </tr>{{end}}</tbody>
+      </table></div></div>
+      <div class="tab-pane{{if eq $open "details"}} active{{end}}" id="details"><div class="card-body"><dl class="datagrid mb-0">
+        <div class="datagrid-item"><dt class="datagrid-title">Project</dt><dd class="datagrid-content text-break">{{.Project}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Result</dt><dd class="datagrid-content">{{plain .ExitName}} (exit {{.ExitCode}})</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Tested</dt><dd class="datagrid-content">{{if .Selection.Committed}}{{plain .Selection.Committed}}{{else if .Selection.Staged}}the git index{{else}}the files on disk{{end}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Commit</dt><dd class="datagrid-content">{{if .Commit}}{{short .Commit}}{{if .Branch}} on {{plain .Branch}}{{end}}{{if .Dirty}}, with changes{{end}}{{else}}none{{end}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Ran on</dt><dd class="datagrid-content">{{plain .Host.OS}}/{{plain .Host.Arch}}{{if .Host.Runtime}}, {{plain .Host.Runtime}}{{end}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Config hash</dt><dd class="datagrid-content">{{short .ConfigHash}}</dd></div>
+      </dl></div></div>
+    </div>
+  </section></div>
+</div>
 </div></div>
 {{end}}{{end}}

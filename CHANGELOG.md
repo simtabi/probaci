@@ -15,6 +15,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The first release is 0.2.0. Version 0.1.0 of this Go module was an earlier tool of the same name, called
   probaci 0.1 here, and is retracted.
 
+### Changed: the pages of the web UI
+
+- The pages are built from Tabler's own tabs, cards, status labels, breadcrumbs and progress bars, and almost none of
+  our own style is left. A tab is part of the address and opens without JavaScript.
+- *Runs* can show only the runs that failed or passed. A run opens with the jobs that have something to read, and a run
+  in progress has a bar. *Environment* opens with what needs a look.
+- *Runners* has a card for each pool, and one for each connection.
+- The theme is now chosen in a menu, which needs JavaScript. Without it the pages follow the system.
+
 ### Added: your own runners
 
 - `runners up` starts a runner in a container when a job waits for a pool, and removes it after that one job.

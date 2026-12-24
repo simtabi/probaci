@@ -51,7 +51,7 @@ type runnersData struct {
 // row says how a pool is doing.
 func row(setup *fleet.Setup, last fleet.Status, up bool, p fleet.Pool) poolRow {
 	c, _ := setup.Connection(p.On)
-	r := poolRow{Pool: p, Place: c.Place(), State: "ready", Class: "badge-ok"}
+	r := poolRow{Pool: p, Place: c.Place(), State: "ready", Class: "status-green"}
 	if up {
 		r.Waiting = last.Waiting[p.Name]
 		for _, one := range last.Runners {
@@ -63,19 +63,19 @@ func row(setup *fleet.Setup, last fleet.Status, up bool, p fleet.Pool) poolRow {
 	obstacle, failure, unread := setup.Obstacle(p), last.Problems[p.Name], last.Unread[p.On]
 	switch {
 	case p.Paused:
-		r.State, r.Class = "paused", "badge-muted"
+		r.State, r.Class = "paused", "status-secondary"
 	case obstacle != "":
-		r.State, r.Class, r.Why = "cannot be served", "badge-bad", obstacle
+		r.State, r.Class, r.Why = "cannot be served", "status-red", obstacle
 	case !up || last.Only != "" && last.Only != p.Name:
-		r.State, r.Class = "not served", "badge-muted"
+		r.State, r.Class = "not served", "status-secondary"
 	case last.Draining:
-		r.State, r.Class = "draining", "badge-warn"
+		r.State, r.Class = "draining", "status-yellow"
 	case unread != "":
-		r.State, r.Class, r.Why = "GitHub not asked", "badge-bad", unread
+		r.State, r.Class, r.Why = "GitHub not asked", "status-red", unread
 	case failure != "":
-		r.State, r.Class, r.Why = "failing", "badge-bad", failure
+		r.State, r.Class, r.Why = "failing", "status-red", failure
 	case r.Here > 0:
-		r.State, r.Class = "working", "badge-info"
+		r.State, r.Class = "working", "status-blue"
 	}
 	r.Why = report.Plain(r.Why)
 	return r
@@ -163,7 +163,6 @@ type poolData struct {
 	poolRow
 	Row     poolRow
 	Runners []fleet.Seen
-	Labels  string
 	Snippet string
 	Summary string
 }
@@ -175,7 +174,7 @@ func (s *Server) pool(w http.ResponseWriter, r *http.Request) {
 		s.failLink(w, r, http.StatusNotFound, "No such pool", cmp.Or(d.Err, "There is no pool with this name."), "/runners", "Back to the runners")
 		return
 	}
-	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Labels: strings.Join(p.Labels, ", "), Snippet: fleet.Snippet(p)}
+	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Snippet: fleet.Snippet(p)}
 	out.Row = out.poolRow
 	for _, one := range d.Last.Runners {
 		if one.Pool == p.Name {

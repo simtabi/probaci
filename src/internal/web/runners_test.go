@@ -295,7 +295,8 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 				names = append(names, m[1])
 			}
 		}
-		if slices.Sort(names); !slices.Equal(names, allowed[path]) {
+		slices.Sort(names)
+		if names = slices.Compact(names); !slices.Equal(names, allowed[path]) {
 			t.Errorf("%s sends %v, not %v", page, names, allowed[path])
 		}
 	}
@@ -358,7 +359,7 @@ func TestConnectionsAskOnlyWhenTold(t *testing.T) {
 	setup(t, strings.Replace(oneConnection, "token:", "api: 'https://127.0.0.1:1/api/v3', token:", 1))
 	b := signIn(t, newServer(t, false, project(t, conf)))
 	quiet, asked := b.get("/runners/connections").Body.String(), b.get("/runners/connections?ask=1").Body.String()
-	if !strings.Contains(quiet, "not asked") || !strings.Contains(asked, "badge-bad") || strings.Contains(asked, "not asked") {
+	if !strings.Contains(quiet, "not asked") || !strings.Contains(asked, "status-red") || strings.Contains(asked, "not asked") {
 		t.Error("it asks by itself, or does not ask")
 	}
 	if strings.Contains(quiet+asked, secret) {

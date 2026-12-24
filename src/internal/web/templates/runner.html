@@ -1,24 +1,23 @@
-{{define "content"}}{{with .Data}}
-<div class="page-header d-print-none"><div class="container-xl"><div class="page-pretitle"><a href="/runners">Runners</a></div><h1 class="page-title text-break">{{.Name}}</h1></div></div>
+{{define "content"}}{{with .Data}}{{$first := "events"}}{{if or .Log (not .Events)}}{{$first = "output"}}{{end}}{{$open := $.Open $first "output" "events"}}
+<div class="page-header d-print-none"><div class="container-xl"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runners">Runners</a></li><li class="breadcrumb-item active" aria-current="page">Runner</li></ol><h1 class="page-title text-break">{{.Name}}</h1></div></div>
 <div class="page-body"><div class="container-xl">
 <div class="visually-hidden" role="status" id="runners-said"></div>
-<div id="runners"{{if .Seen}} data-events="/runners/events"{{end}} data-summary="{{.Summary}}" class="row row-cards">
-  <div class="col-lg-4">
-    <section class="card mb-3" aria-labelledby="now">
-      <div class="card-header"><h2 class="card-title" id="now">Now</h2></div>
-      <div class="card-body">{{with .Seen}}<span class="badge {{stage .Stage}}">{{.Stage}}</span> in pool <a href="/runners/pools/{{.Pool}}">{{.Pool}}</a>, started {{stamp .Started}}{{else}}<span class="badge badge-muted">ended</span>{{end}}</div>
-    </section>
-    <section class="card" aria-labelledby="events">
-      <div class="card-header"><h2 class="card-title" id="events">What happened</h2></div>
-      {{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing was noted.</div>{{end}}
-    </section>
-  </div>
-  <div class="col-lg-8"><section class="card" aria-labelledby="output">
-    <div class="card-header"><h2 class="card-title" id="output">Log</h2></div>
-    {{if .Log}}{{if .Cut}}<p class="text-secondary small px-3 pt-2 mb-0">Only the end is shown. <code>probaci runners logs {{.Name}}</code> prints all of it.</p>{{end}}
-    <pre class="log mb-0" tabindex="0" aria-label="Log of {{.Name}}">{{.Log}}</pre>
-    {{else}}<div class="card-body text-secondary">{{if .Seen}}The log is kept here when the runner ends. Until then a terminal shows it: <code class="text-break">probaci runners logs {{.Name}}</code>{{else}}No log was kept.{{end}}</div>{{end}}
-  </section></div>
+<div id="runners"{{if .Seen}} data-events="/runners/events"{{end}} data-summary="{{.Summary}}">
+  <div class="card mb-3"><div class="card-body"><dl class="datagrid mb-0">
+    {{with .Seen}}<div class="datagrid-item"><dt class="datagrid-title">Stage</dt><dd class="datagrid-content">{{template "label" dict "Class" (stage .Stage) "Text" .Stage}}</dd></div>
+    <div class="datagrid-item"><dt class="datagrid-title">Pool</dt><dd class="datagrid-content"><a href="/runners/pools/{{.Pool}}">{{.Pool}}</a></dd></div>
+    <div class="datagrid-item"><dt class="datagrid-title">Started</dt><dd class="datagrid-content">{{stamp .Started}}</dd></div>
+    {{else}}<div class="datagrid-item"><dt class="datagrid-title">Stage</dt><dd class="datagrid-content">{{template "label" dict "Class" "status-secondary" "Text" "ended"}}</dd></div>{{end}}
+  </dl></div></div>
+  <section class="card" aria-label="Runner">
+    <div class="card-header"><ul class="nav nav-tabs card-header-tabs" aria-label="Runner">{{template "tab" $.Tab $open "output" "Log" -1}}{{template "tab" $.Tab $open "events" "What happened" (len .Events)}}</ul></div>
+    <div class="tab-content">
+      <div class="tab-pane{{if eq $open "output"}} active{{end}}" id="output">{{if .Log}}{{if .Cut}}<div class="card-body border-bottom text-secondary">Only the end is shown. <code>probaci runners logs {{.Name}}</code> prints all of it.</div>{{end}}
+      <pre class="log log-full mb-0" tabindex="0" aria-label="Log of {{.Name}}">{{.Log}}</pre>
+      {{else}}<div class="card-body text-secondary">{{if .Seen}}The log is kept here when the runner ends. Until then a terminal shows it: <code class="text-break">probaci runners logs {{.Name}}</code>{{else}}No log was kept.{{end}}</div>{{end}}</div>
+      <div class="tab-pane{{if eq $open "events"}} active{{end}}" id="events">{{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing was noted.</div>{{end}}</div>
+    </div>
+  </section>
 </div>
 </div></div>
 {{end}}{{end}}

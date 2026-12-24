@@ -2,13 +2,13 @@
 {{template "header" "Overview"}}
 <div class="page-body"><div class="container-xl">
 {{template "projects" .}}
-{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">The configuration cannot be used</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+{{if .Err}}{{template "alert" dict "Title" "The configuration cannot be used" "Text" .Err}}{{end}}
 <div class="row row-deck row-cards">
   {{with .Last}}
-  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Last run</div><div class="h1 mb-1">{{template "status" .Status}}</div><div class="text-secondary"><a href="/runs/{{.ID}}">{{stamp .Started}}</a></div></div></div></div>
-  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Tier</div><div class="h1 mb-1">{{plain .Tier}}</div><div class="text-secondary">{{if .Selection.Partial}}part of the tier{{else}}the whole tier{{end}}</div></div></div></div>
-  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Tests</div><div class="h1 mb-1">{{.TestCount}}</div><div class="text-secondary">in {{len .Jobs}} jobs</div></div></div></div>
-  <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body"><div class="subheader">Time</div><div class="h1 mb-1">{{dur .DurationMS}}</div><div class="text-secondary">on {{plain .Host.OS}}/{{plain .Host.Arch}}</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "history"}}</span></div><div class="col"><div class="text-secondary">Last run</div><div class="h3 mb-0">{{template "status" .Status}}</div><div class="text-secondary small text-truncate"><a href="/runs/{{.ID}}">{{stamp .Started}}</a></div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "adjustments"}}</span></div><div class="col"><div class="text-secondary">Tier</div><div class="h3 mb-0">{{plain .Tier}}</div><div class="text-secondary small text-truncate">{{if .Selection.Partial}}part of the tier{{else}}the whole tier{{end}}</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "file-text"}}</span></div><div class="col"><div class="text-secondary">Tests</div><div class="h3 mb-0">{{.TestCount}}</div><div class="text-secondary small text-truncate">in {{jobs (len .Jobs)}}</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "clock"}}</span></div><div class="col"><div class="text-secondary">Time</div><div class="h3 mb-0">{{dur .DurationMS}}</div><div class="text-secondary small text-truncate">on {{plain .Host.OS}}/{{plain .Host.Arch}}</div></div></div></div></div></div>
   {{end}}
   <div class="col-lg-8">
     <section class="card" aria-labelledby="recent">
@@ -33,17 +33,21 @@
               {{range .Tiers}}<label class="form-selectgroup-item"><input type="radio" name="tier" value="{{.}}" class="form-selectgroup-input"{{if eq . "pre-push"}} checked{{end}}><span class="form-selectgroup-label">{{.}}</span></label>{{end}}
             </div>
           </fieldset>
-          <label class="form-check"><input class="form-check-input" type="checkbox" name="only_failed" value="1"{{if not .Last}} disabled{{end}}><span class="form-check-label">Only what failed last time</span></label>
-          <label class="form-check"><input class="form-check-input" type="checkbox" name="committed" value="1"><span class="form-check-label">The last commit, not the files on disk</span></label>
-          {{if gt (len .Projects) 1}}<label class="form-check"><input class="form-check-input" type="checkbox" name="every" value="1"><span class="form-check-label">Every project, not only this one</span></label>
+          <label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="only_failed" value="1"{{if not .Last}} disabled{{end}}><span class="form-check-label">Only what failed last time</span></label>
+          <label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="committed" value="1"><span class="form-check-label">The last commit, not the files on disk</span></label>
+          {{if gt (len .Projects) 1}}<label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="every" value="1"><span class="form-check-label">Every project, not only this one</span></label>
           <div class="mb-3"><label class="form-label" for="parallel">Projects at once</label><input class="form-control" type="number" id="parallel" name="parallel" min="1" max="16" value="1" inputmode="numeric"></div>{{end}}
-          <details class="mb-3">
-            <summary>Only some jobs</summary>
-            <fieldset class="mt-2"><legend class="visually-hidden">Jobs</legend>
-            {{range .Jobs}}<label class="form-check mb-1"><input class="form-check-input" type="checkbox" name="job" value="{{.Name}}"><span class="form-check-label">{{plain .Name}}</span></label>{{end}}
-            </fieldset>
-            <p class="form-hint">With none ticked the whole tier runs. A partial run never counts as passing the tier.</p>
-          </details>
+          <div class="accordion mb-3">
+            <details class="accordion-item">
+              <summary class="accordion-button collapsed">Only some jobs<span class="accordion-button-toggle accordion-button-toggle-plus">{{icon "plus"}}</span></summary>
+              <div class="accordion-body">
+                <fieldset><legend class="visually-hidden">Jobs</legend>
+                {{range .Jobs}}<label class="form-check mb-1"><input class="form-check-input" type="checkbox" name="job" value="{{.Name}}"><span class="form-check-label text-break">{{plain .Name}}</span></label>{{end}}
+                </fieldset>
+                <p class="form-hint mb-0">With none ticked the whole tier runs. A partial run never counts as passing the tier.</p>
+              </div>
+            </details>
+          </div>
           <button type="submit" class="btn btn-primary w-100"{{if $.Running}} disabled{{end}}>{{icon "player-play"}}Start</button>
           {{if $.Running}}<p class="form-hint mt-2 mb-0"><a href="/runs/current">A run is in progress.</a></p>{{end}}
         </form>{{end}}
