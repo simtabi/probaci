@@ -13,9 +13,8 @@ command -v apt-get >/dev/null || { echo "this needs Ubuntu or Debian" >&2; exit 
 
 # Ubuntu updates itself soon after it starts, and holds apt's locks meanwhile. That would
 # get in the way here and in every job, since each job's clone has just started.
-systemctl disable --now apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
-systemctl disable --now unattended-upgrades.service 2>/dev/null || true
-systemctl stop apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+# Without their timers these still start, so they are masked.
+systemctl mask --now apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service
 
 # Finish what an earlier try left half done; apt refuses to work before that.
 dpkg --configure -a || true
