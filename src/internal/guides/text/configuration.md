@@ -57,7 +57,7 @@
 | `tiers` | any of `pre-commit`, `pre-push`, `full` |
 | `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`) |
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
-| `install` | dependency install, run once per package per run with registry network; in a VM, before the job's script each time |
+| `install` | dependency install, run once per package per run with registry network. One that takes too long gives exit 6 and one that cannot reach the network exit 4, as for `run`; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
 | `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
 | `junit`, `sarif` | report globs; `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
@@ -66,8 +66,8 @@
 | `timeout` | duration, e.g. `90s` |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
 | `secrets` | names declared under `secrets` |
-| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`) |
-| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs) |
+| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`). A job starts once each service with one of these names answers, or fails with exit 4 after two minutes; for a name of your own, wait in `run` |
+| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs, and except this machine itself unless `registry_allowlist` names it; other computers on your network are not excluded) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
 | `socket` | mount the container runtime's socket; needs `runner.allow_socket_mount` ([Sandbox](sandbox.md#jobs-that-need-containers)) |

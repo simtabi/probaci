@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -491,8 +492,17 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 		for _, m := range st.Missing {
 			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: "missing-recording", Message: "a test called a paid API with no recording: " + m, Next: "probaci explain egress"})
 		}
+		for _, why := range st.Unsaved {
+			r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "egress", Rule: "recording-not-saved", Message: "a paid answer was not recorded, so the next offline run will miss it: " + why, Next: "make the recordings folder writable, then record again"})
+		}
+		if len(st.Unsaved) > 0 && len(st.Missing) == 0 {
+			r.Status = report.StatusError
+		}
 	}
 	if e.proxy == nil {
+		if e.unseen != "" {
+			r.Warnings = append(r.Warnings, "this check saw nothing: the egress proxy could not start ("+e.unseen+"), so jobs with a network used this machine's own route")
+		}
 		return
 	}
 	for _, ev := range e.proxy.Events("") {
@@ -512,7 +522,7 @@ func (e *engine) egressCheck(r *report.JobResult, log *bytes.Buffer) {
 			r.Warnings = append(r.Warnings, msg+"; the call was refused")
 		}
 	}
-	if len(r.Failures) > 0 {
+	if len(r.Failures) > 0 && r.Status != report.StatusError || slices.ContainsFunc(r.Failures, func(f report.Failure) bool { return f.Rule == guard.RulePaidEgress }) {
 		r.Status = report.StatusGuardrail
 	}
 }
@@ -551,7 +561,14 @@ func (e *engine) loadGoldens() *goldens {
 			return bad(g.Rubric, "rubric unreadable: %v", err)
 		}
 	}
-	files, _ := filepath.Glob(filepath.Join(e.work, g.Expect, "*"))
+	expect := filepath.Join(e.work, g.Expect)
+	var files []string
+	_ = filepath.WalkDir(expect, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, p)
+		}
+		return nil
+	})
 	for _, p := range files {
 		rel, _ := filepath.Rel(e.work, p)
 		// The rubric and the schema may sit beside the goldens.
@@ -562,7 +579,8 @@ func (e *engine) loadGoldens() *goldens {
 		if err != nil {
 			return bad(filepath.ToSlash(rel), "golden unreadable: %v", err)
 		}
-		gs.want[filepath.Base(p)] = b
+		name, _ := filepath.Rel(expect, p)
+		gs.want[filepath.ToSlash(name)] = b
 	}
 	if len(gs.want) == 0 {
 		return bad(g.Expect, "no golden files found; an empty golden set checks nothing")
@@ -805,6 +823,7 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 	mw := e.masker.NewWriter(log)
 	code, err := Host{}.Exec(cctx, Spec{Job: j.Name, Work: work, Subdir: j.Dir, Out: out, Script: ev.Run, Env: env, Network: "open", Stdout: mw})
 	_ = mw.Flush()
+	maskErr := e.maskOutputs(out)
 	st := s.Stats()
 	e.mu.Lock()
 	e.rec.AISpendUSD += st.SpendUSD
@@ -818,6 +837,10 @@ func (e *engine) eval(ctx context.Context, j config.Job, r *report.JobResult, ou
 	case code != 0:
 		r.Status, r.Reason = report.StatusFail, fmt.Sprintf("eval exited %d", code)
 		r.Failures = []report.Failure{{Job: r.Name, Check: "eval", Message: "eval script failed; see log", Log: []string{lastLine(log.String())}}}
+	}
+	if maskErr != nil {
+		_ = os.RemoveAll(out) // unmasked files must not stay
+		r.Status, r.Reason = report.StatusError, "mask the eval's output: "+maskErr.Error()
 	}
 	if st.CapHit != "" {
 		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "eval", Rule: "spend-cap", Message: "eval stopped: " + st.CapHit})

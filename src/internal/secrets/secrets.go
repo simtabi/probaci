@@ -530,14 +530,59 @@ func (w *Writer) Write(p []byte) (int, error) {
 		}
 		w.buf = w.buf[i+1:]
 	}
-	if len(w.buf) > 64<<10 {
-		_, err := w.w.Write([]byte(w.line(string(w.buf))))
-		w.buf = w.buf[:0]
-		if err != nil {
+	if keep := w.m.longest(); len(w.buf) > max(maxPiece, 2*keep) {
+		cut := w.m.cut(string(w.buf), len(w.buf)-keep)
+		if _, err := w.w.Write([]byte(w.line(string(w.buf[:cut])))); err != nil {
 			return 0, err
 		}
+		w.buf = append([]byte(nil), w.buf[cut:]...)
 	}
 	return len(p), nil
+}
+
+// maxPiece is how much of a line without an end is held before a part is written.
+const maxPiece = 64 << 10
+
+// longest is how much of such a line must stay back, so that no secret is written
+// before all of it was seen: the longest one registered, and room for any shape.
+func (m *Masker) longest() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := 4 << 10
+	for _, v := range slices.Concat(m.values, m.words) {
+		n = max(n, len(v))
+	}
+	return n
+}
+
+// cut moves at back to where the secret that lies across it begins, so both pieces of
+// s can be masked on their own. A secret that fills all of s is not divided.
+func (m *Masker) cut(s string, at int) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for moved := true; moved && at > 0; {
+		moved = false
+		across := func(from, to int) {
+			if from < at && at < to {
+				at, moved = from, true
+			}
+		}
+		for _, v := range slices.Concat(m.values, m.words) {
+			from := max(0, at-len(v)+1)
+			if i := strings.Index(s[from:min(len(s), at+len(v)-1)], v); i >= 0 {
+				across(from+i, from+i+len(v))
+			}
+		}
+		for _, p := range slices.Concat(patterns, keptAround) {
+			for _, hit := range p.FindAllStringIndex(s, -1) {
+				across(hit[0], hit[1])
+			}
+		}
+	}
+	if at <= 0 {
+		return len(s)
+	}
+	return at
 }
 
 // Flush writes any partial line.

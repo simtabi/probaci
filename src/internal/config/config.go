@@ -426,6 +426,9 @@ func (c *Config) check() error {
 	if err := c.checkNeeds(); err != nil {
 		return err
 	}
+	if ev := c.AI.Eval; ev != nil && ev.Enabled && (ev.PricePerMTokIn <= 0 || ev.PricePerMTokOut <= 0) {
+		return errors.New("ai.eval: max_usd needs price_per_mtok_in and price_per_mtok_out, both above 0; without them every call counts as free and nothing stops the spending")
+	}
 	if c.Runner.Unpinned == "refuse" {
 		if err := c.CheckPinned(); err != nil {
 			return err

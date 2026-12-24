@@ -63,6 +63,8 @@ func TestParseRejects(t *testing.T) {
 		"duplicate":         "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x}\n  - {name: a, kind: lint, tiers: [pre-push], run: y}\n",
 		"undeclared secret": "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, secrets: [TOKEN]}\n",
 		"bad duration":      "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, timeout: soon}\n",
+		"eval unpriced":     "version: 1\njobs: []\nai:\n  eval: {enabled: true, run: x, max_usd: 5, max_requests: 9, timeout: 1m}\n",
+		"eval half priced":  "version: 1\njobs: []\nai:\n  eval: {enabled: true, run: x, max_usd: 5, max_requests: 9, timeout: 1m, price_per_mtok_in: 3}\n",
 		"eval unbounded":    "version: 1\njobs: []\nai:\n  eval: {enabled: true, run: x, max_usd: 0, max_requests: 1, timeout: 1m}\n",
 		"not yaml":          "version: [1\n",
 		"dir escapes":       "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: ../other}\n",

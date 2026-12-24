@@ -19,7 +19,7 @@ services: {db: {image: 'postgres:17'}}
 secrets: {A: {from: env}}
 coverage: {min: 80, report: coverage.out, format: go}
 guardrails: {extra_skip_markers: [skipIt], extra_lint_disables: [quiet]}
-ai: {goldens: {outputs: out, expect: golden}, eval: {enabled: true, run: ./eval, max_usd: 1, max_requests: 5, timeout: 5m}}
+ai: {goldens: {outputs: out, expect: golden}, eval: {enabled: true, run: ./eval, max_usd: 1, max_requests: 5, timeout: 5m, price_per_mtok_in: 3, price_per_mtok_out: 15}}
 remote: {status_context: ci/one}
 jobs:
   - {name: t, kind: test, tiers: [pre-push], run: ./check.sh, image: node, paths: [src/**, lib/**], timeout: 5m, junit: r.xml, retries: 1, network: registry}
@@ -73,7 +73,7 @@ func TestEveryWayToWeakenAConfigIsReported(t *testing.T) {
 		"egress silenced":       swap("ai: {", "ai: {egress: block, "),
 		"recordings moved":      swap("ai: {", "ai: {recordings: other, "),
 		"eval command":          swap("run: ./eval", "run: ./other"),
-		"eval price":            swap("max_requests: 5", "max_requests: 5, price_per_mtok_in: 0.0001"),
+		"eval price":            swap("price_per_mtok_in: 3", "price_per_mtok_in: 0.0001"),
 		"secret source":         swap("{from: env}", "{from: dotenv}"),
 		"status context":        swap("ci/one", "ci/two"),
 		"jobs share a folder":   swap("timeout: 10m,", "timeout: 10m, workspace: shared,"),

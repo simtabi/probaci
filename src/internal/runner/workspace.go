@@ -71,15 +71,32 @@ func (e *engine) markOldReports(jobs []config.Job) error {
 		old = append(old, filepath.Join(e.shared(), c.Report))
 	}
 	if g := e.cfg.AI.Goldens; g != nil {
-		files, _ := filepath.Glob(filepath.Join(e.shared(), g.Outputs, "*"))
-		old = append(old, files...)
+		_ = filepath.WalkDir(filepath.Join(e.shared(), g.Outputs), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				old = append(old, p)
+			}
+			return nil
+		})
 	}
-	for _, p := range old {
-		if !inside(p, e.shared()) {
+	return e.age(e.shared(), old)
+}
+
+// ageReports marks what the first attempt of j reported in work, so that a retry is
+// judged by its own reports.
+func (e *engine) ageReports(work string, j config.Job) error {
+	return e.age(work, report.ExpandReports(filepath.Join(work, j.Dir), []string{j.JUnit, j.SARIF}))
+}
+
+// age gives files in work the time that means no job of this run wrote them.
+func (e *engine) age(work string, files []string) error {
+	for _, p := range files {
+		if !inside(p, work) || !written(p) {
 			continue
 		}
-		if fi, err := os.Stat(p); err == nil && e.shared() == e.opt.Root {
+		if fi, err := os.Stat(p); err == nil && work == e.opt.Root {
+			e.mu.Lock()
 			e.oldTimes[p] = fi.ModTime()
+			e.mu.Unlock()
 		}
 		if err := os.Chtimes(p, beforeRun, beforeRun); err != nil {
 			return err

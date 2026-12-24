@@ -31,6 +31,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `runners doctor` also looks at the free space, the clock, and how long GitHub still accepts the runner in use.
   - `PROBACI_RUNTIME` counts here too. `runners check` reads expressions around a matrix value, and warns of workflows
     called from another repository.
+- **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
+  `max_usd` stopped nothing. Such a config is now invalid (exit 3).
+  - An install that takes too long ends the run with exit 6, and one that cannot reach the network with exit 4. Both gave
+    exit 1. Two installs that start with the same word no longer share one log.
+  - A `network: open` job cannot use the proxy to reach this computer's own services, unless `registry_allowlist` names
+    them.
+  - PostgreSQL, RabbitMQ and Elasticsearch are asked in a way that shows they are ready, and a service may take two
+    minutes. The log says when a service of your own is not checked. Its generated password is no longer on a command line.
+  - Expected model outputs in subfolders are compared too. They were passed over without a word.
+  - A retry is judged by its own reports only. The end of a job no longer waits for a slow AI answer.
+  - What an eval writes to `$PROBACI_OUT` is masked, and so is a secret in a very long line, wherever it sits.
+  - The `egress` check says when it could see nothing, and fails when a paid answer could not be recorded.
+  - The `node` image of the Dockerfile installs pnpm and Yarn from npm, because Node's images have no corepack.
 - **`init`** works when two languages share a folder: jobs with the same name get the language in front, such as
   `php-audit` and `node-audit`. Members of a pnpm, Yarn, Bun or npm workspace are installed and run with the workspace's
   package manager and lock file, and a change of that file runs their jobs. The format jobs of Python, .NET and Elixir

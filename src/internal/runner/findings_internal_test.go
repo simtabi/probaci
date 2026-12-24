@@ -392,15 +392,15 @@ func TestGoldensMayHoldTheRubricAndCannotBeRewritten(t *testing.T) {
 			config.FileName:      strings.Replace(strings.Replace(goldenCfg, "%s", run, 1), map[bool]string{true: "", false: ", rubric: goldens/rubric.yml"}[rubric != ""], "", 1),
 			"goldens/a.txt":      "right\n",
 			"goldens/rubric.yml": "min: 1\ncriteria: [{name: says so, pattern: right}]\n",
-			"goldens/more/b.txt": "a folder is not a golden\n",
+			"goldens/more/b.txt": "right in a folder\n",
 			"out/.keep":          "",
 		}
 	}
-	r, err := runWith(t, nil, files("echo right > out/a.txt", "yes"))
+	r, err := runWith(t, nil, files("echo right > out/a.txt; mkdir out/more; echo right > out/more/b.txt", "yes"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j := jobNamed(t, r, "g"); j.Status != report.StatusPass || len(j.Tests) != 1 {
+	if j := jobNamed(t, r, "g"); j.Status != report.StatusPass || len(j.Tests) != 2 {
 		t.Errorf("rubric beside the goldens: %+v", j)
 	}
 	f := files("echo wrong > out/a.txt; cp out/a.txt goldens/a.txt", "")
@@ -470,7 +470,7 @@ func TestAnEvalDoesNotRunWhatAnotherJobPlanted(t *testing.T) {
 		run, want := c.run, c.want
 		r, err := runWith(t, nil, map[string]string{
 			"eval.sh":       "echo mine\nif test -e extra.sh; then sh extra.sh; fi\n",
-			config.FileName: head + "ai: {mode: offline, eval: {enabled: true, run: sh eval.sh, max_usd: 1, max_requests: 1, timeout: 1m}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], run: " + run + "}\n  - {name: e, kind: eval, tiers: [pre-commit], builtin: eval}\n",
+			config.FileName: head + "ai: {mode: offline, eval: {enabled: true, run: sh eval.sh, max_usd: 1, max_requests: 1, timeout: 1m, price_per_mtok_in: 3, price_per_mtok_out: 15}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], run: " + run + "}\n  - {name: e, kind: eval, tiers: [pre-commit], builtin: eval}\n",
 		})
 		if err != nil {
 			t.Fatal(err)

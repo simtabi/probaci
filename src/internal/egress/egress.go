@@ -13,11 +13,15 @@ package egress
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/report"
@@ -25,7 +29,9 @@ import (
 
 // Policy decides per host.
 type Policy struct {
-	Allow []string // registry allowlist; "*" allows everything (network: open)
+	// Allow is the registry allowlist. "*" allows everything else too (network: open)
+	// except this machine itself and its link-local addresses, which must be named.
+	Allow []string
 	Paid  []string // paid API hosts; always recorded
 	// Deprecated: nothing sets it. An eval job reaches its provider through the AI
 	// proxy, which counts what it spends.
@@ -68,6 +74,29 @@ func (p Policy) Decide(host string) (allowed, paid bool) {
 	return Match(host, p.Allow), false
 }
 
+// named reports whether a pattern other than "*" allows host.
+func (p Policy) named(host string) bool {
+	return Match(host, slices.DeleteFunc(slices.Clone(p.Allow), func(a string) bool { return a == "*" }))
+}
+
+// errInward is a connection that would reach the machine the proxy runs on.
+var errInward = errors.New("this address is the machine that runs probaci, or link-local; a job reaches it only if runner.registry_allowlist names it")
+
+// outward refuses a connection to this machine once the name is resolved, so a name
+// that stands for a local address gains nothing.
+func outward(_, addr string, _ syscall.RawConn) error {
+	at, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return err
+	}
+	if ip := at.Addr().Unmap(); ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+		return errInward
+	}
+	return nil
+}
+
+type dialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
+
 // Proxy is a CONNECT + plain-HTTP forward proxy with per-job policies.
 type Proxy struct {
 	mu       sync.Mutex
@@ -78,9 +107,12 @@ type Proxy struct {
 	// The sandbox proxy uses it, since its only client is the sandbox network.
 	Default *Policy
 	srv     *http.Server
-	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	Dial    dialFunc
 	plain   *http.Transport
-	tunnels map[net.Conn]bool // both ends of each; nil once the proxy is closed
+	// The same for a host that only "*" allows.
+	dialOut  dialFunc
+	plainOut *http.Transport
+	tunnels  map[net.Conn]bool // both ends of each; nil once the proxy is closed
 }
 
 // Start listens on addr ("127.0.0.1:0" for an ephemeral port).
@@ -92,11 +124,13 @@ func Start(addr string) (*Proxy, error) {
 	p := &Proxy{ln: ln, policies: map[string]Policy{}, tunnels: map[net.Conn]bool{}}
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	p.Dial = d.DialContext
-	p.plain = &http.Transport{
-		DialContext:        func(ctx context.Context, network, addr string) (net.Conn, error) { return p.Dial(ctx, network, addr) },
-		DisableCompression: true, // what the server sent is what the job gets
-		IdleConnTimeout:    time.Minute,
+	p.dialOut = (&net.Dialer{Timeout: d.Timeout, Control: outward}).DialContext
+	transport := func(dial dialFunc) *http.Transport {
+		// Without compression of its own, what the server sent is what the job gets.
+		return &http.Transport{DialContext: dial, DisableCompression: true, IdleConnTimeout: time.Minute}
 	}
+	p.plain = transport(func(ctx context.Context, network, addr string) (net.Conn, error) { return p.Dial(ctx, network, addr) })
+	p.plainOut = transport(p.dialOut)
 	p.srv = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = p.srv.Serve(ln) }()
 	return p, nil
@@ -130,6 +164,7 @@ func (p *Proxy) Events(job string) []report.EgressEvent {
 func (p *Proxy) Close() error {
 	err := p.srv.Close()
 	p.plain.CloseIdleConnections()
+	p.plainOut.CloseIdleConnections()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for c := range p.tunnels {
@@ -201,7 +236,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		target = r.Host
 	}
 	if addr, ok := pol.Local[target]; ok {
-		p.pass(w, r, addr)
+		p.pass(w, r, addr, true)
 		return
 	}
 	allowed, paid := pol.Decide(host)
@@ -216,21 +251,34 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.record(ev)
-	p.pass(w, r, target)
+	p.pass(w, r, target, pol.named(host))
 }
 
-// pass sends an allowed request on to addr.
-func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, addr string) {
+// refused answers a request whose connection was not made.
+func refused(w http.ResponseWriter, err error) {
+	code := http.StatusBadGateway
+	if errors.Is(err, errInward) {
+		code = http.StatusForbidden
+	}
+	http.Error(w, "probaci egress: "+err.Error(), code)
+}
+
+// pass sends an allowed request on to addr, which may be this machine if it is named.
+func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, addr string, named bool) {
+	dial, plain := p.Dial, p.plain
+	if !named {
+		dial, plain = p.dialOut, p.plainOut
+	}
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r, addr)
+		p.tunnel(w, r, addr, dial)
 		return
 	}
 	r.URL.Host = addr
 	r.RequestURI = ""
 	r.Header.Del("Proxy-Authorization")
-	resp, err := p.plain.RoundTrip(r)
+	resp, err := plain.RoundTrip(r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		refused(w, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -241,10 +289,10 @@ func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, addr string) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addr string) {
-	up, err := p.Dial(r.Context(), "tcp", addr)
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addr string, dial dialFunc) {
+	up, err := dial(r.Context(), "tcp", addr)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		refused(w, err)
 		return
 	}
 	hj, ok := w.(http.Hijacker)

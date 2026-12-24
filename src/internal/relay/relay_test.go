@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/relay"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -36,7 +37,7 @@ func TestRequestsReachOnlyTheTarget(t *testing.T) {
 	served, answered, ready := make(chan error, 1), make(chan error, 1), make(chan struct{})
 	go func() { served <- relay.Serve(ln, ansR, reqW); _ = reqW.Close() }()
 	go func() {
-		answered <- relay.Answer(reqR, ansW, strings.TrimPrefix(target.URL, "http://"), func() { close(ready) })
+		answered <- relay.Answer(t.Context(), reqR, ansW, strings.TrimPrefix(target.URL, "http://"), func() { close(ready) })
 	}()
 	<-ready
 
@@ -95,10 +96,39 @@ func TestRequestsReachOnlyTheTarget(t *testing.T) {
 func TestAnswerRefusesWhatIsNotAPath(t *testing.T) {
 	var out strings.Builder
 	in := `{"id":1,"method":"GET","uri":"http://192.0.2.1/"}` + "\n"
-	if err := relay.Answer(strings.NewReader(in), &out, "127.0.0.1:9", func() {}); err != nil {
+	if err := relay.Answer(t.Context(), strings.NewReader(in), &out, "127.0.0.1:9", func() {}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), `"status":502`) {
 		t.Errorf("%s", out.String())
+	}
+}
+
+func TestAnswerEndsWithItsInput(t *testing.T) {
+	testutil.RequireListen(t)
+	asked, release := make(chan struct{}), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(asked)
+		<-release
+	}))
+	defer slow.Close()
+	defer close(release)
+	in, w := io.Pipe()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- relay.Answer(t.Context(), in, io.Discard, strings.TrimPrefix(slow.URL, "http://"), func() {})
+	}()
+	if _, err := io.WriteString(w, "{\"id\":1,\"method\":\"GET\",\"uri\":\"/x\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	_ = w.Close()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("it waits for an answer nobody reads")
 	}
 }
