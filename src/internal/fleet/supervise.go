@@ -50,11 +50,13 @@ type Event struct {
 	Text   string `json:"text"`
 }
 
-// Supervisor starts runners in containers and clears up after them. Nothing else starts
-// one. What runs is read from the container runtime and from GitHub each time, never from
-// a file, so a supervisor that was killed leaves nothing the next one cannot find.
+// Supervisor starts runners in containers and VMs and clears up after them. Nothing else
+// starts one. What runs is asked of the container runtime, of the lock each VM's runner
+// holds, and of GitHub each time, so a supervisor that was killed leaves nothing the next
+// one cannot find.
 type Supervisor struct {
-	Bin    string // the container runtime
+	Bin    string // the container runtime, or "" where there is none
+	VMPal  string // the vmpal command, or ""
 	Only   string // one pool, or every one
 	Once   bool   // start one runner, wait for it to end, and stop
 	Dry    bool   // Clean only says what it would do
@@ -76,10 +78,11 @@ type Supervisor struct {
 	why      map[string]string // the last failure, by pool
 }
 
-// machine is one container of ours.
+// machine is one container or clone of ours.
 type machine struct {
 	name, pool, on string
 	alive          bool
+	vm             bool
 	exit           int
 	runner         int64
 	started        time.Time
@@ -285,7 +288,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.machines(ctx)
+	all, err := s.machines(ctx, setup)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +302,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		seen[c.Name] = true
 		here := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return m.on != c.Name })
 		pools := slices.DeleteFunc(slices.Clone(setup.Pools), func(p Pool) bool {
-			return p.On != c.Name || p.Backend != "container" || s.Only != "" && p.Name != s.Only
+			return p.On != c.Name || p.Backend == "host" || s.Only != "" && p.Name != s.Only
 		})
 		if len(here) == 0 && len(pools) == 0 {
 			continue
@@ -383,6 +386,11 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 	idle, working := map[string][]machine{}, map[string]int{}
 	for _, m := range alive {
 		r, known := at[m.name]
+		if m.vm && r.Status == "online" { // it has read its registration
+			if file, err := vmPath(m.name, "jit"); err == nil {
+				_ = os.Remove(file)
+			}
+		}
 		switch {
 		case known && r.Busy:
 			working[m.pool]++
@@ -510,9 +518,9 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 	if err != nil {
 		return machine{}, err
 	}
-	m := machine{name: name, pool: p.Name, on: c.Name, alive: true, runner: id, started: s.Now()}
+	m := machine{name: name, pool: p.Name, on: c.Name, alive: true, vm: p.Backend == "vm", runner: id, started: s.Now()}
 	if err := s.launch(ctx, p, m, registration); err != nil {
-		_, _ = s.docker(ctx, "rm", "-f", "-v", name)
+		_ = s.remove(ctx, m)
 		_, removed := g.Remove(ctx, c, id)
 		return machine{}, errors.Join(err, removed)
 	}
@@ -521,6 +529,9 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 }
 
 func (s *Supervisor) launch(ctx context.Context, p Pool, m machine, registration string) error {
+	if m.vm {
+		return s.launchVM(p, m, registration)
+	}
 	dir, err := Dir()
 	if err != nil {
 		return err
@@ -552,7 +563,14 @@ func Args(p Pool, name, on, id string, number int64, started time.Time, envFile 
 	}
 }
 
+// fetch makes sure that there is something to start a runner from.
 func (s *Supervisor) fetch(ctx context.Context, p Pool) error {
+	if p.Backend == "vm" {
+		return CheckBase(ctx, s.VMPal, p.Base())
+	}
+	if s.Bin == "" {
+		return exitcode.New(exitcode.Environment, "pool %s needs a container runtime, and none was found; install Docker or Podman", p.Name)
+	}
 	image := cmp.Or(p.Image, Image)
 	if s.images[image] {
 		return nil
@@ -581,11 +599,35 @@ func (s *Supervisor) docker(ctx context.Context, args ...string) (string, error)
 // halt lets the runner end by itself for half a minute; the next step clears it up.
 func (s *Supervisor) halt(ctx context.Context, m machine) error {
 	s.halted[m.name] = true
+	if m.vm {
+		return haltVM(m)
+	}
 	_, err := s.docker(ctx, "stop", "-t", "30", m.name)
 	return err
 }
 
-func (s *Supervisor) machines(ctx context.Context) ([]machine, error) {
+// remove takes an ended runner away.
+func (s *Supervisor) remove(ctx context.Context, m machine) error {
+	if m.vm {
+		return s.removeVM(ctx, m)
+	}
+	_, err := s.docker(ctx, "rm", "-f", "-v", m.name)
+	return err
+}
+
+func (s *Supervisor) machines(ctx context.Context, setup *Setup) ([]machine, error) {
+	found, err := s.vms()
+	if err != nil || s.Bin == "" {
+		return found, err
+	}
+	more, err := s.containers(ctx)
+	if err != nil && !slices.ContainsFunc(setup.Pools, func(p Pool) bool { return p.Backend == "container" }) {
+		return found, nil // a runtime that nobody needs may be off
+	}
+	return append(found, more...), err
+}
+
+func (s *Supervisor) containers(ctx context.Context) ([]machine, error) {
 	ids, err := s.docker(ctx, "ps", "-aq", "--filter", "label=probaci.fleet="+s.id)
 	if err != nil || strings.TrimSpace(ids) == "" {
 		return nil, err
@@ -620,12 +662,13 @@ func (s *Supervisor) machines(ctx context.Context) ([]machine, error) {
 // finish keeps the log of an ended runner and removes the rest of it.
 func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machine) error {
 	if s.Dry {
-		s.say("removed", m.pool, m.name, "would remove its ended container")
+		s.say("removed", m.pool, m.name, "would remove what is left of it")
 		return nil
 	}
-	kept := "its log could not be kept"
+	kept, last := "its log could not be kept", ""
 	if dir, err := Dir(); err == nil {
-		if text, err := Log(ctx, s.Bin, m.name); err == nil && store.WriteFileAtomic(filepath.Join(dir, m.name+".log"), []byte(text)) == nil {
+		text, err := Log(ctx, s.Bin, m.name)
+		if last = lastLine(text); err == nil && store.WriteFileAtomic(filepath.Join(dir, m.name+".log"), []byte(text)) == nil {
 			kept = "probaci runners logs " + m.name + " shows its log"
 		}
 	}
@@ -636,7 +679,7 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 	if !gone {
 		kept += "; GitHub still counts a job on it, and will drop it"
 	}
-	if _, err := s.docker(ctx, "rm", "-f", "-v", m.name); err != nil {
+	if err := s.remove(ctx, m); err != nil {
 		return err
 	}
 	delete(s.busy, m.name)
@@ -644,7 +687,7 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 	delete(s.halted, m.name)
 	if m.exit != 0 && !halted {
 		s.say("ended", m.pool, m.name, fmt.Sprintf("exit %d; %s", m.exit, kept))
-		s.failed(m.pool, fmt.Errorf("%s ended with %d", m.name, m.exit))
+		s.failed(m.pool, errors.New(strings.TrimSuffix(fmt.Sprintf("%s ended with %d: %s", m.name, m.exit, last), ": ")))
 		return nil
 	}
 	s.failures[m.pool] = 0
@@ -708,6 +751,9 @@ func Log(ctx context.Context, bin, name string) (string, error) {
 	}
 	if raw, err := os.ReadFile(filepath.Join(dir, name+".log")); err == nil {
 		return string(raw), nil
+	}
+	if text, ok := vmLog(name); ok {
+		return text, nil
 	}
 	if bin == "" {
 		return "", exitcode.New(exitcode.Usage, "there is no log of %s", name)

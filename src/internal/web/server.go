@@ -5,7 +5,7 @@
 // A browser can choose a project, a tier and jobs from the project's config. It
 // cannot send a command, a path or a setting. With ManageRunners it can also pause
 // and resume a pool of runners, change its size within the limit set in the
-// terminal, and describe a new pool of containers.
+// terminal, and describe a new pool of containers or VMs.
 package web
 
 import (

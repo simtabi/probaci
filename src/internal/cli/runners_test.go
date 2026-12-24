@@ -128,9 +128,11 @@ func TestPoolsArePausedAndResizedFromTheCommandLine(t *testing.T) {
 func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{"bin/docker": "#!/bin/sh\necho no daemon here\nexit 1\n", "bin/docker.bat": "@echo no daemon here\r\n@exit /b 1\r\n"})
-	if err := os.Chmod(filepath.Join(dir, "bin", "docker"), 0o700); err != nil {
-		t.Fatal(err)
+	testutil.Write(t, dir, map[string]string{"bin/docker": "#!/bin/sh\necho no daemon here\nexit 1\n", "bin/docker.bat": "@echo no daemon here\r\n@exit /b 1\r\n", "bin/vmpal": "#!/bin/sh\necho no such VM >&2\nexit 1\n", "bin/vmpal.bat": "@exit /b 1\r\n"})
+	for _, f := range []string{"docker", "vmpal"} {
+		if err := os.Chmod(filepath.Join(dir, "bin", f), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	secret := testutil.Hex(t, 20)
@@ -143,11 +145,11 @@ func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 	for _, c := range oneJSON(t, out)["checks"].([]any) {
 		c := c.(map[string]any)
 		got[c["name"].(string)] = c["status"].(string)
-		if c["fix"] == nil {
+		if c["fix"] == nil && c["status"] != "ok" {
 			t.Errorf("%v has no fix", c)
 		}
 	}
-	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "fail", "supervisor": "warn"}
+	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn"}
 	if code != 4 || !maps.Equal(got, want) || strings.Contains(out, secret) || !strings.Contains(out, "no daemon here") {
 		t.Errorf("%d %s", code, out)
 	}
@@ -158,5 +160,34 @@ func TestManagingRunnersNeedsAPrivateServer(t *testing.T) {
 		if out, code := pbc(t, t.TempDir(), "serve", "--manage-runners", with, "--no-open", "--port", "70000", "--json"); code != 2 || !strings.Contains(out, "--manage-runners") {
 			t.Errorf("%s: %d %s", with, code, out)
 		}
+	}
+}
+
+func TestAPoolOfVMsNeedsNoContainerRuntime(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir) // neither a runtime nor vmpal
+	where := os.Getenv("PROBACI_CONFIG_DIR")
+	const place = "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\n"
+	testutil.Write(t, where, map[string]string{"runners.yml": place})
+	add := []string{"runners", "pool", "add", "big", "--on", "widgets", "--cpus", "1", "--vm", "my ubuntu", "--json", "--backend"}
+	if out, code := pbc(t, dir, append(add, "container")...); code != 2 {
+		t.Errorf("--vm with a container: %d %s", code, out)
+	}
+	out, code := pbc(t, dir, append(add, "vm")...)
+	if code != 0 || !strings.Contains(out, `"vm": "my ubuntu"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "up", "--json"); code != 4 || !strings.Contains(out, "VMPal") {
+		t.Errorf("up: %d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "vm", "prepare", "--json"); code != 4 || !strings.Contains(out, "VMPal") {
+		t.Errorf("prepare: %d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "vm", "prepare", "--show"); code != 0 || !strings.HasPrefix(out, "#!/bin/bash") {
+		t.Errorf("--show: %d %s", code, out)
+	}
+	if out, _ = pbc(t, dir, "runners", "doctor", "--json"); strings.Contains(out, "container runtime") || !strings.Contains(out, "VM my ubuntu") {
+		t.Errorf("doctor: %s", out)
 	}
 }

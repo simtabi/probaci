@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"slices"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func runnersDoctor(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "doctor", Short: "Check all that your own runners need, and say how to fix each",
-		Long: `doctor checks the container runtime, asks GitHub about each connection, and looks at each
+		Long: `doctor checks the container runtime and the VMs to clone, asks GitHub about each connection, and looks at each
 pool and at probaci runners up. It changes nothing. It exits 4 when something fails.`,
 		Example: "  probaci runners doctor --json",
 		Args:    cobra.NoArgs,
@@ -43,12 +44,29 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 	add := func(name, status, detail, fix string) {
 		out = append(out, doctor.Check{Name: name, Status: status, Detail: detail, Fix: fix})
 	}
-	if s, err := supervisor(nil); err != nil {
+	s, err := supervisor(nil)
+	switch {
+	case err != nil:
 		add("container runtime", "fail", err.Error(), "install Docker or Podman")
-	} else if said, err := doctor.Probe(s.Bin, "ps", "-q"); err != nil {
-		add("container runtime", "fail", fmt.Sprintf("%s does not answer: %s", s.Bin, said), "start it")
-	} else {
-		add("container runtime", "ok", s.Bin+" answers", "")
+	case !setup.OnlyVMs():
+		if said, err := doctor.Probe(s.Bin, "ps", "-q"); err != nil {
+			add("container runtime", "fail", fmt.Sprintf("%s does not answer: %s", s.Bin, said), "start it")
+		} else {
+			add("container runtime", "ok", s.Bin+" answers", "")
+		}
+	}
+	vmpal, _ := exec.LookPath("vmpal")
+	checked := map[string]bool{}
+	for _, p := range setup.Pools {
+		if p.Backend != "vm" || checked[p.Base()] {
+			continue
+		}
+		checked[p.Base()] = true
+		if err := fleet.CheckBase(ctx, vmpal, p.Base()); err != nil {
+			add("VM "+p.Base(), "fail", err.Error(), "probaci runners vm prepare --help")
+			continue
+		}
+		add("VM "+p.Base(), "ok", "shut down, so it can be cloned; whether it was prepared shows only when a job runs", "")
 	}
 	if len(setup.Connections) == 0 {
 		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME")

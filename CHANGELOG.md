@@ -19,11 +19,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `runners up` starts a runner in a container when a job waits for a pool, and removes it after that one job.
   `--once` takes one job and ends; Ctrl-C waits for running jobs. A container gets no folder of the computer, no
-  runtime socket and no added rights. A supervisor that was killed is picked up by the next one. Pools of VMs, and
-  jobs directly on the computer, cannot be started yet.
+  runtime socket and no added rights. A supervisor that was killed is picked up by the next one. Jobs
+  directly on the computer cannot be started yet.
+- **Jobs in VMs.** `pool add --backend vm` runs each job in a new clone of a VM of VMPal's, which is deleted after it.
+  `runners vm prepare` installs GitHub's runner, git and Docker in that VM.
 - The web UI has *Runners* pages: pools and their state, each runner and its log, what happened, the connections and
   the workflow check, which follow `runners up` as it works. `serve --manage-runners` lets them pause, resume and
-  resize a pool within the limit of the terminal, and add a pool of containers; without it they change nothing.
+  resize a pool within the limit of the terminal, and add a pool of containers or VMs; without it they change nothing.
 - `runners pause`, `resume` and `scale` change a pool while `up` runs. `runners status` shows what `up` last saw, and
   `runners doctor` checks everything the runners need.
 - `runners events` and `runners logs` show what happened; `runners clean` removes what a killed `up` left.

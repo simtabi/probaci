@@ -99,7 +99,7 @@ func TestEveryStateOfTheRunnersIsDrawn(t *testing.T) {
 	st.PID = 1 << 30
 	saw(t, st)
 	shows("killed", "/runners", "Runners may be left", "probaci runners clean")
-	setup(t, oneConnection+strings.Replace(onePool, "backend: container", "backend: vm", 1))
+	setup(t, oneConnection+strings.Replace(onePool, "backend: container", "backend: host", 1))
 	shows("cannot", "/runners", "cannot be served")
 	setup(t, "nonsense: 1\n")
 	shows("unreadable", "/runners", "Your runners cannot be read")
@@ -208,7 +208,7 @@ func TestPoolsAreChangedFromThePages(t *testing.T) {
 	}
 	post("/runners/pools/other/pause", 400, nil)
 
-	form := url.Values{"name": {"second"}, "on": {"widgets"}, "labels": {"linux, arm"}, "min": {"0"}, "max": {"1"}, "cpus": {"1"}, "memory": {"2"}, "minutes": {"30"}}
+	form := url.Values{"name": {"second"}, "on": {"widgets"}, "labels": {"linux, arm"}, "min": {"0"}, "max": {"1"}, "cpus": {"1"}, "memory": {"2"}, "minutes": {"30"}, "backend": {"container"}}
 	with := func(name, value string) url.Values {
 		f := url.Values{}
 		for k, v := range form {
@@ -217,9 +217,11 @@ func TestPoolsAreChangedFromThePages(t *testing.T) {
 		f.Set(name, value)
 		return f
 	}
-	for name, value := range map[string]string{"name": "../x", "on": "elsewhere", "labels": "ubuntu-latest", "max": "0", "cpus": "9999", "memory": "0", "minutes": "0"} {
+	for name, value := range map[string]string{"name": "../x", "on": "elsewhere", "labels": "ubuntu-latest", "max": "0", "cpus": "9999", "memory": "0", "minutes": "0", "backend": "host"} {
 		if body := post("/runners/new-pool", 400, with(name, value)); !strings.Contains(body, "The pool was not added") {
 			t.Errorf("%s: no reason is shown", name)
+		} else if name == "backend" && !strings.Contains(body, "choose a container or a VM") {
+			t.Error("jobs directly on this computer are refused only because they cannot be started yet")
 		}
 	}
 	if got := pools(t); len(got) != len(before) || got[0].Max != before[0].Max {
@@ -228,6 +230,11 @@ func TestPoolsAreChangedFromThePages(t *testing.T) {
 	post("/runners/new-pool", 303, form)
 	got := pools(t)
 	if len(got) != 2 || got[1].Backend != "container" || got[1].Memory != "2g" || got[1].Timeout != "30m" || !slices.Equal(got[1].Labels, []string{"self-hosted", "linux", "arm"}) {
+		t.Fatalf("%+v", got)
+	}
+	form.Set("name", "third")
+	post("/runners/new-pool", 303, with("backend", "vm"))
+	if got = pools(t); len(got) != 3 || got[2].Backend != "vm" || !strings.Contains(b.get("/runners/pools/third").Body.String(), "clone of the VM probaci-base") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -239,12 +246,12 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 	setup(t, oneConnection+onePool)
 	b := managing(t)
 	allowed := map[string][]string{
-		"/runners/new-pool":          {"cpus", "labels", "max", "memory", "min", "minutes", "name", "on"},
+		"/runners/new-pool":          {"backend", "cpus", "labels", "max", "memory", "min", "minutes", "name", "on"},
 		"/runners/pools/fast/pause":  nil,
 		"/runners/pools/fast/resume": nil,
 		"/runners/pools/fast/scale":  {"max", "min"},
 	}
-	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "cpus": "1", "memory": "2", "minutes": "30"}
+	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
 	tried := 0
 	for path, fields := range allowed {
 		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "command", "path", "reuse", "min", "max", "name", "on"} {

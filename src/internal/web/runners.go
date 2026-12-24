@@ -369,7 +369,7 @@ type newPoolData struct {
 }
 
 func (s *Server) newPool(w http.ResponseWriter, r *http.Request) {
-	s.poolForm(w, r, http.StatusOK, "", map[string]string{"min": "0", "max": "1", "cpus": "2", "memory": "4", "minutes": "60"})
+	s.poolForm(w, r, http.StatusOK, "", map[string]string{"min": "0", "max": "1", "cpus": "2", "memory": "4", "minutes": "60", "backend": "container"})
 }
 
 func (s *Server) poolForm(w http.ResponseWriter, r *http.Request, status int, problem string, form map[string]string) {
@@ -378,12 +378,11 @@ func (s *Server) poolForm(w http.ResponseWriter, r *http.Request, status int, pr
 }
 
 func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
-	form, ok := s.fields(w, r, "name", "on", "labels", "min", "max", "cpus", "memory", "minutes")
+	form, ok := s.fields(w, r, "name", "on", "labels", "min", "max", "cpus", "memory", "minutes", "backend")
 	if !ok {
 		return
 	}
-	// A VM is not offered, since none can be started yet; the host never is.
-	p := fleet.Pool{Name: strings.TrimSpace(form.Get("name")), On: form.Get("on"), Backend: "container"}
+	p := fleet.Pool{Name: strings.TrimSpace(form.Get("name")), On: form.Get("on"), Backend: form.Get("backend")}
 	p.Labels = strings.FieldsFunc(form.Get("labels"), func(c rune) bool { return c == ',' || c == ' ' })
 	var err error
 	for _, n := range []struct {
@@ -400,6 +399,9 @@ func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
 		if n.to(got); err == nil {
 			err = bad
 		}
+	}
+	if p.Backend != "vm" && p.Backend != "container" { // the host only from the terminal
+		err = errors.New("choose a container or a VM")
 	}
 	if err == nil {
 		err = fleet.Update(r.Context(), func(setup *fleet.Setup) error {

@@ -23,7 +23,7 @@ computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersVM(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
 	return c
 }
 
@@ -216,6 +216,7 @@ where vmpal is installed, else a container.`,
 	f.IntVar(&p.CPUs, "cpus", 2, "processors for each")
 	f.StringVar(&p.Memory, "memory", "8g", "memory for each")
 	f.StringVar(&p.Image, "image", "", "container image with GitHub's runner, as NAME@sha256:… (default: GitHub's own)")
+	f.StringVar(&p.VM, "vm", "", "the VM to clone for each job (default: "+fleet.BaseVM+")")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
 	f.BoolVar(&understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
 	f.BoolVar(&dry, "dry-run", false, "say what would be added")

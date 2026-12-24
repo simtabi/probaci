@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"os/signal"
 	"slices"
 	"strings"
@@ -21,17 +22,22 @@ import (
 	"github.com/simtabi/probaci/src/internal/settings"
 )
 
-// supervisor is one that uses this person's container runtime.
+// supervisor is one that uses this person's container runtime and VMPal, where they are.
 func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 	mine, err := settings.Load()
 	if err != nil {
 		return nil, err
 	}
-	bin, err := runner.DetectRuntime(mine.Runtime)
+	setup, err := fleet.Load()
 	if err != nil {
+		return nil, err
+	}
+	vmpal, _ := exec.LookPath("vmpal")
+	bin, err := runner.DetectRuntime(mine.Runtime)
+	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	return &fleet.Supervisor{Bin: bin, Client: fleet.OnGitHub, Now: time.Now, Say: say}, nil
+	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.OnGitHub, Now: time.Now, Say: say}, nil
 }
 
 func eventLine(w io.Writer, e fleet.Event) {
@@ -51,8 +57,8 @@ func runnersUp(g *globals) *cobra.Command {
 	var once bool
 	c := &cobra.Command{
 		Use: "up", Short: "Start runners when jobs wait, until Ctrl-C",
-		Long: `up looks every 30 seconds for jobs that wait for one of your pools, starts a container for
-each, and removes it when its job is over. A runner takes one job.
+		Long: `up looks every 30 seconds for jobs that wait for one of your pools, starts a container or
+a clone of a VM for each, and removes it when its job is over. A runner takes one job.
 
 Ctrl-C stops idle runners and waits for running jobs. A second Ctrl-C leaves those
 running; the next up finds them. With --json each event is one line.`,
@@ -132,8 +138,8 @@ func runnersClean(g *globals) *cobra.Command {
 	var dry bool
 	c := &cobra.Command{
 		Use: "clean", Short: "Remove what a killed probaci runners up left behind",
-		Long: `clean removes ended containers, idle runners, and registrations without a container. It
-touches only what probaci started for you on this computer, and leaves a runner that has
+		Long: `clean removes ended containers and clones, idle runners, and registrations without either.
+It touches only what probaci started for you on this computer, and leaves a runner that has
 a job. probaci runners up does the same when it starts.`,
 		Example: "  probaci runners clean --dry-run",
 		Args:    cobra.NoArgs,

@@ -494,10 +494,11 @@ func TestAPoolThatCannotBeStartedIsExplained(t *testing.T) {
 	}{
 		{nil, "", false, "no pool yet"},
 		{[]Pool{pool("container", "repo", 0)}, "other", false, "no pool"},
-		{[]Pool{pool("vm", "repo", 0)}, "", false, "cannot start yet"},
+		{[]Pool{pool("host", "repo", 0)}, "", false, "cannot start yet"},
+		{[]Pool{pool("vm", "repo", 0)}, "", false, ""},
 		{[]Pool{pool("container", "org", 0)}, "", false, "--min 1"},
 		{[]Pool{pool("container", "org", 1)}, "", false, ""},
-		{[]Pool{pool("vm", "repo", 0), pool("container", "repo", 0)}, "container", false, ""},
+		{[]Pool{pool("host", "repo", 0), pool("container", "repo", 0)}, "container", false, ""},
 		{[]Pool{pool("container", "repo", 0), pool("container", "repo", 0)}, "", true, "--pool"},
 	} {
 		s := &Supervisor{Only: c.only, Once: c.once}

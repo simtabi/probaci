@@ -57,6 +57,7 @@ type Pool struct {
 	Memory  string   `yaml:"memory" json:"memory"`
 	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
 	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
+	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"`       // the one cloned for each job; "" is BaseVM
 	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
 	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
 }
@@ -73,6 +74,7 @@ var (
 	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
+	vmRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
 	imageRe  = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 	// A name after env: is upper case, so a token pasted there does not fit.
 	envRe = regexp.MustCompile(`^env:[A-Z_][A-Z0-9_]{0,99}$`)
@@ -212,6 +214,9 @@ func (p Pool) check() error {
 	if p.Image != "" && (p.Backend != "container" || !imageRe.MatchString(p.Image)) {
 		return fmt.Errorf("%s: an image is for --backend container, and is named with its checksum: NAME@sha256:…", p.Name)
 	}
+	if p.VM != "" && (p.Backend != "vm" || !vmRe.MatchString(p.VM)) {
+		return fmt.Errorf("%s: the VM to clone is for --backend vm, and its name has letters, digits, spaces, dots and dashes", p.Name)
+	}
 	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
 		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)
 	}
@@ -316,10 +321,15 @@ func (s *Setup) ScaleWithin(name string, least, most int) error {
 // Most is how many runners the terminal allowed.
 func (p Pool) Most() int { return cmp.Or(p.Limit, p.Max) }
 
+// OnlyVMs reports that every pool runs its jobs in VMs, so no container runtime is needed.
+func (s *Setup) OnlyVMs() bool {
+	return len(s.Pools) > 0 && !slices.ContainsFunc(s.Pools, func(p Pool) bool { return p.Backend != "vm" })
+}
+
 // Obstacle says why probaci runners up cannot serve a pool, or "".
 func (s *Setup) Obstacle(p Pool) string {
-	if p.Backend != "container" {
-		return fmt.Sprintf("it runs jobs in %s, which probaci cannot start yet; use a pool with --backend container", p.Backend)
+	if p.Backend == "host" {
+		return "it runs jobs directly on this computer, which probaci cannot start yet; use a pool with --backend vm or container"
 	}
 	if c, _ := s.Connection(p.On); c.Org != "" && p.Min == 0 {
 		return "it serves an organisation, where probaci cannot see which jobs wait; its least number of runners has to be 1 or more (--min 1)"

@@ -10,7 +10,7 @@
         <div class="datagrid-item"><dt class="datagrid-title">State</dt><dd class="datagrid-content"><span class="badge {{.Class}}">{{.State}}</span></dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Running</dt><dd class="datagrid-content">{{.Here}} of {{.Max}}, at least {{.Min}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Serves</dt><dd class="datagrid-content text-break">{{.Place}}</dd></div>
-        <div class="datagrid-item"><dt class="datagrid-title">Runs in</dt><dd class="datagrid-content">{{if eq .Backend "container"}}a new container for each job{{else}}{{.Backend}}{{end}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Runs in</dt><dd class="datagrid-content">{{if eq .Backend "container"}}a new container for each job{{else if eq .Backend "vm"}}a new clone of the VM {{.Base}} for each job{{else}}{{.Backend}}{{end}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Labels</dt><dd class="datagrid-content text-break">{{.Labels}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Each runner</dt><dd class="datagrid-content">{{.CPUs}} processors, {{.Memory}} memory</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Longest job</dt><dd class="datagrid-content">{{.Timeout}}</dd></div>
