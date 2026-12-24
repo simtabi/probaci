@@ -108,7 +108,7 @@ func codeOf(err error) exitcode.Code {
 // isUsage recognises cobra's own argument and flag errors.
 func isUsage(err error) bool {
 	msg := err.Error()
-	for _, p := range []string{"unknown flag", "unknown command", "unknown shorthand", "accepts ", "requires at least", "requires exactly", "invalid argument", "flag needs an argument", "required flag"} {
+	for _, p := range []string{"unknown flag", "unknown command", "unknown shorthand", "accepts ", "requires at least", "requires exactly", "invalid argument", "flag needs an argument", "required flag", "at least one of the flags", "if any flags in the group"} {
 		if len(msg) >= len(p) && contains(msg, p) {
 			return true
 		}

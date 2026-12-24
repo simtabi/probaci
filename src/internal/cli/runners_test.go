@@ -191,3 +191,39 @@ func TestAPoolOfVMsNeedsNoContainerRuntime(t *testing.T) {
 		t.Errorf("doctor: %s", out)
 	}
 }
+
+func TestTheSettingsOfCIVMAreImported(t *testing.T) {
+	testutil.Isolate(t)
+	dir, theirs := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", theirs)
+	t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))
+	testutil.Write(t, theirs, map[string]string{"ci-vm/config": "cpus = 1\nmemory = 2\nlabels = linux,ci-vm\n"})
+	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\n"})
+
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm"); code != 2 {
+		t.Errorf("no place was named: %d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets", "--org", "acme"); code != 2 {
+		t.Errorf("two places were named: %d %s", code, out)
+	}
+	pools := func() []any {
+		out, _ := pbc(t, dir, "runners", "pools", "--json")
+		return oneJSON(t, out)["pools"].([]any)
+	}
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets", "--dry-run"); code != 0 || !strings.Contains(out, "would add pool ci-vm") || len(pools()) != 0 {
+		t.Errorf("--dry-run: %d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 0 || !strings.Contains(out, "ci-vm service uninstall") {
+		t.Fatalf("%d %s", code, out)
+	}
+	got := pools()
+	if len(got) != 1 {
+		t.Fatal(got)
+	}
+	if p := got[0].(map[string]any); p["on"] != "widgets" || p["backend"] != "vm" || p["cpus"] != 1.0 || p["memory"] != "2g" || p["vm"] != "ci-runner-golden" {
+		t.Errorf("%v", p)
+	}
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 2 {
+		t.Errorf("a second pool of the same name: %d %s", code, out)
+	}
+}

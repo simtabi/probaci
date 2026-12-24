@@ -35,6 +35,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The web UI has *Runners* pages: pools and their state, each runner and its log, what happened, the connections and
   the workflow check, which follow `runners up` as it works. `serve --manage-runners` lets them pause, resume and
   resize a pool within the limit of the terminal, and add a pool of containers or VMs; without it they change nothing.
+- `runners up` starts runners for the waiting jobs of a whole organisation too, and asks GitHub less often when that
+  would use more than half of the token's hourly limit. `runners doctor` says how often it looks.
+- `runners import ci-vm` makes the connection and pool that ci-vm served.
 - `runners pause`, `resume` and `scale` change a pool while `up` runs. `runners status` shows what `up` last saw, and
   `runners doctor` checks everything the runners need.
 - `runners events` and `runners logs` show what happened; `runners clean` removes what a killed `up` left.
@@ -74,6 +77,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Two flags that exclude each other, or none of a group that needs one, now exit 2 (usage) instead of 70.
 - `vm incus setup` could join the new key to the last one in `authorized_keys`, which broke both.
 - The network proxy read a request's own `Authorization` as its own and refused it, lost bytes sent together
   with CONNECT, cut a tunnel when one side was done, left tunnels open at the end of a run and opened a

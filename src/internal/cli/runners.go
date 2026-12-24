@@ -23,11 +23,16 @@ computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersVM(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
 	return c
 }
 
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
+
+// connectionName is what a place is called when nobody says: the last part of its name.
+func connectionName(place string) string {
+	return strings.Trim(notName.ReplaceAllString(strings.ToLower(place[strings.LastIndex(place, "/")+1:]), "-"), "-")
+}
 
 func runnersConnect(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs"}
@@ -50,7 +55,7 @@ Only where the token is gets kept, never the token.`,
 				conn.Repo = args[0]
 			}
 			if conn.Name == "" {
-				conn.Name = strings.Trim(notName.ReplaceAllString(strings.ToLower(args[0][strings.LastIndex(args[0], "/")+1:]), "-"), "-")
+				conn.Name = connectionName(args[0])
 			}
 			s, err := fleet.Load()
 			if err != nil {

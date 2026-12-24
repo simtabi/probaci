@@ -356,6 +356,10 @@ func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 	if script != PrepareScript() || strings.Contains(script, "@VERSION@") || !strings.Contains(script, runnerARM64) || !strings.Contains(script, "sha256sum -c") {
 		t.Errorf("%s", script)
 	}
+	// Ubuntu's own updates hold apt's lock for some time after each start, of a clone too.
+	if off := strings.Index(script, "systemctl disable --now apt-daily.timer"); off < 0 || off > strings.Index(script, "apt-get update") {
+		t.Error("Ubuntu's own updates are not turned off before apt is used")
+	}
 	w.ok(os.WriteFile(filepath.Join(w.dir, "refuse"), nil, 0o600))
 	if err := prepare(); err == nil || !strings.Contains(err.Error(), "no such package") || !strings.HasSuffix(strings.TrimSpace(w.read("vmpal-argv")), "stop base") {
 		t.Errorf("%v\n%s", err, w.read("vmpal-argv"))
