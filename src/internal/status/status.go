@@ -193,6 +193,10 @@ type Client struct {
 	HTTP    *http.Client
 }
 
+// ErrNotPushed is GitHub's answer for a commit it does not have. git runs the
+// pre-push hook before it sends the commit, so the hook's own post can meet it.
+var ErrNotPushed = errors.New("GitHub does not have this commit yet; when the push is through, run `probaci status post`")
+
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
 	if !shaRe.MatchString(sha) {
@@ -202,6 +206,9 @@ func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, err
 	body, status, err := c.fetch(ctx, http.MethodPost, repo, "/statuses/"+sha, bytes.NewReader(b), 4096)
 	if err != nil {
 		return status, err
+	}
+	if status == http.StatusUnprocessableEntity && strings.Contains(string(body), "No commit found") {
+		return status, ErrNotPushed
 	}
 	if status != http.StatusCreated {
 		return status, answered(status, body)
@@ -225,7 +232,7 @@ func Prepare(root string, r *report.Record, ctxName, apiURL string) (*Post, erro
 	if err := Eligible(r, sha, key); err != nil {
 		return nil, err
 	}
-	repo, err := Repo(gitx.RemoteURL(root), apiURL)
+	repo, err := Repo(gitx.PushURL(root), apiURL)
 	if err != nil {
 		return nil, err
 	}

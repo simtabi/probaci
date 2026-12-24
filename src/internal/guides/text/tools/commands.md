@@ -14,7 +14,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `logs [path]` | where each job's log of the last run is; `--self` prints probaci's log about itself, kept for 14 days, with `--lines`. It has no output of a job. `-v` on any command puts more in it |
 | `vendor lint [path]` | the CI files, checked by the vendor's own program: `circleci`, `drone`, `woodpecker-cli`, `gitlab-ci-local`, `jenkins-cli`, `travis`, where installed; `--platform` |
 | `vendor run [path]` | the CI jobs in the vendor's own local runner, with arguments for it after `--`. These programs run as you, outside the sandbox, and their result is not a run: no hook or status counts it. Exit 1 when one fails, 4 when it is not installed |
-| `hooks install\|uninstall [path]` | git hooks; `--manager git\|lefthook\|auto` |
+| `hooks install\|uninstall [path]` | git hooks for the project in `path`; `--manager git\|lefthook\|auto` |
 | `status [path]` | configuration and last run |
 | `status post [path]` | GitHub commit status for HEAD, on github.com or, with `--api-url`, on a GitHub Enterprise server; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
 | `verify <record.json>` | check a record's hash and signature, and whether this machine signed it |

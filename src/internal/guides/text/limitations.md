@@ -28,6 +28,8 @@ What probaci cannot do yet, and what it would take.
 | The run record is signed by a per-user key; it proves which machine signed, not that the person reviewed | key registration per developer, and signing with a hardware-backed key (Secure Enclave, YubiKey) or Sigstore keyless signing |
 | Guardrails, hooks, `--staged`, `--changed-only` and commit statuses need git. In a checkout of another system the tier runs, with a warning that nothing checked for weakened checks | reading each system's history |
 | `run --committed` refuses Perforce and CVS checkouts, which it only recognises | exporting from their servers; Sapling is covered by a stand-in program, not a real checkout |
+| Rules switched off in a linter's own configuration are not reported: ESLint's `'off'`, mypy's `strict = false`, an emptied `select`, a linter taken out of golangci-lint's `enable`. `package.json`, `tsconfig.json` and `.flake8` are not protected unless you list them in `guardrails.protected` | reading each tool's own format |
+| A hook manager that finds its scripts by the name it runs under (overcommit) stops running them once `hooks install` has set its hook aside; husky is recognised and left alone | recognising each manager |
 | Limits written as a list (ESLint's `max-lines: [error, 300]`) or under RuboCop's `Max:` are not compared | reading each tool's own format |
 | `remote logs` masks the values of `env` and `dotenv` secrets; it names the others, which are masked only when they look like a credential | asking the password manager for them |
 | On the host runner a job runs as you, so one that goes looking for it can reach another job's copy of the project, or the original. Containers and VMs see only their own | running the jobs in containers |

@@ -371,7 +371,7 @@ func nameStatus(dir, base string, opts ...string) (map[string]string, error) {
 // LastCommit describes the last commit touching path: who wrote it and who made
 // the commit, each as "name <email>". git lets a committer name any author.
 func LastCommit(dir, path string) (sha, author, committer string) {
-	out, err := Run(dir, "log", "-1", "--format=%H%x00%an <%ae>%x00%cn <%ce>", "--", path)
+	out, err := Run(dir, "--literal-pathspecs", "log", "-1", "--no-show-signature", "--format=%H%x00%an <%ae>%x00%cn <%ce>", "--", path)
 	if err != nil {
 		return "", "", ""
 	}
@@ -387,7 +387,7 @@ type Commit struct{ SHA, Message string }
 
 // Messages lists the commits since base, newest first, merges left out.
 func Messages(dir, base string) ([]Commit, error) {
-	out, err := Run(dir, "log", "--no-merges", "-z", "--format=%H%n%B", base+"..HEAD")
+	out, err := Run(dir, "log", "--no-show-signature", "--no-merges", "-z", "--format=%H%n%B", base+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,14 @@ func VerifyCommit(dir, sha string) bool {
 	return err == nil
 }
 
-// RemoteURL returns the push URL of origin.
+// PushURL is where a push to origin goes, which can be another repository than the
+// one it fetches from.
+func PushURL(dir string) string {
+	out, _ := Run(dir, "remote", "get-url", "--push", "origin")
+	return out
+}
+
+// RemoteURL returns the fetch URL of origin.
 func RemoteURL(dir string) string {
 	out, _ := Run(dir, "remote", "get-url", "origin")
 	return out

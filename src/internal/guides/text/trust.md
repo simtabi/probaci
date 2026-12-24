@@ -19,7 +19,11 @@ Records are signed with an ed25519 key kept in the user's config directory (`~/L
 
 ## Bypasses are visible
 
-The pre-push git hook (`probaci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `probaci hooks install` again; `doctor` says when that is so. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
+The pre-push git hook (`probaci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status if GitHub already has the commit. git runs the hook before it sends a new commit, so for one of those the hook asks you to run `probaci status post` once the push is through. The status goes to the repository that `origin` pushes to. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `probaci hooks install` again; `doctor` says when that is so.
+
+A hook checks one project. For a project in a subfolder, name it: `probaci hooks install app`. A second project in the same repository is refused. Where [husky](https://typicode.github.io/husky/) runs the hooks, probaci changes nothing and prints the lines to add. Where sange guards the repository and can run probaci, no hook is written, because every check would run twice; `--manager git` writes them anyway.
+
+`git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
 
 ## The trimmed remote workflow
 

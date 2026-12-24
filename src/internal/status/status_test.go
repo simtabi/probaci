@@ -126,7 +126,7 @@ func TestAnEnterpriseServerGetsItsOwnToken(t *testing.T) {
 
 func TestWorkflowAndCost(t *testing.T) {
 	wf := status.Workflow("probaci/pre-push", "go test -short ./...")
-	for _, want := range []string{"pull_request:", "timeout-minutes: 10", "cancel-in-progress: true", "probaci/pre-push", "go test -short ./...", "actions/checkout@v7", "draft != true"} {
+	for _, want := range []string{"pull_request:", "timeout-minutes: 10", "cancel-in-progress: true", "probaci/pre-push", "go test -short ./...", "actions/checkout@v7", "draft != true", "types: [opened, synchronize, reopened, ready_for_review]"} {
 		if !strings.Contains(wf, want) {
 			t.Errorf("workflow lacks %q", want)
 		}

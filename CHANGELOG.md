@@ -32,6 +32,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `PROBACI_RUNTIME` counts here too. `runners check` reads expressions around a matrix value, and warns of workflows
     called from another repository.
 - **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
+- **Guardrails and hooks.** The skip, focus and lint-disable rules know more documented forms: pytest module marks, RSpec's `skip` and `xit`, `test.concurrent`, Elixir's `@moduletag`, `# ruff: noqa`, `//lint:ignore` and others; and `.test.mjs`, `.spec.mts`, `.cy.ts`, `_test.rb` and `_test.cc` are test files. **This is stricter: a change that adds one now needs an approval.** Laravel's `->skip(10)` and `->only([...])`, a React hook's `skip` option and Python's `def fit(` are no longer taken for one. A tool's configuration in a test folder keeps its limits, an entry added to a multi-line ignore list is reported, a file name with brackets is no longer read as a pattern, and `log.showSignature` no longer breaks approvals.
+- `hooks install` works for a project in a subfolder, refuses a second project, leaves husky's hooks alone and names the lines to add, and writes nothing where sange already runs probaci. The pre-push hook says to run `probaci status post` after pushing a new commit, which GitHub does not have while the hook runs, and the status goes to the repository that `origin` pushes to.
+- The workflow from `remote workflow` also runs when a draft is marked ready, and reads files that `.gitattributes` marks as binary. **Generate it again to get both.**
   `max_usd` stopped nothing. Such a config is now invalid (exit 3).
   - An install that takes too long ends the run with exit 6, and one that cannot reach the network with exit 4. Both gave
     exit 1. Two installs that start with the same word no longer share one log.

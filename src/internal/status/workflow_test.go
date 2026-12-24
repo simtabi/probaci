@@ -157,3 +157,12 @@ func TestWorkflowQuotesConfigValues(t *testing.T) {
 		}
 	}
 }
+
+// An attribute in the pull request makes git print "Binary files differ" for a test.
+func TestWorkflowReadsFilesMarkedBinary(t *testing.T) {
+	dir := pullRequest(t, map[string]string{"a.test.js": "it('a')\n"})
+	commit(t, dir, map[string]string{"a.test.js": "it.sk" + "ip('a')\n", ".gitattributes": "*.test.js -diff\n"})
+	if out, ok := runStep(t, dir, "Guardrail re-check"); ok {
+		t.Errorf("the skip is not seen: %s", out)
+	}
+}

@@ -226,14 +226,17 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 					return err
 				}
 			}
+			var notes []string
 			if withHooks {
 				hr, err := hooks.Install(root, "auto")
 				if err != nil {
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
 				res.Written = append(res.Written, hr.Written...)
+				notes = hr.Notes
 			}
 			res.Next = []string{"review .probaci.yml", "probaci doctor", "probaci run --tier pre-commit", "probaci run --tier pre-push"}
+			res.Next = append(res.Next, notes...)
 			return printer(g).Emit(res, func(w io.Writer) {
 				fmt.Fprintf(w, "initialised %s with %d jobs\n", root, res.Jobs)
 				for _, f := range res.Written {
@@ -628,9 +631,12 @@ func cmdHooks(g *globals) *cobra.Command {
 	install := &cobra.Command{
 		Use:   "install [path]",
 		Short: "Install pre-commit and pre-push hooks (plain git hooks, or lefthook)",
-		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier,
-then status post when configured) hooks. An existing hook is kept as
-<hook>.pre-probaci and still runs first.`,
+		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier)
+hooks for one project of the repository. An existing hook is kept as
+<hook>.pre-probaci and still runs first. The pre-push hook also posts the commit
+status when that is configured and GitHub already has the commit; for a new commit
+run ` + "`probaci status post`" + ` after the push. Where sange guards the repository and can
+run probaci, nothing is written and the sange command is named.`,
 		Example: "  probaci hooks install\n  probaci hooks install --manager lefthook",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -651,7 +657,7 @@ then status post when configured) hooks. An existing hook is kept as
 			})
 		},
 	}
-	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (lefthook when lefthook.yml exists)")
+	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (sange where it runs probaci, lefthook when lefthook.yml exists)")
 	uninstall := &cobra.Command{
 		Use: "uninstall [path]", Short: "Remove hooks probaci installed, restoring any it moved aside",
 		Example: "  probaci hooks uninstall",

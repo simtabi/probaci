@@ -25,9 +25,9 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `tests-removed` | a test file has fewer test declarations |
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
 | `focus-marker-added` | `.only`, `fit`, `fdescribe` or similar is added |
-| `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, coverage ignores, ...) |
+| `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, `# ruff: noqa`, `//lint:ignore`, `stylelint-disable`, coverage ignores, ...) |
 | `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, `threshold` in `codecov.yml` and `clippy.toml`; in `.golangci.yml` the `max-*`, `threshold`, `lines`, `statements`, `min-complexity` and `line-length` limits) |
-| `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config. The steps and schedules of a workflow in `.github/workflows/` are not exclusions, unless a line has a word such as `exclude` |
+| `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config, an entry of a list below such a key among them. The steps and schedules of a workflow in `.github/workflows/` are not exclusions, unless a line has a word such as `exclude` |
 | `snapshot-deleted` | a snapshot file or snapshot entries are removed |
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |

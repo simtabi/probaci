@@ -131,3 +131,38 @@ esac
 		t.Error("a program named by the project judges the signature")
 	}
 }
+
+// git writes the signature into the same output as the commit when a person asks for
+// signatures in every log.
+func TestACommitIsReadWhateverALogShows(t *testing.T) {
+	testutil.Isolate(t)
+	key := filepath.Join(t.TempDir(), "key")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "human@example.com", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	repo := testutil.Repo(t, map[string]string{"a": "1\n"})
+	base := gitx.HEAD(repo)
+	testutil.Write(t, repo, map[string]string{"a": "2\n"})
+	testutil.Git(t, repo, "add", "a")
+	testutil.Git(t, repo, "-c", "gpg.format=ssh", "-c", "user.signingkey="+key, "commit", "-q", "-S", "-m", "signed")
+	testutil.Git(t, repo, "config", "log.showSignature", "true")
+	if sha, _, _ := gitx.LastCommit(repo, "a"); sha != gitx.HEAD(repo) {
+		t.Errorf("the last commit is %q", sha)
+	}
+	if list, err := gitx.Messages(repo, base); err != nil || len(list) != 1 || list[0].SHA != gitx.HEAD(repo) || list[0].Message != "signed" {
+		t.Errorf("%+v %v", list, err)
+	}
+}
+
+func TestThePushGoesToThePushURL(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a": "1"})
+	testutil.Git(t, repo, "remote", "add", "origin", "https://github.com/upstream/proj.git")
+	if got := gitx.PushURL(repo); got != "https://github.com/upstream/proj.git" {
+		t.Errorf("one URL for both: %q", got)
+	}
+	testutil.Git(t, repo, "remote", "set-url", "--push", "origin", "https://github.com/me/proj.git")
+	if push, fetch := gitx.PushURL(repo), gitx.RemoteURL(repo); push != "https://github.com/me/proj.git" || fetch != "https://github.com/upstream/proj.git" {
+		t.Errorf("push %q, fetch %q", push, fetch)
+	}
+}

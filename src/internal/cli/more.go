@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -107,6 +108,9 @@ permission to write commit statuses on the repository.`,
 				}
 				code, err := status.Client{BaseURL: apiURL, Token: tok}.Send(c.Context(), p.Repo, p.SHA, p.Payload)
 				p.HTTPStatus = code
+				if ifConfigured && errors.Is(err, status.ErrNotPushed) {
+					return notPosted(err.Error())
+				}
 				if err != nil {
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}

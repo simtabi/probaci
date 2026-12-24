@@ -30,6 +30,8 @@ name: probaci verify
 
 on:
   pull_request:
+    # Marking a draft ready starts nothing by default, and a skipped job counts as passed.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -61,7 +63,7 @@ jobs:
             --jq "[.[] | select(.context == env.CONTEXT)][0].state // \"missing\"")
           echo "probaci status for ${SHA}: ${state}"
           if [ "$state" != "success" ]; then
-            echo "::error::no passing ${CONTEXT} status for ${SHA}. Run 'probaci run --tier pre-push' and 'probaci status post' locally (a missing status usually means the push used --no-verify)."
+            echo "::error::no passing ${CONTEXT} status for ${SHA}. Run 'probaci run --tier pre-push' and 'probaci status post' locally, after the push. Without a passing run there is nothing to post, which is how a push with --no-verify shows."
             exit 1
           fi
 
@@ -94,7 +96,7 @@ jobs:
               fi
             done < "$RUNNER_TEMP/changed-files"
           fi
-          added=$(git diff -U0 "$base" HEAD -- . ':!*.md' ':!**/testdata/**' "${approved[@]}" | grep -E '^\+[^+]' || true)
+          added=$(git diff --text --no-textconv --no-ext-diff -U0 "$base" HEAD -- . ':!*.md' ':!**/testdata/**' "${approved[@]}" | grep -E '^\+[^+]' || true)
           if printf '%s\n' "$added" | grep -nE '(\.skip\(|\.only\(|t\.Skip\(|@pytest\.mark\.skip|markTestSkipped|eslint-disable|@ts-ignore|//nolint|# noqa|@phpstan-ignore|#\[ignore\])'; then
             echo "::error::the diff adds a skip, focus or lint-disable marker; probaci guardrails require a human approval for these"; exit 1
           fi
