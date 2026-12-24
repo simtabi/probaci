@@ -23,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/gitx"
@@ -1066,6 +1066,10 @@ func FileHash(root, f string) string {
 	return hex.EncodeToString(s[:])
 }
 
+// knownAgents are the names under which coding agents and bots commit. An agent that
+// commits under a person's name cannot be told apart here; signed approvals can.
+var knownAgents = []string{"[bot]", "noreply@anthropic.com", "cursoragent@cursor.com", "openhands@all-hands.dev"}
+
 // ApplyApprovals marks approved violations. The approvals file counts only when
 // it is committed unchanged, its last commit was neither written nor made by an
 // agent identity, and (if required) that commit is signed. rules are the settings
@@ -1085,10 +1089,10 @@ func ApplyApprovals(root string, rules config.Guardrails, base string, vs []repo
 	if sha == "" || !committed {
 		return 0, fmt.Errorf("%s is not committed", af)
 	}
-	for _, id := range rules.AgentIdentities {
+	for _, id := range append(slices.Clone(knownAgents), rules.AgentIdentities...) {
 		for _, who := range []string{author, committer} {
 			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
-				return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, who)
+				return 0, fmt.Errorf("%s was last committed by %s, an agent identity; a person must commit approvals", af, who)
 			}
 		}
 	}

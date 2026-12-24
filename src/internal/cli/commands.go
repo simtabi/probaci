@@ -638,7 +638,7 @@ func cmdExplain(g *globals) *cobra.Command {
 }
 
 func cmdHooks(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run probaci"}
+	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run probaci", Example: "  probaci hooks install\n  probaci hooks uninstall"}
 	var manager string
 	install := &cobra.Command{
 		Use:   "install [path]",

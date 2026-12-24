@@ -36,7 +36,7 @@ One Linux job, 10-minute timeout, first-party actions only, cancelled when super
 1. the `probaci/pre-push` status exists and is `success` for the PR head;
 2. a secret scan of the changed files;
 3. a guardrail re-check: skip, focus and suppression markers added in the diff, and a warning when `.probaci.yml` changed;
-4. `remote.quick_test`, a fast test subset.
+4. `remote.quick_test`, a fast lint and test subset, if you set one.
 
 ## Branch protection
 

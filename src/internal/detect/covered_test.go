@@ -156,3 +156,52 @@ func TestAVersionRangeWithASingleBar(t *testing.T) {
 		}
 	}
 }
+
+// CI that resolves versions anew tests something nobody chose.
+func TestAnInstallKeepsToTheLockFile(t *testing.T) {
+	for name, c := range map[string]struct {
+		files       map[string]string
+		lock        string
+		plain, kept string
+	}{
+		"cargo":   {map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n"}, "Cargo.lock", "cargo fetch", "cargo fetch --locked"},
+		"bundler": {map[string]string{"Gemfile": "gem 'rspec'\n"}, "Gemfile.lock", "bundle install", "BUNDLE_FROZEN=true bundle install"},
+		"dotnet":  {map[string]string{"a.csproj": "<Project/>"}, "packages.lock.json", "dotnet restore", "dotnet restore --locked-mode"},
+		"mix":     {map[string]string{"mix.exs": "x"}, "mix.lock", "mix deps.get", "mix deps.get --check-locked"},
+		"dart":    {map[string]string{"pubspec.yaml": "name: x\n"}, "pubspec.lock", "dart pub get", "dart pub get --enforce-lockfile"},
+		"poetry":  {map[string]string{"pyproject.toml": "[tool.poetry]\nname = \"x\"\n[tool.ruff]\n"}, "poetry.lock", "", "poetry check --lock && POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-interaction"},
+	} {
+		has := func(want string) bool {
+			_, jobs := generated(t, c.files)
+			for _, j := range jobs {
+				if j.Install == want {
+					return true
+				}
+			}
+			return false
+		}
+		if c.plain != "" && !has(c.plain) {
+			t.Errorf("%s without a lock file: no %q", name, c.plain)
+		}
+		c.files[c.lock] = ""
+		if !has(c.kept) {
+			t.Errorf("%s: no %q", name, c.kept)
+		}
+	}
+}
+
+func TestInfrastructureOtherThanTerraform(t *testing.T) {
+	for file, want := range map[string]string{"Chart.yaml": "helm-lint", "ansible.cfg": "ansible-lint", "playbook.yml": "ansible-lint", "Pulumi.yaml": ""} {
+		res, jobs := generated(t, map[string]string{"deploy/" + file: "name: x\n"})
+		p := find(t, res, "deploy", "infra")
+		if want == "" {
+			if len(p.Checks) != 0 || !slices.Contains(p.Frameworks, "pulumi") || !strings.Contains(strings.Join(p.Warnings, " "), "cloud credentials") {
+				t.Errorf("%s: %+v", file, p)
+			}
+			continue
+		}
+		if j := jobs["deploy:"+want]; j.Dir != "deploy" || !strings.HasPrefix(j.Run, strings.Replace(want, "helm-", "helm ", 1)) {
+			t.Errorf("%s: %+v", file, j)
+		}
+	}
+}

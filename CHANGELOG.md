@@ -84,6 +84,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `probaci tui` keeps showing output while you read the start of a very long one, and its finished screen ends on a
   signal.
 
+- **Installs keep to the lock file** of Cargo, Bundler, Poetry, .NET, Mix and pub projects, and fail when it does not fit
+  the manifest. This applies to configurations that `init` writes from now on.
+- **An approval committed by a bot or a coding agent under its own name** no longer counts, also when
+  `guardrails.agent_identities` is empty.
+- `remote workflow` has no test step unless `remote.quick_test` is set. It had one that only printed a hint and passed.
+- YAML is read by `go.yaml.in/yaml/v3`, which continues the archived `gopkg.in/yaml.v3`.
+
 ### Changed: the program is called probaci
 
 - local-ci is now **probaci**, from Latin *probāre*, "to test, to prove". The command, `.probaci.yml`, `.probaci/`,

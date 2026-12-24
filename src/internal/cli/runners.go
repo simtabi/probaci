@@ -19,6 +19,7 @@ import (
 func cmdRunners(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "runners", Short: "Your own runners for GitHub Actions: where they serve, their pools, and safe workflows",
+		Example: "  probaci runners connect github acme/widgets\n  probaci runners pool add fast --on widgets --max 2\n  probaci runners up",
 		Long: `runners keeps the places your own CI runners serve and the pools of runners for them,
 starts them when jobs wait, and checks workflows for jobs a stranger could send to your
 computer.
@@ -37,7 +38,7 @@ func connectionName(place string) string {
 }
 
 func runnersConnect(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs"}
+	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets"}
 	var conn fleet.Connection
 	var org, dry bool
 	gh := &cobra.Command{
@@ -242,7 +243,7 @@ func describePool(w io.Writer, done string, p fleet.Pool) {
 }
 
 func runnersPool(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "pool", Short: "Add, change or remove a pool of runners"}
+	c := &cobra.Command{Use: "pool", Short: "Add, change or remove a pool of runners", Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool edit fast --memory 4g"}
 	c.AddCommand(poolAdd(g), poolEdit(g), poolRemove(g))
 	return c
 }

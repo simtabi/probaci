@@ -110,9 +110,9 @@ func TestAFormatJobInstallsWhatItRuns(t *testing.T) {
 	}{
 		"pip":    {map[string]string{"requirements.txt": "ruff\n"}, "format", "python3 -m venv"},
 		"uv":     {map[string]string{"pyproject.toml": "[project]\nname='x'\n# ruff\n", "uv.lock": ""}, "format", "uv sync"},
-		"poetry": {map[string]string{"pyproject.toml": "[tool.black]\n", "poetry.lock": ""}, "format", "POETRY_"},
+		"poetry": {map[string]string{"pyproject.toml": "[tool.black]\n", "poetry.lock": ""}, "format", "poetry check --lock && POETRY_"},
 		"dotnet": {map[string]string{"a.csproj": "<Project/>"}, "format", "dotnet restore"},
-		"elixir": {map[string]string{"mix.exs": "x", "mix.lock": ""}, "format", "mix deps.get"},
+		"elixir": {map[string]string{"mix.exs": "x", "mix.lock": ""}, "format", "mix deps.get --check-locked"},
 		"node":   {map[string]string{"package.json": `{"devDependencies":{"prettier":"3"}}`, "package-lock.json": "{}"}, "format", "npm ci"},
 		"go":     {map[string]string{"go.mod": "module x\n"}, "gofmt", ""},
 		"rust":   {map[string]string{"Cargo.toml": "[package]\nname='x'\n", "Cargo.lock": ""}, "fmt", ""},

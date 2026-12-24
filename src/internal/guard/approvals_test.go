@@ -149,3 +149,23 @@ func TestGlobsAndSchemaAreSafeInParallel(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Nobody has to list the agents that say who they are.
+func TestAKnownAgentCannotApprove(t *testing.T) {
+	testutil.Isolate(t)
+	for _, who := range [][2]string{{"Claude", "noreply@anthropic.com"}, {"copilot-swe-agent[bot]", "1+Copilot@users.noreply.github.com"}, {"Cursor Agent", "cursoragent@cursor.com"}, {"Dana", "dana@example.test"}} {
+		dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n"})
+		base := testutil.Git(t, dir, "rev-parse", "HEAD")
+		testutil.Write(t, dir, map[string]string{"a_test.go": "package a\n// " + skipCall + "\n"})
+		testutil.Write(t, dir, map[string]string{approvalsFile: approvalFor(dir, "*", "a_test.go")})
+		testutil.Git(t, dir, "add", "-A")
+		testutil.GitAs(t, dir, who[0], who[1], "commit", "-q", "-m", "x")
+		refused := false
+		for _, v := range unapproved(t, dir, base) {
+			refused = refused || v.Rule == guard.RuleApprovalInvalid
+		}
+		if refused != (who[0] != "Dana") {
+			t.Errorf("%s: refused %v", who[0], refused)
+		}
+	}
+}

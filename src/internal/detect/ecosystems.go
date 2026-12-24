@@ -436,7 +436,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	case t.Exists(join(dir, "poetry.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"poetry"}, []string{"poetry.lock"}, "poetry run "
 		// In the project, as each job sees its own copy of it and a container's HOME is gone.
-		p.Install = "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-interaction"
+		p.Install = "poetry check --lock && POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-interaction"
 	case t.Exists(join(dir, "Pipfile.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"pipenv"}, []string{"Pipfile.lock"}, "pipenv run "
 		// A container's HOME is gone after the install, so the virtualenv goes in the project.
@@ -683,7 +683,7 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if isVirtual {
 		p.Warnings = append(p.Warnings, "virtual workspace manifest: checks run across all members with --workspace")
 	}
-	p.Install = "cargo fetch"
+	p.Install = locked(p, "cargo fetch", "cargo fetch --locked")
 	p.TestFrameworks, p.Linters, p.Formatters = []string{"cargo test"}, []string{"clippy"}, []string{"rustfmt"}
 	paths := []string{"**/*.rs", "Cargo.toml", "Cargo.lock"}
 	p.Checks = append(p.Checks,
@@ -699,6 +699,15 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.AIProviders = aiProviders(cargo)
 	p.Services = servicesIn(t, dir, cargo)
 	return p, true
+}
+
+// locked picks the install that fails when the lock file does not fit the manifest, for a
+// project that has one. Otherwise CI would test versions that nobody chose.
+func locked(p *Package, plain, frozen string) string {
+	if len(p.Lockfiles) > 0 {
+		return frozen
+	}
+	return plain
 }
 
 // cargoRoot finds the workspace above dir that dir is a member of. The root's checks
@@ -897,7 +906,7 @@ func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if v := t.Read(join(dir, "global.json")); v != "" {
 		p.VersionFiles["global.json"] = "present"
 	}
-	p.Install = "dotnet restore"
+	p.Install = locked(p, "dotnet restore", "dotnet restore --locked-mode")
 	p.Formatters = []string{"dotnet format"}
 	paths := []string{"**/*.cs", "**/*.fs", "**/*.csproj", "**/*.fsproj", "*.sln", "*.slnx"}
 	p.Checks = append(p.Checks,
@@ -945,7 +954,7 @@ func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if v := strings.TrimSpace(t.Read(join(dir, ".ruby-version"))); v != "" {
 		p.VersionFiles[".ruby-version"] = v
 	}
-	p.Install = "bundle install"
+	p.Install = locked(p, "bundle install", "BUNDLE_FROZEN=true bundle install")
 	paths := []string{"**/*.rb", "Gemfile", "Gemfile.lock"}
 	if has(gem, "rails") {
 		p.Frameworks = append(p.Frameworks, "rails")
@@ -1034,7 +1043,7 @@ func (dartDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Image = "flutter"
 		p.Platforms = []string{"android", "ios", "web"}
 	}
-	p.Install = tool + " pub get"
+	p.Install = locked(p, tool+" pub get", tool+" pub get --enforce-lockfile")
 	p.Checks = append(p.Checks,
 		Check{Name: "format", Kind: KindFormat, Run: "dart format --output=none --set-exit-if-changed .", Tiers: pc, Paths: paths},
 		Check{Name: "analyze", Kind: KindLint, Run: tool + " analyze", Tiers: pc, Paths: paths},
@@ -1060,7 +1069,7 @@ func (elixirDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if has(mix, ":phoenix") {
 		p.Frameworks = []string{"phoenix"}
 	}
-	p.Install = "mix deps.get"
+	p.Install = locked(p, "mix deps.get", "mix deps.get --check-locked")
 	paths := []string{"**/*.ex", "**/*.exs", "mix.lock"}
 	p.Checks = append(p.Checks,
 		Check{Name: "format", Kind: KindFormat, Run: "mix format --check-formatted", Tiers: pc, Paths: paths},

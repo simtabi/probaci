@@ -19,7 +19,7 @@ import (
 )
 
 func cmdConfig(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .probaci.yml, and manage your own settings"}
+	c := &cobra.Command{Use: "config", Short: "Find, print, check or migrate to .probaci.yml, and manage your own settings", Example: "  probaci config show\n  probaci config validate"}
 	path := &cobra.Command{
 		Use: "path [path]", Short: "Print which .probaci.yml applies",
 		Example: "  probaci config path",

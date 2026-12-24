@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/status"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -164,5 +164,13 @@ func TestWorkflowReadsFilesMarkedBinary(t *testing.T) {
 	commit(t, dir, map[string]string{"a.test.js": "it.sk" + "ip('a')\n", ".gitattributes": "*.test.js -diff\n"})
 	if out, ok := runStep(t, dir, "Guardrail re-check"); ok {
 		t.Errorf("the skip is not seen: %s", out)
+	}
+}
+
+func TestAWorkflowWithoutQuickTestsClaimsNone(t *testing.T) {
+	for _, s := range steps(t, "c", " ") {
+		if strings.Contains(s.Name, "Quick") || strings.Contains(s.Run, "quick_test") {
+			t.Errorf("%+v", s)
+		}
 	}
 }

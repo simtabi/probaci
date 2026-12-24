@@ -103,7 +103,7 @@ A secret reaches only the job that lists it, is held in memory only, and is mask
 |---|---|---|
 | `protected` | always includes the defaults (`.probaci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
 | `approvals_file` | `.probaci/approvals.yml` | human approvals |
-| `agent_identities` | none | git author names/emails whose commits cannot approve |
+| `agent_identities` | none | git author names/emails whose commits cannot approve, besides those that never can: GitHub bots (`[bot]`), Claude, Cursor and OpenHands under their own addresses |
 | `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
 | `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
 | `require_signed_approvals` | `false` | approvals must be in a signed commit |
@@ -128,7 +128,7 @@ vms:
 
 ## `remote`
 
-`status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
+`status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs, such as `npm run lint && npm test`; without it the workflow runs none).
 
 ## <a name="your-own-settings"></a>Your own settings
 
