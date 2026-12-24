@@ -32,7 +32,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
-| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, which hides edits to it. Files a sparse checkout leaves out do not count |
+| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, or goes through a `filter` that the repository's own git configuration defines; either hides edits to it. Files a sparse checkout leaves out do not count, nor do Git LFS and filters of your global configuration |
 | `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
 
 ### What counts as weakening the config
@@ -70,7 +70,7 @@ approvals:
     by: Dana Reviewer
 ```
 
-An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
+An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit is signed with a key you trust fully. Which keys and which program, only your own git configuration says: while the repository's has any `gpg.*` setting, no signature counts. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
 
 ## The evidence
 

@@ -1114,7 +1114,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 	e.svcErr = map[string]string{}
 	pass := e.servicePassword()
-	run := c.cli(map[string]string{servicePasswordVar: pass})
+	run := c.cli(map[string]string{serviceLoginVar: pass})
 	// try runs one CLI command and says what went wrong, in the runtime's own words.
 	try := func(args ...string) string {
 		var out bytes.Buffer
@@ -1160,7 +1160,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 			args = append(args, "--tmpfs", svc.Tmpfs)
 		}
 		for _, kv := range sortedEnv(svc.Env) {
-			args = append(args, "-e", strings.ReplaceAll(kv, "$"+servicePasswordVar, pass))
+			args = append(args, "-e", strings.ReplaceAll(kv, "$"+serviceLoginVar, pass))
 		}
 		args = append(args, image)
 		if why := try(args...); why != "" {
@@ -1191,8 +1191,8 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 }
 
-// servicePasswordVar is replaced in a service's env and set in the job's.
-const servicePasswordVar = "PROBACI_SERVICE_PASSWORD"
+// serviceLoginVar is replaced in a service's env and set in the job's.
+const serviceLoginVar = "PROBACI_SERVICE_PASSWORD"
 
 // serviceReady bounds how long a service may take to answer its probe.
 const serviceReady = 60 * time.Second

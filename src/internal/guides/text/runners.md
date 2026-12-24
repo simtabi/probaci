@@ -24,7 +24,7 @@ A repository needs a token with admin rights to it. An organisation needs one th
 
 ## Public repositories are refused
 
-Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. An organisation is refused while its default runner group serves public repositories.
+Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
 
 ## Pools
 

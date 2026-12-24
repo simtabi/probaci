@@ -449,6 +449,23 @@ func (s *Supervisor) place(ctx context.Context, c Connection, pools []Pool, here
 	paused := func(name string) bool {
 		return slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name && p.Paused })
 	}
+	if len(idle) > 0 && !drain {
+		// A repository can become public while runners wait for it.
+		open, err := g.Open(ctx, c)
+		if err != nil {
+			return alive, err
+		}
+		if open != "" {
+			for _, ms := range idle {
+				for _, m := range ms {
+					if err := retire(m, open); err != nil {
+						return alive, err
+					}
+				}
+			}
+			idle = map[string][]machine{}
+		}
+	}
 	for name, ms := range idle {
 		if drain || paused(name) || !slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name }) && s.Only == "" {
 			for _, m := range ms {

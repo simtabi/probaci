@@ -204,7 +204,7 @@ func Check(in Input) (*Result, error) {
 		return nil, err
 	}
 	for _, f := range hidden {
-		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to ignore edits to this file (assume-unchanged or skip-worktree), so no diff shows them; undo it with git update-index --no-assume-unchanged --no-skip-worktree"})
+		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to hide edits to this file, so no diff shows them: by a mark in the index (undo it with git update-index --no-assume-unchanged --no-skip-worktree) or by a filter in this repository's own git configuration (git config --local --get-regexp ^filter)"})
 	}
 	for _, f := range files {
 		st := status[f]
@@ -1057,7 +1057,7 @@ func ApplyApprovals(root string, rules config.Guardrails, base string, vs []repo
 		}
 	}
 	if rules.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
-		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
+		return 0, fmt.Errorf("%s was last changed in commit %s, which has no signature you trust, and signed approvals are required; keys and gpg settings count only from your own git configuration, not from this repository's", af, sha[:12])
 	}
 	var a Approvals
 	if err := yaml.Unmarshal([]byte(raw), &a); err != nil {

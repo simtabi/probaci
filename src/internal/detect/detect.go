@@ -82,6 +82,7 @@ type Package struct {
 	Install         string            `json:"install,omitempty"`
 	Checks          []Check           `json:"checks"`
 	DependsOn       []string          `json:"depends_on,omitempty"`
+	SharedFiles     []string          `json:"shared_files,omitempty"` // of the whole project, such as a workspace's lock file
 	Warnings        []string          `json:"warnings,omitempty"`
 }
 
@@ -234,6 +235,7 @@ func Run(root string, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	ownNames(res.Packages)
 	res.HasGitHubCI = len(t.Glob(".github/workflows", "*.y*ml")) > 0
 	res.CIPlatforms = ciPlatforms(t)
 	res.VCS = vcs.Detect(abs)
@@ -254,13 +256,37 @@ func Run(root string, opt Options) (*Result, error) {
 	return res, nil
 }
 
+// ownNames puts the ecosystem before the names that two packages of one folder share,
+// as each job's name must be its own.
+func ownNames(packages []Package) {
+	users := map[string]int{}
+	for _, p := range packages {
+		for _, c := range p.Checks {
+			users[c.Name]++
+		}
+	}
+	for _, p := range packages {
+		for i := range p.Checks {
+			c := &p.Checks[i]
+			if users[c.Name] < 2 {
+				continue
+			}
+			prefix := ""
+			if p.Dir != "." {
+				prefix = p.Dir + ":"
+			}
+			c.Name = prefix + p.Ecosystem + "-" + strings.TrimPrefix(c.Name, prefix)
+		}
+	}
+}
+
 func finish(p *Package) {
 	for i := range p.Checks {
 		c := &p.Checks[i]
 		if c.Parser == "" {
 			c.Parser = "generic"
 		}
-		if p.Dir != "." && !strings.HasPrefix(c.Name, p.Dir) {
+		if p.Dir != "." && !strings.HasPrefix(c.Name, p.Dir+":") {
 			c.Name = p.Dir + ":" + c.Name
 		}
 	}

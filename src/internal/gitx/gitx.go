@@ -9,15 +9,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
+
+// honest are settings under which git compares files with the index itself. The
+// project's own configuration, which whoever edits the project can write, could
+// otherwise have a program answer that nothing changed, or trust size and time alone.
+var honest = []string{"-c", "core.fsmonitor=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true"}
 
 // Run executes git in dir and returns trimmed stdout.
 func Run(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", dir}, honest...), args...)...)
 	// git replace can stand another commit in for a base commit and so hide a diff.
 	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
 	var out, errb bytes.Buffer
@@ -92,8 +98,9 @@ func Dirty(dir string) bool {
 }
 
 // Hidden lists tracked files whose edits git status and git diff do not report,
-// because the index marks them assume-unchanged or skip-worktree. A run copies
-// what is on disk, so such an edit would be tested without being in any commit.
+// because the index marks them assume-unchanged or skip-worktree, or because a filter
+// of the project's own git configuration rewrites them before git compares. A run
+// copies what is on disk, so such an edit would be tested without being in any commit.
 // A sparse checkout sets skip-worktree on the files it leaves out; those are absent
 // by design and not listed.
 func Hidden(dir string) ([]string, error) {
@@ -119,7 +126,66 @@ func Hidden(dir string) ([]string, error) {
 		}
 		hidden = append(hidden, f)
 	}
+	filters, err := projectFilters(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range filters {
+		out, err := Run(dir, "ls-files", "-z", "--", ":(attr:filter="+name+")")
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range nulList(out) {
+			if !slices.Contains(hidden, f) {
+				hidden = append(hidden, f)
+			}
+		}
+	}
 	return hidden, nil
+}
+
+// A setting of git and where it is set: system, global, local, worktree or command.
+type setting struct{ scope, key, value string }
+
+// projects reports whether whoever edits the project can have set it.
+func (s setting) projects() bool { return s.scope != "system" && s.scope != "global" }
+
+// settings lists every setting git would use in dir, with included files read.
+func settings(dir string) ([]setting, error) {
+	out, err := Run(dir, "config", "--list", "--show-scope", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var list []setting
+	f := strings.Split(out, "\x00") // a scope, then a key with its value on the next line
+	for i := 0; i+1 < len(f); i += 2 {
+		key, value, _ := strings.Cut(f[i+1], "\n")
+		list = append(list, setting{f[i], key, value})
+	}
+	return list, nil
+}
+
+// projectFilters names the filters the project's own configuration sets a program for.
+// The programs that "git lfs install --local" writes are known to compare honestly.
+func projectFilters(dir string) ([]string, error) {
+	all, err := settings(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, s := range all {
+		rest, ok := strings.CutPrefix(s.key, "filter.")
+		dot := strings.LastIndex(rest, ".")
+		if !ok || dot < 1 || !s.projects() {
+			continue
+		}
+		name, what := rest[:dot], rest[dot+1:]
+		lfs := name == "lfs" && (s.value == "git-lfs clean -- %f" || s.value == "git-lfs filter-process")
+		if (what == "clean" || what == "process") && !lfs && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // nulList splits the output of a git command run with -z. Without -z git quotes
@@ -333,9 +399,26 @@ func Messages(dir, base string) ([]Commit, error) {
 	return list, nil
 }
 
-// VerifyCommit reports whether sha carries a valid signature.
+// VerifyCommit reports whether sha is signed with a key the person trusts. The project's
+// own configuration names no part of that: with any gpg setting there, no signature counts.
 func VerifyCommit(dir, sha string) bool {
-	_, err := Run(dir, "verify-commit", sha)
+	all, err := settings(dir)
+	if err != nil {
+		return false
+	}
+	args := []string{"verify-commit", sha}
+	trust := []string{"-c", "gpg.minTrustLevel=fully"}
+	for _, s := range all {
+		if strings.HasPrefix(s.key, "gpg.") {
+			if s.projects() {
+				return false
+			}
+			if s.key == "gpg.mintrustlevel" {
+				trust = nil // the person chose another
+			}
+		}
+	}
+	_, err = Run(dir, append(trust, args...)...)
 	return err == nil
 }
 

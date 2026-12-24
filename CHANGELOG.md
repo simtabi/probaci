@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed and tightened after the third audit
+
+- **Hidden edits.** A filter, a file monitor or loose file-time settings in the repository's own git configuration could
+  make an edited file look unchanged, so an untested commit got a green status. probaci now compares files itself, and a
+  file behind such a filter counts as a `hidden-edit`. Git LFS and filters of your global configuration are not affected.
+- **Signed approvals.** `require_signed_approvals` accepted whatever signing program the repository named. Now only your
+  own git configuration says which program and keys count, and a key must be fully trusted.
+- probaci runs gosec on itself in the pre-push and full tiers, as its CI does.
+- **Runners.** Runners that wait for a job are removed when their repository becomes public.
+- **`init`** works when two languages share a folder: jobs with the same name get the language in front, such as
+  `php-audit` and `node-audit`. Members of a pnpm, Yarn, Bun or npm workspace are installed and run with the workspace's
+  package manager and lock file, and a change of that file runs their jobs. The format jobs of Python, .NET and Elixir
+  install the formatter first.
+
 ### Changed: the program is called probaci
 
 - local-ci is now **probaci**, from Latin *probāre*, "to test, to prove". The command, `.probaci.yml`, `.probaci/`,

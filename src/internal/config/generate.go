@@ -39,13 +39,15 @@ func Generate(res *detect.Result) *Config {
 			for _, dep := range p.DependsOn {
 				j.AffectedBy = append(j.AffectedBy, dep+"/**")
 			}
+			j.AffectedBy = append(j.AffectedBy, p.SharedFiles...)
 			if j.Dir == "." {
 				j.Dir = ""
 			}
 			if j.Network == "" {
 				j.Network = "none"
 			}
-			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem == "node" || p.Ecosystem == "php"
+			// These formatters come with the language and read no package of the project.
+			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem != "go" && p.Ecosystem != "rust" && p.Ecosystem != "dart"
 			if p.Install != "" && needsDeps && ch.Image == "" {
 				j.Install = p.Install
 			}

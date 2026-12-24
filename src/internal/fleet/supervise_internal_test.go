@@ -347,6 +347,34 @@ func TestAPublicRepositoryGetsNoRunner(t *testing.T) {
 	}
 }
 
+func TestARunnerGoesWhenItsRepositoryBecomesPublic(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.opened()
+	w.step(s, false)
+	w.runner().Status = "online"
+	w.step(s, false)
+	if len(w.runners) != 1 {
+		t.Fatal("a private repository lost its runner")
+	}
+	w.public = true
+	w.step(s, false)
+	w.step(s, false)
+	if len(w.runners) != 0 || len(w.containers()) != 0 || !strings.Contains(w.said("stopped"), "public") {
+		t.Errorf("%v %v %q", w.runners, w.containers(), w.said("stopped"))
+	}
+
+	// A job that runs was started by a member; it ends, and no other follows.
+	w.public = false
+	w.now = w.now.Add(time.Hour)
+	w.step(s, false)
+	w.runner().Status, w.runner().Busy = "online", true
+	w.public = true
+	w.step(s, false)
+	if len(w.runners) != 1 || len(w.containers()) != 1 {
+		t.Errorf("a running job was cut off: %v %v", w.runners, w.containers())
+	}
+}
+
 func TestAPoolThatFailsWaitsLongerEachTime(t *testing.T) {
 	w := newWorld(t, "min: 1, max: 1")
 	s := w.opened()

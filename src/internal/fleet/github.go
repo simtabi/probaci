@@ -95,29 +95,42 @@ func (c Connection) path() string {
 // right to manage them, or strangers could send jobs. GitHub's default group, 1, is the
 // one an organisation's runners join.
 func (g GitHub) Usable(ctx context.Context, c Connection) error {
+	open, err := g.Open(ctx, c)
+	if err != nil {
+		return err
+	}
+	if open != "" {
+		return exitcode.New(exitcode.Usage, "%s", open)
+	}
+	_, err = g.Runners(ctx, c)
+	return err
+}
+
+// Open says why anyone could run code on this computer through the place, or "" when
+// only its members can.
+func (g GitHub) Open(ctx context.Context, c Connection) (string, error) {
 	if c.Org != "" {
 		var group struct {
 			Public bool `json:"allows_public_repositories"`
 		}
 		if err := g.get(ctx, c.path()+"/actions/runner-groups/1", &group); err != nil {
-			return err
+			return "", err
 		}
 		if group.Public {
-			return exitcode.New(exitcode.Usage, "the default runner group of %s serves public repositories, where anyone could run code on this computer; turn that off in the organisation's Actions settings", c.Org)
+			return fmt.Sprintf("the default runner group of %s serves public repositories, where anyone could run code on this computer; turn that off in the organisation's Actions settings", c.Org), nil
 		}
 	} else {
 		var repo struct {
 			Private bool `json:"private"`
 		}
 		if err := g.get(ctx, c.path(), &repo); err != nil {
-			return err
+			return "", err
 		}
 		if !repo.Private {
-			return exitcode.New(exitcode.Usage, "%s is public, so anyone could run code on this computer with a pull request; use GitHub's runners there, which are free for it", c.Repo)
+			return fmt.Sprintf("%s is public, so anyone could run code on this computer with a pull request; use GitHub's runners there, which are free for it", c.Repo), nil
 		}
 	}
-	_, err := g.Runners(ctx, c)
-	return err
+	return "", nil
 }
 
 // Runners lists every runner registered at the place, ours and others.

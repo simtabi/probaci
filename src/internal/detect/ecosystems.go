@@ -2,6 +2,7 @@ package detect
 
 import (
 	"encoding/json"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -57,24 +58,21 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if _, ok := deps["typescript"]; ok || t.Exists(join(dir, "tsconfig.json")) {
 		p.Languages = append(p.Languages, "typescript")
 	}
-	pm := "npm"
-	switch {
-	case t.Exists(join(dir, "pnpm-lock.yaml")):
-		pm, p.Lockfiles = "pnpm", []string{"pnpm-lock.yaml"}
-	case t.Exists(join(dir, "bun.lockb")) || t.Exists(join(dir, "bun.lock")):
-		pm = "bun"
-		p.Lockfiles = []string{"bun.lock"}
-		if t.Exists(join(dir, "bun.lockb")) {
-			p.Lockfiles = []string{"bun.lockb"}
+	pm, locks, named := nodeManager(t, dir)
+	p.Lockfiles = locks
+	yarnDir := dir
+	if len(locks) == 0 && named == "" {
+		// A member of a workspace is installed by the workspace's manager from its lock file.
+		if root, ok := workspaceRoot(t, dir); ok {
+			pm, locks, named = nodeManager(t, root)
+			yarnDir = root
+			for _, l := range locks {
+				p.SharedFiles = append(p.SharedFiles, join(root, l))
+			}
 		}
-		p.Image = "bun"
-	case t.Exists(join(dir, "yarn.lock")):
-		pm, p.Lockfiles = "yarn", []string{"yarn.lock"}
-	case t.Exists(join(dir, "package-lock.json")):
-		p.Lockfiles = []string{"package-lock.json"}
 	}
-	if pj.PackageManager != "" {
-		pm = strings.SplitN(pj.PackageManager, "@", 2)[0]
+	if pm == "bun" {
+		p.Image = "bun"
 	}
 	p.PackageManagers = []string{pm}
 	for _, f := range []string{".nvmrc", ".node-version", ".tool-versions"} {
@@ -96,7 +94,7 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 		}
 	}
 	// Yarn 1 has other options than its successors, and marks its lockfile.
-	yarn1 := pm == "yarn" && (strings.HasPrefix(pj.PackageManager, "yarn@1.") || strings.Contains(t.Read(join(dir, "yarn.lock")), "# yarn lockfile v1"))
+	yarn1 := pm == "yarn" && (strings.HasPrefix(named, "yarn@1.") || strings.Contains(t.Read(join(yarnDir, "yarn.lock")), "# yarn lockfile v1"))
 	exec := map[string]string{"npm": "npx --no-install", "pnpm": "pnpm exec", "yarn": "yarn", "bun": "bunx"}[pm]
 	p.Install = map[string]string{
 		"npm":  "npm ci",
@@ -104,7 +102,7 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 		"yarn": "yarn install " + map[bool]string{true: "--frozen-lockfile", false: "--immutable"}[yarn1],
 		"bun":  "bun install --frozen-lockfile",
 	}[pm]
-	if len(p.Lockfiles) == 0 {
+	if len(locks) == 0 {
 		p.Install = pm + " install"
 		p.Warnings = append(p.Warnings, "no lockfile: installs are not reproducible and the dependency audit has nothing to verify")
 	}
@@ -183,6 +181,78 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
+// nodeManager reads which package manager a folder names or locks with, npm where
+// it says nothing.
+func nodeManager(t Tree, dir string) (pm string, locks []string, named string) {
+	pm = "npm"
+	for _, l := range []struct{ file, pm string }{{"pnpm-lock.yaml", "pnpm"}, {"bun.lockb", "bun"}, {"bun.lock", "bun"}, {"yarn.lock", "yarn"}, {"package-lock.json", "npm"}} {
+		if t.Exists(join(dir, l.file)) {
+			pm, locks = l.pm, []string{l.file}
+			break
+		}
+	}
+	var pj packageJSON
+	_ = json.Unmarshal([]byte(t.Read(join(dir, "package.json"))), &pj)
+	if pj.PackageManager != "" {
+		pm = strings.SplitN(pj.PackageManager, "@", 2)[0]
+	}
+	return pm, locks, pj.PackageManager
+}
+
+// workspaceMembers lists the folders a pnpm, npm, yarn or bun workspace at dir names.
+func workspaceMembers(t Tree, dir string) []string {
+	if raw := t.Read(join(dir, "pnpm-workspace.yaml")); raw != "" {
+		return yamlList(raw, "packages")
+	}
+	var pj packageJSON
+	if json.Unmarshal([]byte(t.Read(join(dir, "package.json"))), &pj) != nil || len(pj.Workspaces) == 0 {
+		return nil
+	}
+	var list []string
+	if json.Unmarshal(pj.Workspaces, &list) != nil {
+		var obj struct {
+			Packages []string `json:"packages"`
+		}
+		_ = json.Unmarshal(pj.Workspaces, &obj)
+		list = obj.Packages
+	}
+	return list
+}
+
+// workspaceRoot finds the workspace above dir that dir is a member of.
+func workspaceRoot(t Tree, dir string) (string, bool) {
+	for root := dir; root != "."; {
+		root = path.Dir(root)
+		rel := strings.TrimPrefix(dir, root+"/")
+		member := false
+		for _, pattern := range workspaceMembers(t, root) {
+			p, out := strings.CutPrefix(pattern, "!")
+			if matchFolder(strings.Split(path.Clean(p), "/"), strings.Split(rel, "/")) {
+				member = !out
+			}
+		}
+		if member {
+			return root, true
+		}
+	}
+	return "", false
+}
+
+// matchFolder matches a folder with a pattern, part by part; ** is any number of parts.
+func matchFolder(pattern, dir []string) bool {
+	if len(pattern) == 0 {
+		return len(dir) == 0
+	}
+	if pattern[0] == "**" {
+		return matchFolder(pattern[1:], dir) || len(dir) > 0 && matchFolder(pattern, dir[1:])
+	}
+	if len(dir) == 0 {
+		return false
+	}
+	ok, _ := path.Match(pattern[0], dir[0])
+	return ok && matchFolder(pattern[1:], dir[1:])
+}
+
 // eslintLines turns ESLint's default output, a file name followed by indented
 // findings, into "file:line:col: error message [rule]" for the generic parser.
 // ESLint 9 dropped the unix formatter, which printed that itself.
@@ -195,19 +265,12 @@ const eslintLines = `awk '
 func (nodeDetector) DetectWorkspace(t Tree, dir string) []Workspace {
 	var out []Workspace
 	if t.Exists(join(dir, "pnpm-workspace.yaml")) {
-		out = append(out, Workspace{Tool: "pnpm-workspaces", Dir: dir, Members: yamlList(t.Read(join(dir, "pnpm-workspace.yaml")), "packages")})
+		out = append(out, Workspace{Tool: "pnpm-workspaces", Dir: dir, Members: workspaceMembers(t, dir)})
 	}
 	if raw := t.Read(join(dir, "package.json")); raw != "" {
 		var pj packageJSON
 		if json.Unmarshal([]byte(raw), &pj) == nil && len(pj.Workspaces) > 0 {
-			var list []string
-			if json.Unmarshal(pj.Workspaces, &list) != nil {
-				var obj struct {
-					Packages []string `json:"packages"`
-				}
-				_ = json.Unmarshal(pj.Workspaces, &obj)
-				list = obj.Packages
-			}
+			list := workspaceMembers(t, dir)
 			pm := "npm"
 			if t.Exists(join(dir, "yarn.lock")) {
 				pm = "yarn"

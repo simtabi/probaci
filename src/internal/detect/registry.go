@@ -3,6 +3,8 @@ package detect
 import (
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Registry is every ecosystem detector, in output order. To add an ecosystem,
@@ -84,21 +86,12 @@ func yamlScalar(src, key string) string {
 }
 
 func yamlList(src, key string) []string {
-	var out []string
-	in := false
-	for _, line := range strings.Split(src, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(line, key+":") {
-			in = true
-			continue
-		}
-		if in {
-			if strings.HasPrefix(trimmed, "- ") {
-				out = append(out, strings.Trim(strings.TrimSpace(trimmed[2:]), `'"`))
-			} else if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-				break
-			}
-		}
+	var file map[string]yaml.Node
+	if yaml.Unmarshal([]byte(src), &file) != nil {
+		return nil
 	}
-	return out
+	var list []string
+	node := file[key]
+	_ = node.Decode(&list)
+	return list
 }
