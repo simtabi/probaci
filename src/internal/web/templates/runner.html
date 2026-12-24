@@ -6,6 +6,7 @@
 <div class="page-body"><div class="container-xl">
 <div class="visually-hidden" role="status" id="runners-said"></div>
 <div id="runners"{{if .Seen}} data-events="/runners/events"{{end}} data-summary="{{.Summary}}">
+  {{if .Err}}{{template "alert" dict "Title" "The state of the runners cannot be read" "Text" .Err}}{{end}}
   <div class="card mb-3"><div class="card-body"><dl class="datagrid mb-0">
     {{with .Seen}}<div class="datagrid-item"><dt class="datagrid-title">Stage</dt><dd class="datagrid-content">{{template "label" dict "Class" (stage .Stage) "Text" .Stage}}</dd></div>
     <div class="datagrid-item"><dt class="datagrid-title">Pool</dt><dd class="datagrid-content"><a href="/runners/pools/{{.Pool}}">{{.Pool}}</a></dd></div>
@@ -16,7 +17,7 @@
     <div class="card-header"><ul class="nav nav-tabs card-header-tabs" aria-label="Runner">{{template "tab" $.Tab $open "output" "Log" -1}}{{template "tab" $.Tab $open "events" "What happened" (len .Events)}}</ul></div>
     <div class="tab-content">
       <div class="tab-pane{{if eq $open "output"}} active{{end}}" id="output">{{if .Log}}{{if .Cut}}<div class="card-body border-bottom text-secondary">Only the end is shown. <code>probaci runners logs {{.Name}}</code> prints all of it.</div>{{end}}
-      <pre class="log log-full mb-0" tabindex="0" aria-label="Log of {{.Name}}">{{.Log}}</pre>
+      <pre class="log log-full mb-0" tabindex="0" role="region" aria-label="Log of {{.Name}}">{{.Log}}</pre>
       {{else}}<div class="card-body text-secondary">{{if .Seen}}The log is kept here when the runner ends. Until then a terminal shows it: <code class="text-break">probaci runners logs {{.Name}}</code>{{else}}No log was kept.{{end}}</div>{{end}}</div>
       <div class="tab-pane{{if eq $open "events"}} active{{end}}" id="events">{{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing was noted.</div>{{end}}</div>
     </div>

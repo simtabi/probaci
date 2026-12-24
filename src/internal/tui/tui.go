@@ -101,15 +101,17 @@ func RunMany(ctx context.Context, in app.RunInput, paths []string, parallel int,
 	})
 }
 
-func show(ctx context.Context, look Look, title, tier string, run func(context.Context, func(runner.Event)) Result) (Result, error) {
+func show(ctx context.Context, look Look, title, tier string, run func(context.Context, func(runner.Event)) Result, terminal ...tea.ProgramOption) (Result, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := tea.NewProgram(model{project: title, tier: tier, cancel: cancel, started: time.Now(), ascii: look.Theme == "ascii" || PlainMarks()}, append(look.options(), tea.WithoutSignalHandler())...)
+	p := tea.NewProgram(model{project: title, tier: tier, cancel: cancel, started: time.Now(), ascii: look.Theme == "ascii" || PlainMarks()}, append(append(look.options(), terminal...), tea.WithoutSignalHandler())...)
 	ended := make(chan Result, 1)
 	go func() {
 		r := run(ctx, func(ev runner.Event) { p.Send(ev) })
 		ended <- r
 		p.Send(r)
+		<-ctx.Done() // a signal ends the finished screen too
+		p.Quit()
 	}()
 	_, err := p.Run()
 	cancel()
@@ -204,6 +206,7 @@ func (m *model) observe(ev runner.Event) {
 		}
 		if len(m.lines) > maxLines {
 			m.lines = slices.Delete(m.lines, 0, maxLines/10)
+			m.back = min(m.back, max(len(m.shown())-m.height(), 0))
 		}
 	case runner.EventFinish:
 		set(ev.Status, ev.Reason)

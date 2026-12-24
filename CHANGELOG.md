@@ -51,6 +51,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `php-audit` and `node-audit`. Members of a pnpm, Yarn, Bun or npm workspace are installed and run with the workspace's
   package manager and lock file, and a change of that file runs their jobs. The format jobs of Python, .NET and Elixir
   install the formatter first.
+- **Detection** gives projects jobs that work:
+  - The modules of a Maven or Gradle build and the members of a Cargo workspace are checked once, by the root, which
+    reads their test reports and has the services they need.
+  - pip installs the extras and dependency groups that hold pytest, Ruff and the like. Tests that never mention pytest
+    run with `unittest`.
+  - A folder name with a space or an accent no longer makes a configuration that probaci refuses.
+  - Biome's linter, `.slnx` solutions and Composer's `^7.3|^8.0` are understood. `Dockerfile.dockerignore` is no
+    Dockerfile.
+- **The import of workflows** says more of what it cannot do. A job whose folder is outside the project or known only on
+  GitHub is left out, instead of making the whole configuration invalid. The options of the golangci-lint and hadolint
+  actions are used; other options, a second language and Flutter's missing image are listed. A workflow's service no
+  longer replaces the one the project's own tests need.
+- **Settings that did nothing** are used or refused. **These can fail a configuration that passed before (exit 3):**
+  - `runner.isolation: vm` with a job that names no `vm`; it ran in a container.
+  - A time limit of zero, and a second YAML document in the file, which was ignored.
+  - `status` and `remote workflow` with a broken `.probaci.yml`; they went on as if there were none.
+- A run that runs out of its tier's time ends with exit 6 (timeout). It ended with exit 5 and a list of the tests it did
+  not reach, as if somebody had weakened them.
+- `runner.platform` applies to every job without its own, and an empty `registry_allowlist` allows no host. Both had no
+  effect. `doctor` warns that a service's `port` has none.
+- `init` counts the jobs of a configuration it keeps and says that `--with` and `--workflow` changed nothing.
+  `status post --if-configured` without a run exits 0. `config restore` works when your settings file is a link.
+
+- **The web UI** says when a page no longer follows what happens: after 12 hours, when the server has stopped, or while
+  something new waits for you to leave a part of the page. The clocks of a run then stop.
+  - *Cancel* on an old page cannot cancel a newer run, and *Save size* on an old page cannot undo a newer size.
+  - *Connections* no longer shows a failure of an earlier `runners up` as today's. The pages of a pool and a runner say
+    when the runners' state cannot be read. *Configuration* names an address that can be opened.
+  - Fields and the ring around what has the focus stand out more (3:1), scrolling text has a role and a name, and the
+    theme button works with the space bar.
+- `probaci tui` keeps showing output while you read the start of a very long one, and its finished screen ends on a
+  signal.
 
 ### Changed: the program is called probaci
 

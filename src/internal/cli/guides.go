@@ -121,7 +121,7 @@ func banner(ascii bool) string {
 	if ascii {
 		rule, dot = strings.Repeat("-", 58), "-"
 	}
-	return fmt.Sprintf("%s\n  l o c a l - c i   %s\n  Run the full CI here %s before anything is pushed\n%s\n\n", rule, version.Version, dot, rule)
+	return fmt.Sprintf("%s\n  p r o b a c i   %s\n  Run the full CI here %s before anything is pushed\n%s\n\n", rule, version.Version, dot, rule)
 }
 
 // showBanner says whether a person is looking who did not turn it off.

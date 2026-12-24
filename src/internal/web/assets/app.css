@@ -1,4 +1,8 @@
 /* Only what Tabler does not have. */
+/* 3:1 against a card, which Tabler's own lines do not reach. */
+:root { --tblr-focus-ring-color: var(--tblr-primary); }
+.form-control, .form-select { --tblr-control-border-color: var(--tblr-secondary); }
+.form-check-input { --tblr-form-check-border: var(--tblr-border-width) var(--tblr-border-style) var(--tblr-secondary); }
 main:focus { outline: none; }
 .log { font-family: var(--tblr-font-monospace); font-size: .8125rem; max-height: 32rem; overflow: auto; padding: .75rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; background: transparent; color: inherit; }
 .log-full { max-height: none; }

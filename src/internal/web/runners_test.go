@@ -199,12 +199,14 @@ func TestPoolsAreChangedFromThePages(t *testing.T) {
 		t.Error("not paused, or resume is not offered")
 	}
 	post("/runners/pools/fast/resume", 303, nil)
-	post("/runners/pools/fast/scale", 303, url.Values{"min": {"1"}, "max": {"2"}})
+	post("/runners/pools/fast/scale", 303, url.Values{"min": {"1"}, "max": {"2"}, "was_min": {"0"}, "was_max": {"1"}})
 	if p := pools(t)[0]; p.Paused || p.Min != 1 || p.Max != 2 {
 		t.Errorf("%+v", p)
 	}
 	before := pools(t)
 	for _, form := range []url.Values{{"min": {"0"}, "max": {"3"}}, {"min": {"x"}, "max": {"1"}}, {"min": {"-1"}, "max": {"1"}}, {"max": {"1"}}} {
+		form.Set("was_min", "1")
+		form.Set("was_max", "2")
 		post("/runners/pools/fast/scale", 400, form)
 	}
 	post("/runners/pools/other/pause", 400, nil)
@@ -250,12 +252,12 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 		"/runners/new-pool":          {"backend", "cpus", "labels", "max", "memory", "min", "minutes", "name", "on"},
 		"/runners/pools/fast/pause":  nil,
 		"/runners/pools/fast/resume": nil,
-		"/runners/pools/fast/scale":  {"max", "min"},
+		"/runners/pools/fast/scale":  {"max", "min", "was_max", "was_min"},
 
 		"/runners/" + aRunner + "/drain":  nil,
 		"/runners/" + aRunner + "/remove": nil,
 	}
-	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
+	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
 	tried := 0
 	for path, fields := range allowed {
 		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "command", "path", "reuse", "min", "max", "name", "on"} {

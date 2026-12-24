@@ -7,7 +7,7 @@
     {{range $i, $l := .}}{{template "tab" $.Tab $open (printf "licence-%d" $i) .Name -1}}{{end}}
   </ul></div></div></div>
   <div class="col-md-8 col-lg-9"><div class="card tab-content">
-    {{range $i, $l := .}}<section class="tab-pane{{if eq $open (printf "licence-%d" $i)}} active{{end}}" id="licence-{{$i}}" aria-label="{{.Name}}"><div class="card-header"><h2 class="card-title">{{.Name}}</h2></div><pre class="log log-full mb-0" tabindex="0">{{.Text}}</pre></section>{{end}}
+    {{range $i, $l := .}}<section class="tab-pane{{if eq $open (printf "licence-%d" $i)}} active{{end}}" id="licence-{{$i}}" aria-label="{{.Name}}"><div class="card-header"><h2 class="card-title">{{.Name}}</h2></div><pre class="log log-full mb-0" tabindex="0" role="region" aria-label="Licence of {{.Name}}">{{.Text}}</pre></section>{{end}}
   </div></div>
 </div>
 </div></div>

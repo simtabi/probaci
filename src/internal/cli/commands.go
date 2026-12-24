@@ -180,6 +180,19 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			if err := write(config.FileName, raw, 0o644); err != nil {
 				return err
 			}
+			var notes []string
+			if slices.Contains(res.Skipped, config.FileName) {
+				// The number of jobs is that of the file that is there, not of what was found.
+				res.Jobs = 0
+				if kept, err := config.Load(filepath.Join(root, config.FileName)); err != nil {
+					notes = append(notes, "fix the file that was kept: "+err.Error())
+				} else {
+					res.Jobs = len(kept.Jobs)
+				}
+				if len(with) > 0 || len(workflows) > 0 {
+					notes = append(notes, config.FileName+" was kept, so --with and --workflow changed nothing; add those jobs by hand, or replace the file with --force")
+				}
+			}
 			if err := write(".devcontainer/devcontainer.json", devcontainer(det.Result), 0o644); err != nil {
 				return err
 			}
@@ -226,14 +239,13 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 					return err
 				}
 			}
-			var notes []string
 			if withHooks {
 				hr, err := hooks.Install(root, "auto")
 				if err != nil {
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
 				res.Written = append(res.Written, hr.Written...)
-				notes = hr.Notes
+				notes = append(notes, hr.Notes...)
 			}
 			res.Next = []string{"review .probaci.yml", "probaci doctor", "probaci run --tier pre-commit", "probaci run --tier pre-push"}
 			res.Next = append(res.Next, notes...)

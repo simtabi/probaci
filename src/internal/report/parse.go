@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"encoding/json"
 	"encoding/xml"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -340,10 +342,44 @@ func ExpandReports(workDir string, patterns []string) []string {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(workDir, p)
 		}
+		if base, name, ok := strings.Cut(filepath.ToSlash(p), "/**/"); ok {
+			out = append(out, under(filepath.FromSlash(base), name)...)
+			continue
+		}
 		m, _ := filepath.Glob(p)
 		out = append(out, m...)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// under lists the files at any depth below base whose last parts match name.
+func under(base, name string) []string {
+	var out []string
+	parts := strings.Count(name, "/") + 1
+	_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == "node_modules" || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		r, err := filepath.Rel(base, p)
+		if err != nil {
+			return nil
+		}
+		f := strings.Split(filepath.ToSlash(r), "/")
+		if len(f) < parts {
+			return nil
+		}
+		if ok, _ := path.Match(name, strings.Join(f[len(f)-parts:], "/")); ok {
+			out = append(out, p)
+		}
+		return nil
+	})
 	return out
 }
 

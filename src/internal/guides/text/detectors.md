@@ -22,7 +22,7 @@ type WorkspaceDetector interface {
 
 1. Add `src/internal/detect/<ecosystem>.go` with a type implementing `Detector`.
 2. Append it to `Registry` in `src/internal/detect/registry.go`.
-3. Fill `Package`: languages, package managers, lockfiles, version files, frameworks, test frameworks, linters, formatters, services (`servicesIn` scans manifests, compose files and `.env.example`), platforms, LLM SDKs (`aiProviders`) and `Install`.
+3. Fill `Package`: languages, package managers, lockfiles, version files, frameworks, test frameworks, linters, formatters, services (`servicesIn` scans manifests, compose files and `.env.example`), platforms, LLM SDKs (`aiProviders`) and `Install`. For a member that the checks of a folder above it cover, set `CoveredBy` to that folder and suggest no checks.
 4. Suggest `Checks`. Each needs a kind, tiers, a command, a parser and the globs that make it affected:
 
    ```go

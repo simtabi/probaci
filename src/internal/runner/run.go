@@ -276,7 +276,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		e.rec.AISpendUSD = e.ai.Stats().SpendUSD
 	}
 	// Test-count regression against the last passing run of this tier.
-	if !e.rec.Selection.Partial {
+	// A run that was cut off cannot pass, and which tests it did not reach says nothing.
+	cut := slices.ContainsFunc(e.rec.Jobs, func(j report.JobResult) bool {
+		return j.Status == report.StatusCancelled || j.Status == report.StatusTimeout
+	})
+	if !e.rec.Selection.Partial && !cut {
 		if prev := e.lastPassing(base.Rules.BaseBranch); prev != nil {
 			dropped := guard.CompareTests(prev, e.rec, base.Rules.MaxTestDrop)
 			// These come after the diff rules, so a person's approvals are applied again.
@@ -587,8 +591,8 @@ func (e *engine) jobDirs(name string) (log, out string, err error) {
 
 // job runs one command job with at most one retry.
 func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
-	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.image(j), Platform: j.Platform}
-	if j.Platform != "" && !strings.HasSuffix(j.Platform, "/"+runtime.GOARCH) {
+	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.image(j), Platform: e.cfg.JobPlatform(j)}
+	if r.Platform != "" && !strings.HasSuffix(r.Platform, "/"+runtime.GOARCH) {
 		r.Emulated = true
 	}
 	ex := e.exec
@@ -735,7 +739,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	// Every executor sets $PROBACI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
-	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
+	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: e.cfg.JobPlatform(j), Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	e.started(&spec)
 	diag.Log().Debug("start", "job", j.Name, "runner", ex.Name(), "image", spec.Image, "network", spec.Network, "timeout", e.cfg.JobTimeout(j).String(), "attempt", n)
@@ -1021,7 +1025,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, statu
 			return
 		}
 		mw, flush := e.output(f, j.Name)
-		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.shared(), Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: e.cfg.JobPlatform(j), Work: e.shared(), Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
 		e.started(&spec)
 		if e.inContainer() {
 			spec.Caches = cache

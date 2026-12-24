@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -196,10 +197,19 @@ func (l *live) get(after int) (liveRun, <-chan struct{}, bool) {
 	return c, l.changed, true
 }
 
-func (l *live) stop() {
+// ID tells the runs of this server apart, also before they have a record.
+func (r liveRun) ID() string { return strconv.FormatInt(r.Started.UnixNano(), 10) }
+
+// stop cancels the run in progress, unless it is another than the one named.
+func (l *live) stop(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cancel != nil {
-		l.cancel()
+	if l.run == nil || !l.run.Running() {
+		return true
 	}
+	if l.run.ID() != id {
+		return false
+	}
+	l.cancel()
+	return true
 }

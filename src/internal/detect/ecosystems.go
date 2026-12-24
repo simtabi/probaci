@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -138,6 +139,9 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: run("lint"), Tiers: pc, Paths: paths})
 	} else if contains(p.Linters, "eslint") {
 		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: `out=$(` + exec + ` eslint --format stylish --no-color .); code=$?; printf '%s\n' "$out" | ` + eslintLines + `; exit $code`, Tiers: pc, Tool: firstWord(exec), Paths: paths})
+	}
+	if pj.Scripts["lint"] == "" && !contains(p.Linters, "eslint") && contains(p.Linters, "@biomejs/biome") {
+		p.Checks = append(p.Checks, Check{Name: "lint", Kind: KindLint, Run: exec + " biome lint .", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	}
 	if pj.Scripts["typecheck"] != "" {
 		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: run("typecheck"), Tiers: pc, Paths: paths})
@@ -445,14 +449,24 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		runner = `PATH="$PWD/.venv/bin:$PATH" `
 		tool = func(string) string { return "" }
 		p.Install = "python3 -m venv .venv && .venv/bin/pip install"
+		extras, groups := toolGroups(pyproject)
+		if len(groups) > 0 {
+			p.Install += " 'pip>=25.1' && .venv/bin/pip install" // the first that reads dependency groups
+		}
 		if reqs != "" {
 			for _, f := range []string{"requirements.txt", "requirements-dev.txt"} {
 				if t.Exists(join(dir, f)) {
 					p.Install += " -r " + f
 				}
 			}
-		} else {
+		}
+		if len(extras) > 0 {
+			p.Install += " -e '.[" + strings.Join(extras, ",") + "]'"
+		} else if reqs == "" {
 			p.Install += " -e ."
+		}
+		for _, g := range groups {
+			p.Install += " --group " + g
 		}
 	}
 	if v := strings.TrimSpace(t.Read(join(dir, ".python-version"))); v != "" {
@@ -480,7 +494,14 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	} else if has(text, "pyright") {
 		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "pyright", Tiers: pc, Tool: tool("pyright"), Paths: paths})
 	}
-	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "tests")) {
+	if !usesPytest(t, dir, text) && t.Exists(join(dir, "tests")) {
+		p.TestFrameworks = append(p.TestFrameworks, "unittest")
+		discover := "python -m unittest discover -s tests"
+		if t.Exists(join(dir, "tests/__init__.py")) {
+			discover += " -t ."
+		}
+		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + discover, Tiers: pp, Paths: paths})
+	} else if usesPytest(t, dir, text) {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
@@ -493,6 +514,35 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.AIProviders = aiProviders(text)
 	p.Services = servicesIn(t, dir, text)
 	return p, true
+}
+
+// usesPytest reports whether the project names pytest, in its files or in its tests.
+func usesPytest(t Tree, dir, text string) bool {
+	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "conftest.py")) || t.Exists(join(dir, "tests/conftest.py")) {
+		return true
+	}
+	return slices.ContainsFunc(t.Glob(join(dir, "tests"), "*.py"), func(f string) bool { return has(t.Read(f), "pytest") })
+}
+
+// groupName is a name that needs no quoting in a shell.
+var groupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// toolGroups lists the extras and the dependency groups of a pyproject.toml that hold a
+// tool the checks run. pip installs neither unless it is asked to.
+func toolGroups(pyproject string) (extras, groups []string) {
+	names := func(table string) []string {
+		var out []string
+		for _, key := range tomlKeys(pyproject, table) {
+			for _, dep := range key.values {
+				if name := regexp.MustCompile(`^[A-Za-z0-9._-]+`).FindString(strings.TrimSpace(dep)); groupName.MatchString(key.name) && contains([]string{"ruff", "black", "flake8", "mypy", "pyright", "pytest"}, strings.ToLower(name)) {
+					out = append(out, key.name)
+					break
+				}
+			}
+		}
+		return out
+	}
+	return names("project.optional-dependencies"), names("dependency-groups")
 }
 
 // venvAudit checks the packages installed in the project's virtualenv; pip-audit
@@ -617,6 +667,9 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if cargo == "" {
 		return nil, false
 	}
+	if root, ok := cargoRoot(t, dir); ok {
+		return &Package{Name: tomlString(cargo, "name"), Languages: []string{"rust"}, CoveredBy: root, AIProviders: aiProviders(cargo), Services: servicesIn(t, dir, cargo)}, true
+	}
 	isVirtual := strings.Contains(cargo, "[workspace]") && !strings.Contains(cargo, "[package]")
 	p := &Package{Name: tomlString(cargo, "name"), Languages: []string{"rust"}, PackageManagers: []string{"cargo"}, VersionFiles: map[string]string{}, Image: "rust"}
 	if t.Exists(join(dir, "Cargo.lock")) {
@@ -648,6 +701,31 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
+// cargoRoot finds the workspace above dir that dir is a member of. The root's checks
+// run with --workspace, which covers it.
+func cargoRoot(t Tree, dir string) (string, bool) {
+	for root := dir; root != "."; {
+		root = path.Dir(root)
+		cargo := t.Read(join(root, "Cargo.toml"))
+		if !strings.Contains(cargo, "[workspace]") {
+			continue
+		}
+		rel := strings.Split(strings.TrimPrefix(dir, root+"/"), "/")
+		in := func(key string) bool {
+			for _, k := range tomlKeys(cargo, "workspace") {
+				if k.name == key {
+					return slices.ContainsFunc(k.values, func(p string) bool { return matchFolder(strings.Split(path.Clean(p), "/"), rel) })
+				}
+			}
+			return false
+		}
+		if in("members") && !in("exclude") {
+			return root, true
+		}
+	}
+	return "", false
+}
+
 func (rustDetector) DetectWorkspace(t Tree, dir string) []Workspace {
 	cargo := t.Read(join(dir, "Cargo.toml"))
 	if !strings.Contains(cargo, "[workspace]") {
@@ -671,8 +749,16 @@ func trivyAudit(file string) Check {
 func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pom := t.Read(join(dir, "pom.xml"))
 	gradle := t.Read(join(dir, "build.gradle")) + t.Read(join(dir, "build.gradle.kts"))
-	if pom == "" && gradle == "" {
+	settings := gradleSettings(t, dir)
+	if pom == "" && gradle == "" && settings == "" {
 		return nil, false
+	}
+	if root, ok := jvmRoot(t, dir, pom != ""); ok {
+		return &Package{Languages: []string{"java"}, CoveredBy: root, AIProviders: aiProviders(pom, gradle), Services: servicesIn(t, dir, pom, gradle)}, true
+	}
+	reports := "" // of the modules, each in its own folder
+	if len(mavenModules(pom)) > 0 || pom == "" && len(gradleModules(settings)) > 0 {
+		reports = "**/"
 	}
 	p := &Package{Languages: []string{"java"}, VersionFiles: map[string]string{}, Image: "temurin"}
 	if t.Exists(join(dir, "build.gradle.kts")) || has(gradle+pom, "kotlin") {
@@ -695,7 +781,7 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = []string{"surefire"}
 		p.Checks = append(p.Checks,
 			Check{Name: "compile", Kind: KindTypecheck, Run: mvn + " -B -q compile", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "pom.xml"}},
-			Check{Name: "verify", Kind: KindTest, Run: mvn + " -B verify", JUnit: "target/surefire-reports/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "pom.xml"}})
+			Check{Name: "verify", Kind: KindTest, Run: mvn + " -B verify", JUnit: reports + "target/surefire-reports/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "pom.xml"}})
 	} else {
 		gw := "gradle"
 		if t.Exists(join(dir, "gradlew")) {
@@ -709,7 +795,7 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = []string{"junit"}
 		p.Checks = append(p.Checks,
 			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
-			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: "build/test-results/test/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
+			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: reports + "build/test-results/test/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
 	}
 	// Neither build tool checks for known vulnerabilities by itself.
 	switch {
@@ -728,6 +814,63 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
+func gradleSettings(t Tree, dir string) string {
+	return t.Read(join(dir, "settings.gradle")) + t.Read(join(dir, "settings.gradle.kts"))
+}
+
+var (
+	mavenModule  = regexp.MustCompile(`<module>\s*([^<]+?)\s*</module>`)
+	gradleQuoted = regexp.MustCompile(`["']([^"'$]+)["']`)
+	gradleOther  = regexp.MustCompile(`(?m)^\s*(?:includeBuild\b|//).*$`)
+	gradleList   = regexp.MustCompile(`\binclude\s*(?:\([^)]*\)|(?:[^\n]*,[ \t]*\n)*[^\n]*)`)
+)
+
+// mavenModules lists the folders a parent pom builds.
+func mavenModules(pom string) []string {
+	var out []string
+	for _, m := range mavenModule.FindAllStringSubmatch(pom, -1) {
+		out = append(out, strings.TrimSuffix(path.Clean(m[1]), "/pom.xml"))
+	}
+	return out
+}
+
+// gradleModules lists the folders a settings file includes, where Gradle looks unless
+// the file says otherwise.
+func gradleModules(settings string) []string {
+	var out []string
+	for _, list := range gradleList.FindAllString(gradleOther.ReplaceAllString(settings, ""), -1) {
+		for _, m := range gradleQuoted.FindAllStringSubmatch(list, -1) {
+			out = append(out, strings.Trim(strings.ReplaceAll(m[1], ":", "/"), "/"))
+		}
+	}
+	return out
+}
+
+// jvmRoot finds the folder above dir whose build includes dir as a module.
+func jvmRoot(t Tree, dir string, maven bool) (string, bool) {
+	for root := dir; root != "."; {
+		root = path.Dir(root)
+		modules := gradleModules(gradleSettings(t, root))
+		if maven {
+			modules = mavenModules(t.Read(join(root, "pom.xml")))
+		}
+		if contains(modules, strings.TrimPrefix(dir, root+"/")) {
+			return root, true
+		}
+	}
+	return "", false
+}
+
+func (jvmDetector) DetectWorkspace(t Tree, dir string) []Workspace {
+	if m := mavenModules(t.Read(join(dir, "pom.xml"))); len(m) > 0 {
+		return []Workspace{{Tool: "maven-modules", Dir: dir, Members: m}}
+	}
+	if m := gradleModules(gradleSettings(t, dir)); len(m) > 0 {
+		return []Workspace{{Tool: "gradle-projects", Dir: dir, Members: m}}
+	}
+	return nil
+}
+
 // ---------- .NET ----------
 
 type dotnetDetector struct{}
@@ -735,7 +878,7 @@ type dotnetDetector struct{}
 func (dotnetDetector) Name() string { return "dotnet" }
 
 func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
-	sln := t.Glob(dir, "*.sln")
+	sln := append(t.Glob(dir, "*.sln"), t.Glob(dir, "*.slnx")...)
 	proj := append(t.Glob(dir, "*.csproj"), t.Glob(dir, "*.fsproj")...)
 	if len(sln) == 0 && len(proj) == 0 {
 		return nil, false
@@ -756,7 +899,7 @@ func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	p.Install = "dotnet restore"
 	p.Formatters = []string{"dotnet format"}
-	paths := []string{"**/*.cs", "**/*.fs", "**/*.csproj", "**/*.fsproj", "*.sln"}
+	paths := []string{"**/*.cs", "**/*.fs", "**/*.csproj", "**/*.fsproj", "*.sln", "*.slnx"}
 	p.Checks = append(p.Checks,
 		Check{Name: "format", Kind: KindFormat, Run: "dotnet format --verify-no-changes", Tiers: pc, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "dotnet build --no-restore", Tiers: pp, Paths: paths},
@@ -777,7 +920,7 @@ func (t Tree) parentHasSolution(dir string) bool {
 		} else {
 			dir = dir[:i]
 		}
-		if len(t.Glob(dir, "*.sln")) > 0 {
+		if len(t.Glob(dir, "*.sln"))+len(t.Glob(dir, "*.slnx")) > 0 {
 			return true
 		}
 	}
@@ -992,6 +1135,8 @@ func (dockerDetector) Name() string { return "docker" }
 func (dockerDetector) Detect(t Tree, dir string) (*Package, bool) {
 	files := append(t.Glob(dir, "Dockerfile"), t.Glob(dir, "*.Dockerfile")...)
 	files = append(files, t.Glob(dir, "Dockerfile.*")...)
+	// Docker reads Dockerfile.dockerignore as the list of files to leave out.
+	files = slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, ".dockerignore") })
 	if len(files) == 0 {
 		return nil, false
 	}

@@ -55,6 +55,14 @@ func TestThePersonalSettingsFile(t *testing.T) {
 		if to, err := os.Readlink(file); err != nil || to != real {
 			t.Errorf("reset replaced the link: %q %v", to, err)
 		}
+		if err := os.WriteFile(real, []byte("pull: missing\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want(0, "config", "reset", "--json") // which puts its copy beside the real file
+		want(0, "config", "restore", "--json")
+		if b, _ := os.ReadFile(real); string(b) != "pull: missing\n" {
+			t.Errorf("restored through the link: %q", b)
+		}
 	}
 	want(2, "config", "edit", "--json") // no terminal
 }

@@ -59,6 +59,8 @@ The ruleset requires a pull request with one approval (zero for a solo maintaine
 - Records and logs are shown masked, as plain text. A log is opened only inside its own run's folder, because a repository could ship a forged record.
 - `--read-only` leaves out the routes that start or stop anything.
 
+- A browser sends the session cookie to every server on the same host name, whatever its port. A page you open from another server on `127.0.0.1`, such as a development server or a container's published port, therefore gets the cookie, and with it that server could read these pages and start the project's runs. It could not send a command. Do not open a server you do not trust in the same browser while `probaci serve` runs, or use a private window for one of them.
+
 Other programs running as you can read the address from the terminal or the process, as they can read your files.
 
 ## Cost

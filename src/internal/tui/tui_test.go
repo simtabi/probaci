@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -180,5 +182,51 @@ func TestARealRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".probaci", "runs")); err != nil {
 		t.Error(err)
+	}
+}
+
+// Someone reads the start of a long output while the oldest lines are thrown away.
+func TestReadingTheStartOfALongOutputStaysPossible(t *testing.T) {
+	m := started(t, 80, 14)
+	for i := range maxLines - 10 {
+		m.observe(runner.Event{Type: runner.EventLine, Job: "tests", Text: fmt.Sprintf("line-%04d", i)})
+	}
+	m.back = len(m.shown()) - m.height()
+	for i := range 100 {
+		m.observe(runner.Event{Type: runner.EventLine, Job: "tests", Text: fmt.Sprintf("later-%04d", i)})
+	}
+	before := plainScreen(m)
+	if !strings.Contains(before, "line-0") {
+		t.Errorf("nothing is shown\n%s", before)
+	}
+	if after := plainScreen(feed(m, key("pgdown"))); after == before {
+		t.Error("PgDn does nothing")
+	}
+}
+
+func TestASignalEndsTheFinishedScreen(t *testing.T) {
+	ctx, signal := context.WithCancel(t.Context())
+	defer signal()
+	in, keys := io.Pipe() // nobody presses a key
+	defer func() { _ = keys.Close() }()
+	over, left := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(left)
+		_, _ = show(ctx, Look{}, "x", "full", func(context.Context, func(runner.Event)) Result {
+			close(over)
+			return Result{Report: &report.AgentReport{}}
+		}, tea.WithInput(in), tea.WithOutput(io.Discard))
+	}()
+	<-over
+	select {
+	case <-left:
+		t.Fatal("it did not wait for a key")
+	case <-time.After(300 * time.Millisecond):
+	}
+	signal()
+	select {
+	case <-left:
+	case <-time.After(5 * time.Second):
+		t.Error("still open")
 	}
 }

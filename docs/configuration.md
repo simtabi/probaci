@@ -25,7 +25,8 @@
 
 | Field | Default | Values |
 |---|---|---|
-| `isolation` | `container` | `container`, `host`, `vm` |
+| `isolation` | `container` | `container`, `host`, `vm`; with `vm`, every job with a `run` must name its `vm` |
+| `platform` | this machine's own | the platform of every container job that sets none, such as `linux/amd64` |
 | `runtime` | `auto` | `auto` (docker, then podman, then nerdctl), `docker`, `podman`, `nerdctl` |
 | `cpus`, `memory` | `2`, `4g` | per container |
 | `timeout` | `15m` | default per job |
@@ -46,7 +47,7 @@
 | `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
 | `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
 | `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
-| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach; an empty list means none |
 
 ## `jobs[]`
 

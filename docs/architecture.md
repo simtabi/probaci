@@ -38,7 +38,7 @@ Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/
 | repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint and commitlint where the project configures them |
 | semgrep | the project's own Semgrep rules (`.semgrep.yml`, `.semgrep/`); none are shipped |
 
-Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. Adding an ecosystem is [one file and one line](detectors.md).
+Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. The modules of a Maven or Gradle build and the members of a Cargo workspace have no jobs of their own, as the root's commands check them; `probaci detect --json` shows the root as `covered_by`. Adding an ecosystem is [one file and one line](detectors.md).
 
 ## Existing CI import: translate, not act
 
@@ -47,7 +47,7 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 - Each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, and with its `timeout-minutes` where the image has `timeout`.
 - Aliases and merge keys are written out first.
 - Each combination of a matrix, after `exclude` and `include`, becomes a job, up to 32. Combinations that do the same here are imported once. Those for macOS or Windows are left out when others run on Linux. Values keep their YAML type, so `false` is false in an `if:`.
-- Setup actions choose the image, with the version they name. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
+- Setup actions choose the image, with the version they name; one for a second language is listed, as a job has one image. The options of the golangci-lint and hadolint actions are used where they have a counterpart, and listed where not. A job whose `working-directory` is outside the project, or known only on GitHub, is left out and listed. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
 - Every job has `GITHUB_ACTIONS`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS`, `RUNNER_TEMP` and the files behind `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`. What a step, or a script it starts, writes to `GITHUB_ENV` and `GITHUB_PATH` reaches the steps after it. `RUNNER_OS` is `Linux` unless a step of a Windows or macOS job names it.
 - `needs` becomes `needs`. An `if:` that is false for a pull request leaves its step or job out. A workflow that others call is read as for a pull request.
 

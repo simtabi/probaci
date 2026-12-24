@@ -2,6 +2,6 @@
 <div class="page-header d-print-none"><div class="container-xl"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runs">Runs</a></li><li class="breadcrumb-item"><a href="/runs/{{.RunID}}">{{.RunID}}</a></li><li class="breadcrumb-item active" aria-current="page">Log</li></ol><h1 class="page-title">{{plain .Job}}</h1></div></div>
 <div class="page-body"><div class="container-xl"><div class="card">
   {{if .Cut}}<p class="text-secondary small px-3 pt-2 mb-0">Only the end of this log is shown. The whole file is in the run's folder.</p>{{end}}
-  <pre class="log log-full mb-0" tabindex="0" aria-label="Log of {{plain .Job}}">{{.Text}}</pre>
+  <pre class="log log-full mb-0" tabindex="0" role="region" aria-label="Log of {{plain .Job}}">{{.Text}}</pre>
 </div></div></div>
 {{end}}{{end}}

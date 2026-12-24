@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -15,8 +16,11 @@ func TestAStatusForACommitGitHubLacks(t *testing.T) {
 	testutil.RequireListen(t)
 	testutil.Isolate(t)
 	t.Setenv("GH_ENTERPRISE_TOKEN", testutil.Hex(t, 20))
+	var mu sync.Mutex // the server answers on another goroutine
 	answer, body := http.StatusUnprocessableEntity, `{"message":"No commit found for SHA: x"}`
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		w.WriteHeader(answer)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -38,9 +42,14 @@ func TestAStatusForACommitGitHubLacks(t *testing.T) {
 		}
 	}
 	post(0, "when the push is through, run `probaci status post`", "--if-configured")
+	set := func(code int, text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		answer, body = code, text
+	}
 	post(4, "GitHub does not have this commit yet")
-	answer, body = http.StatusUnprocessableEntity, `{"message":"Validation Failed"}`
+	set(http.StatusUnprocessableEntity, `{"message":"Validation Failed"}`)
 	post(4, "Validation Failed", "--if-configured")
-	answer, body = http.StatusCreated, "{}"
+	set(http.StatusCreated, "{}")
 	post(0, "probaci/pre-push", "--if-configured")
 }

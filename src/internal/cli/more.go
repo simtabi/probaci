@@ -88,6 +88,9 @@ permission to write commit statuses on the repository.`,
 			}
 			rec, err := app.LastRecord(root, runID)
 			if err != nil {
+				if ifConfigured {
+					return notPosted(err.Error())
+				}
 				return exitcode.New(exitcode.Usage, "%v", err)
 			}
 			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext, apiURL)
@@ -325,6 +328,9 @@ func cmdRemote(g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			cfg, _, err := app.Load(path)
+			if err != nil && app.HasConfig(path) {
+				return err
+			}
 			if err != nil {
 				cfg = &config.Config{Remote: config.Remote{StatusContext: "probaci/pre-push"}}
 			}

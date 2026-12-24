@@ -143,10 +143,10 @@ func satisfies(pin, declared string) bool {
 	if len(got) == 0 {
 		return true
 	}
-	for _, alt := range strings.Split(declared, "||") {
+	for _, alt := range strings.Split(strings.ReplaceAll(declared, "||", "|"), "|") {
 		alt = strings.TrimSpace(alt)
 		op := alt[:len(alt)-len(strings.TrimLeft(alt, "^~>=<! "))]
-		first := strings.FieldsFunc(alt[len(op):], func(r rune) bool { return r == ' ' || r == ',' || r == '|' })
+		first := strings.FieldsFunc(alt[len(op):], func(r rune) bool { return r == ' ' || r == ',' })
 		if len(first) == 0 {
 			return true
 		}

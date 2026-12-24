@@ -7,8 +7,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/simtabi/probaci/src/internal/vcs"
@@ -81,6 +83,7 @@ type Package struct {
 	Image           string            `json:"image,omitempty"`
 	Install         string            `json:"install,omitempty"`
 	Checks          []Check           `json:"checks"`
+	CoveredBy       string            `json:"covered_by,omitempty"` // the folder whose checks include this one's
 	DependsOn       []string          `json:"depends_on,omitempty"`
 	SharedFiles     []string          `json:"shared_files,omitempty"` // of the whole project, such as a workspace's lock file
 	Warnings        []string          `json:"warnings,omitempty"`
@@ -235,6 +238,7 @@ func Run(root string, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	coverMembers(res.Packages)
 	ownNames(res.Packages)
 	res.HasGitHubCI = len(t.Glob(".github/workflows", "*.y*ml")) > 0
 	res.CIPlatforms = ciPlatforms(t)
@@ -256,6 +260,36 @@ func Run(root string, opt Options) (*Result, error) {
 	return res, nil
 }
 
+// coverMembers gives the package at the top of a workspace what its members need, as
+// its checks are theirs too.
+func coverMembers(packages []Package) {
+	for i := range packages {
+		m := &packages[i]
+		for root := m.CoveredBy; root != ""; {
+			next := ""
+			for k := range packages {
+				if r := &packages[k]; r.Dir == root && r.Ecosystem == m.Ecosystem {
+					r.Services = uniq(slices.Sorted(slices.Values(append(r.Services, m.Services...))))
+					r.AIProviders = uniq(append(r.AIProviders, m.AIProviders...))
+					next = r.CoveredBy
+				}
+			}
+			root = next
+		}
+	}
+}
+
+// notInName is what a job's name may not hold.
+var notInName = regexp.MustCompile(`[^A-Za-z0-9._:/@-]+`)
+
+// prefix begins the names of the checks in dir.
+func prefix(dir string) string {
+	if dir == "." {
+		return ""
+	}
+	return notInName.ReplaceAllString(dir, "-") + ":"
+}
+
 // ownNames puts the ecosystem before the names that two packages of one folder share,
 // as each job's name must be its own.
 func ownNames(packages []Package) {
@@ -271,11 +305,18 @@ func ownNames(packages []Package) {
 			if users[c.Name] < 2 {
 				continue
 			}
-			prefix := ""
-			if p.Dir != "." {
-				prefix = p.Dir + ":"
+			c.Name = prefix(p.Dir) + p.Ecosystem + "-" + strings.TrimPrefix(c.Name, prefix(p.Dir))
+		}
+	}
+	// "my app" and "my-app" are still one name.
+	taken := map[string]bool{}
+	for _, p := range packages {
+		for i := range p.Checks {
+			c := &p.Checks[i]
+			for n, name := 2, c.Name; taken[c.Name]; n++ {
+				c.Name = name + "-" + strconv.Itoa(n)
 			}
-			c.Name = prefix + p.Ecosystem + "-" + strings.TrimPrefix(c.Name, prefix)
+			taken[c.Name] = true
 		}
 	}
 }
@@ -286,9 +327,7 @@ func finish(p *Package) {
 		if c.Parser == "" {
 			c.Parser = "generic"
 		}
-		if p.Dir != "." && !strings.HasPrefix(c.Name, p.Dir+":") {
-			c.Name = p.Dir + ":" + c.Name
-		}
+		c.Name = prefix(p.Dir) + notInName.ReplaceAllString(c.Name, "-")
 	}
 	sort.Strings(p.Frameworks) // some detectors read them from a map
 	sort.Strings(p.Services)

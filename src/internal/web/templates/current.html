@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Data}}
 <div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center">
   <div class="col"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runs">Runs</a></li><li class="breadcrumb-item active" aria-current="page">{{if .Each}}{{len .Each}} projects{{else}}{{base .Project}}{{end}}, {{.Input.Tier}}</li></ol><h1 class="page-title">{{if .Running}}Run in progress{{else if .Each}}The run is over{{else}}The run did not finish{{end}}</h1></div>
-  {{if and .Running (not $.ReadOnly)}}<div class="col-auto"><form method="post" action="/runs/current/cancel" data-confirm="Jobs that finished keep their results. The ones running now are stopped." data-confirm-title="Cancel this run?" data-confirm-button="Cancel run"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-outline-danger">{{icon "player-stop"}}Cancel run</button></form></div>{{end}}
+  {{if and .Running (not $.ReadOnly)}}<div class="col-auto"><form method="post" action="/runs/current/cancel" data-confirm="Jobs that finished keep their results. The ones running now are stopped." data-confirm-title="Cancel this run?" data-confirm-button="Cancel run"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="run" value="{{.ID}}"><button type="submit" class="btn btn-outline-danger">{{icon "player-stop"}}Cancel run</button></form></div>{{end}}
 </div></div></div>
 <div class="page-body"><div class="container-xl">
 {{if .Err}}{{template "alert" dict "Title" "No record was written" "Text" .Err}}{{end}}

@@ -14,10 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,7 +88,7 @@ type Runner struct {
 	CPUs      string   `yaml:"cpus,omitempty" json:"cpus,omitempty"`
 	Memory    string   `yaml:"memory,omitempty" json:"memory,omitempty"`
 	Timeout   string   `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist,omitempty"`
+	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist"`
 	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
 	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
 	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared | checkout
@@ -265,6 +268,11 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
 	}
+	rest := yaml.NewDecoder(bytes.NewReader(raw))
+	var first, second yaml.Node
+	if rest.Decode(&first) == nil && !errors.Is(rest.Decode(&second), io.EOF) {
+		return nil, exitcode.New(exitcode.ConfigError, "%s: there is a second document after ---, which nothing would read; keep one", name)
+	}
 	if err := ValidateDoc(toJSONCompatible(doc)); err != nil {
 		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
 	}
@@ -426,6 +434,9 @@ func (c *Config) check() error {
 	if err := c.checkNeeds(); err != nil {
 		return err
 	}
+	if err := c.checkRunner(); err != nil {
+		return err
+	}
 	if ev := c.AI.Eval; ev != nil && ev.Enabled && (ev.PricePerMTokIn <= 0 || ev.PricePerMTokOut <= 0) {
 		return errors.New("ai.eval: max_usd needs price_per_mtok_in and price_per_mtok_out, both above 0; without them every call counts as free and nothing stops the spending")
 	}
@@ -442,6 +453,27 @@ func (c *Config) check() error {
 	for k, sv := range c.Services {
 		if strings.HasPrefix(sv.Image, "-") {
 			return fmt.Errorf("services: %s image %q is not an image reference", k, sv.Image)
+		}
+	}
+	return nil
+}
+
+// checkRunner refuses an isolation that a job would not get, and times that leave a
+// job none at all.
+func (c *Config) checkRunner() error {
+	times := map[string]string{"runner.timeout": c.Runner.Timeout, "runner.max_timeout": c.Runner.MaxTimeout}
+	for name, t := range c.Tiers {
+		times["tiers."+name+".budget"] = t.Budget
+	}
+	for _, j := range c.Jobs {
+		times[fmt.Sprintf("job %q: timeout", j.Name)] = j.Timeout
+		if c.Runner.Isolation == "vm" && j.Run != "" && j.VM == "" {
+			return fmt.Errorf("job %q: runner.isolation is vm, so the job needs vm: with the name of one under vms; it would run in a container", j.Name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(times)) {
+		if d, err := time.ParseDuration(times[name]); err == nil && d <= 0 {
+			return fmt.Errorf("%s is %s, which leaves no time at all", name, times[name])
 		}
 	}
 	return nil
@@ -532,7 +564,7 @@ func (c *Config) ApplyDefaults() {
 	if c.Runner.Parallel == 0 {
 		c.Runner.Parallel = 2
 	}
-	if len(c.Runner.Registry) == 0 {
+	if c.Runner.Registry == nil { // an empty list means that installs reach nothing
 		c.Runner.Registry = DefaultRegistries
 	}
 	if c.Tiers == nil {
@@ -642,6 +674,14 @@ func (c *Config) JobTimeout(j Job) time.Duration {
 		return most
 	}
 	return d
+}
+
+// JobPlatform is the platform a job's container runs as, "" for this machine's own.
+func (c *Config) JobPlatform(j Job) string {
+	if j.Platform == "" && j.VM == "" && j.Builtin == "" {
+		return c.Runner.Platform
+	}
+	return j.Platform
 }
 
 // JobNetwork is the network a job gets: none | registry | open. The hardened profile

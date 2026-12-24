@@ -187,7 +187,7 @@ func TestFileNamesReachTheLintersWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := check(t, find(t, res, ".", "docker"), "hadolint:"+odd)
+	c := check(t, find(t, res, ".", "docker"), "hadolint:Dockerfile.a-touch-pwned-") // a job's name allows no spaces
 	if out, _ := sh(t, dir, bin, c.Run); !strings.Contains(out, "<"+odd+">") {
 		t.Errorf("%q did not pass the file name whole: %s", c.Run, out)
 	}

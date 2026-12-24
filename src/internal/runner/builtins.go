@@ -68,6 +68,9 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 	default:
 		r.Status, r.Reason = report.StatusError, "unknown builtin "+j.Builtin
 	}
+	if ctx.Err() != nil && r.Status == report.StatusError {
+		r.Status, r.Reason, r.Failures = report.StatusCancelled, "run cancelled or tier budget exhausted", nil
+	}
 	// What a check quotes comes from the repository or its history.
 	clean := func(s string) string { return e.masker.String(report.Plain(s)) }
 	r.Reason = clean(r.Reason)

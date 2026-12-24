@@ -77,6 +77,42 @@ func tomlArray(src, key string) []string {
 	return out
 }
 
+type tomlKey struct {
+	name   string
+	values []string // the strings of a list
+}
+
+var (
+	tomlTable = regexp.MustCompile(`(?m)^\s*\[+\s*([A-Za-z0-9_."-]+)\s*\]+\s*(?:#.*)?$`)
+	tomlList  = regexp.MustCompile(`(?m)^\s*["']?([A-Za-z0-9_.-]+)["']?\s*=\s*\[((?:[^\]"'#]|"[^"]*"|'[^']*'|#[^\n]*)*)\]`)
+	tomlText  = regexp.MustCompile(`#[^\n]*|"([^"]*)"|'([^']*)'`)
+)
+
+// tomlKeys lists the keys of one table whose value is a list of strings.
+func tomlKeys(src, table string) []tomlKey {
+	var out []tomlKey
+	heads := tomlTable.FindAllStringSubmatchIndex(src, -1)
+	for i, h := range heads {
+		if src[h[2]:h[3]] != table {
+			continue
+		}
+		end := len(src)
+		if i+1 < len(heads) {
+			end = heads[i+1][0]
+		}
+		for _, m := range tomlList.FindAllStringSubmatch(src[h[1]:end], -1) {
+			k := tomlKey{name: m[1]}
+			for _, v := range tomlText.FindAllStringSubmatch(m[2], -1) {
+				if s := v[1] + v[2]; s != "" {
+					k.values = append(k.values, s)
+				}
+			}
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func yamlScalar(src, key string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*['"]?([^'"\n#]+)`)
 	if m := re.FindStringSubmatch(src); m != nil {
