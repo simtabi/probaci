@@ -1,5 +1,8 @@
 {{define "content"}}{{with .Data}}{{$first := "events"}}{{if or .Log (not .Events)}}{{$first = "output"}}{{end}}{{$open := $.Open $first "output" "events"}}
-<div class="page-header d-print-none"><div class="container-xl"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runners">Runners</a></li><li class="breadcrumb-item active" aria-current="page">Runner</li></ol><h1 class="page-title text-break">{{.Name}}</h1></div></div>
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runners">Runners</a></li><li class="breadcrumb-item active" aria-current="page">Runner</li></ol><h1 class="page-title text-break">{{.Name}}</h1></div>{{if and $.Manage .Up .Seen (ne .Seen.Stage "stopping")}}<div class="col-auto"><div class="btn-list">
+<form method="post" action="/runners/{{.Name}}/drain"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn">{{if eq .Seen.Stage "busy"}}Remove after its job{{else}}Remove{{end}}</button></form>
+{{if eq .Seen.Stage "busy"}}<form method="post" action="/runners/{{.Name}}/remove" data-confirm="Its job is cut off and fails at GitHub." data-confirm-title="Remove this runner now?" data-confirm-button="Remove now"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-outline-danger">{{icon "player-stop"}}Remove now</button></form>{{end}}
+</div></div>{{end}}</div></div></div>
 <div class="page-body"><div class="container-xl">
 <div class="visually-hidden" role="status" id="runners-said"></div>
 <div id="runners"{{if .Seen}} data-events="/runners/events"{{end}} data-summary="{{.Summary}}">

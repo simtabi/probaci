@@ -25,6 +25,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     without a job counts as a failure, so a broken pool waits instead of starting one after another.
   - `up` no longer ends while GitHub cannot be asked and something may be left. `up --once` exits 4 when its runner fails.
     Ctrl-C stops the download of an image. A job's very long line no longer breaks `runners events`.
+  - New commands: `runners pool edit`, `drain`, `remove`, `down`, `show` and `pins`. `logs` and `events` take `--follow`,
+    and every command that changes something takes `--dry-run`, `up` too. A page can remove one runner, after its job or
+    at once, with `serve --manage-runners`.
+  - `runners doctor` also looks at the free space, the clock, and how long GitHub still accepts the runner in use.
   - `PROBACI_RUNTIME` counts here too. `runners check` reads expressions around a matrix value, and warns of workflows
     called from another repository.
 - **`init`** works when two languages share a folder: jobs with the same name get the language in front, such as

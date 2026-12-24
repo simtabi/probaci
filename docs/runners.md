@@ -64,22 +64,42 @@ probaci runners up
 - **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes. A runner that ends without having had a job counts as a failure.
 - **`PROBACI_RUNTIME`** chooses the container runtime here too, before your settings.
 
-### Pause and resize
+`probaci runners up --dry-run` looks once and says what it would start and remove.
+
+### Pause, resize and change
 
 ```bash
 probaci runners pause fast
 probaci runners resume fast
 probaci runners scale fast --min 1 --max 3
+probaci runners pool edit fast --labels linux,arm64 --memory 4g
+probaci runners pool remove fast
 ```
 
-A paused pool takes no new job; its idle runners go and its running jobs finish. A running `up` follows a change within seconds. `--max` is also the most the [pages](#in-the-browser) may set.
+A paused pool takes no new job; its idle runners go and its running jobs finish. After `pool edit` idle runners are replaced by ones of the new kind, and running jobs finish as they are. A removed pool lets its running jobs finish too. A running `up` follows a change within seconds. `--dry-run` works with each of these. `--max` is also the most the [pages](#in-the-browser) may set.
+
+### End one runner, or all
+
+| To end | Command |
+|---|---|
+| one runner, after its job if it has one | `probaci runners drain <runner>` |
+| a pool's runners, after their jobs; the pool is paused | `probaci runners drain <pool>` |
+| one runner that has no job | `probaci runners remove <runner>` |
+| one runner and the job it has, which fails at GitHub | `probaci runners remove <runner> --force`; it asks first, or takes `--yes` |
+| every runner and `up` itself, after the running jobs | `probaci runners down` |
+
+These work from any terminal. `up` does what was asked at its next look; `drain` and `remove` also work while it is not running. A pool that still needs a runner starts another in its place.
+
+### See and clear up
 
 | To see or clear up | Command |
 |---|---|
 | what is missing or broken, and how to fix it | `probaci runners doctor` |
 | whether `up` is running, and its runners | `probaci runners status` |
-| what `up` did, and why | `probaci runners events` |
-| what one runner printed | `probaci runners logs <runner>` |
+| one runner: its stage, job, result and times | `probaci runners show <runner>` |
+| what `up` did, and why | `probaci runners events`, and `--follow` to go on |
+| what one runner printed | `probaci runners logs <runner>`, and `--follow` to go on until it ends |
+| which versions runners are made from | `probaci runners pins`; `--check` compares them with GitHub's releases |
 | what a killed `up` left | `probaci runners clean --dry-run`, then without it |
 
 ### How often GitHub is asked
@@ -121,7 +141,7 @@ Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work 
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job is an administrator in it.
 
-The container image is GitHub's own, named with its checksum. GitHub stops accepting runners that are months old; `--image NAME@sha256:…` chooses a newer one before probaci does.
+The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner 63 days after a newer one is out. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
 
 ## In the browser
 
@@ -133,7 +153,7 @@ The pages change nothing unless you allow it:
 probaci serve --manage-runners
 ```
 
-Then a page can pause and resume a pool, change its size up to the limit of the terminal, and add a pool of containers or VMs to a connection you already have. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
+Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, and remove one runner, after its job or at once. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
 
 ## Check your workflows
 

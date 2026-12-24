@@ -191,12 +191,14 @@ type runnerData struct {
 	Events  []fleet.Event
 	Log     string
 	Cut     bool
+	Up      bool
 	Summary string
 }
 
 func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 	d := runnerData{Name: r.PathValue("name")}
 	_, all := s.seeRunners()
+	d.Up = all.Up
 	for _, e := range all.Events {
 		if e.Runner == d.Name {
 			d.Events = append(d.Events, e)
@@ -360,6 +362,33 @@ func (s *Server) scalePool(w http.ResponseWriter, r *http.Request) {
 		return setup.ScaleWithin(name, least, most)
 	})
 }
+
+// endRunner asks probaci runners up to end one of its runners.
+func (s *Server) endRunner(w http.ResponseWriter, r *http.Request, now bool) {
+	if _, ok := s.fields(w, r); !ok {
+		return
+	}
+	name := r.PathValue("name")
+	last, err := fleet.Last()
+	switch {
+	case err != nil:
+	case !last.Running():
+		err = errors.New("probaci runners up is not running; in a terminal, probaci runners clean removes what it left")
+	case !slices.ContainsFunc(last.Runners, func(one fleet.Seen) bool { return one.Name == name }):
+		err = errors.New("this runner has ended already, or is not one of probaci's")
+	default:
+		err = fleet.AskEnd(name, now)
+	}
+	if err != nil {
+		s.failLink(w, r, http.StatusBadRequest, "Nothing was changed", err.Error(), "/runners", "Back to the runners")
+		return
+	}
+	http.Redirect(w, r, "/runners/"+url.PathEscape(name), http.StatusSeeOther)
+}
+
+func (s *Server) drainRunner(w http.ResponseWriter, r *http.Request) { s.endRunner(w, r, false) }
+
+func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) { s.endRunner(w, r, true) }
 
 type newPoolData struct {
 	Err         string

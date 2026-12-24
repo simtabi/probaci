@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +68,7 @@ type Supervisor struct {
 	VMPal  string // the vmpal command, or ""
 	Only   string // one pool, or every one
 	Once   bool   // start one runner, wait for it to end, and stop
-	Dry    bool   // Clean only says what it would do
+	Dry    bool   // only say what would be done
 	Client func(Connection) (GitHub, error)
 	Now    func() time.Time
 	Say    func(Event)
@@ -88,6 +89,8 @@ type Supervisor struct {
 	missing  map[string]int    // looks in a row in which GitHub did not list it, by runner
 	blind    bool              // the last look could not see everything
 	stop     context.Context   // ends when no more work is wanted; nil outside Up
+	sole     string            // the one runner End looks after
+	wanted   string            // of it
 }
 
 // look is the last time the waiting jobs of a connection were read.
@@ -215,6 +218,10 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 		return err
 	}
 	defer lock.Release()
+	answered(askDown) // of an earlier one
+	ctx, end := untilDown(ctx)
+	defer end()
+	defer answered(askDown)
 	s.stop = ctx
 	for _, p := range pools {
 		if err := s.fetch(ctx, p); err != nil {
@@ -265,6 +272,25 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	}
 }
 
+// Preview says what Up would do at its first look.
+func (s *Supervisor) Preview(ctx context.Context) error {
+	setup, err := Load()
+	if err != nil {
+		return err
+	}
+	if _, err := s.pools(setup); err != nil {
+		return err
+	}
+	lock, err := s.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	s.Dry = true
+	_, err = s.step(ctx, false)
+	return err
+}
+
 // Clean removes what a killed supervisor left: ended containers, idle runners, and
 // registrations without a container. A runner with a job is left, and returned.
 func (s *Supervisor) Clean(ctx context.Context) (left int, err error) {
@@ -280,7 +306,7 @@ func (s *Supervisor) Clean(ctx context.Context) (left int, err error) {
 	return len(alive), err
 }
 
-// rest waits for d, or until someone changes the pools.
+// rest waits for d, or until someone changes the pools or asks for something.
 func (s *Supervisor) rest(ctx context.Context, d time.Duration) {
 	file, _ := File()
 	changed := func() time.Time {
@@ -290,10 +316,17 @@ func (s *Supervisor) rest(ctx context.Context, d time.Duration) {
 		}
 		return fi.ModTime()
 	}
-	before := changed()
-	for end := time.Now().Add(d); ctx.Err() == nil && time.Now().Before(end) && changed().Equal(before); {
+	before, requests := changed(), asked()
+	for end := time.Now().Add(d); ctx.Err() == nil && time.Now().Before(end) && changed().Equal(before) && maps.Equal(asked(), requests); {
 		pause(ctx, time.Second)
 	}
+}
+
+func verb(dry bool, why string) string {
+	if dry {
+		return "would stop it: " + why
+	}
+	return why
 }
 
 func pause(ctx context.Context, d time.Duration) {
@@ -314,6 +347,16 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		return nil, err
 	}
 	s.blind = off != nil
+	wants := asked()
+	if s.sole != "" {
+		wants = map[string]string{s.sole: s.wanted}
+	} else if off == nil && s.Only == "" && !s.Dry {
+		for name := range wants {
+			if !slices.ContainsFunc(all, func(m machine) bool { return m.name == name }) {
+				answered(askPrefix + name)
+			}
+		}
+	}
 	var alive []machine
 	seen := map[string]bool{}
 	stage := map[string]string{}
@@ -335,9 +378,9 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 	strange := func(m machine, c Connection) bool { return m.place != "" && m.place != c.where() }
 	for _, c := range setup.Connections {
 		seen[c.Name] = true
-		here := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return m.on != c.Name || strange(m, c) })
+		here := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return m.on != c.Name || strange(m, c) || s.sole != "" && m.name != s.sole })
 		pools := slices.DeleteFunc(slices.Clone(setup.Pools), func(p Pool) bool {
-			return p.On != c.Name || p.Backend == "host" || s.Only != "" && p.Name != s.Only
+			return s.sole != "" || p.On != c.Name || p.Backend == "host" || s.Only != "" && p.Name != s.Only
 		})
 		if len(here) == 0 && len(pools) == 0 {
 			continue
@@ -347,7 +390,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 			p, ok := setup.Pool(pool)
 			return off != nil && (!ok || p.Backend == "container")
 		}
-		kept, err := s.place(ctx, glance{c, pools, here, all, drain, stage, len(setup.Connections), hidden})
+		kept, err := s.place(ctx, glance{c, pools, here, all, drain, stage, wants, len(setup.Connections), hidden})
 		alive = append(alive, kept...)
 		if err != nil {
 			s.blind = true
@@ -361,6 +404,9 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		delete(s.said, c.Name)
 	}
 	for _, m := range all {
+		if s.sole != "" && m.name != s.sole {
+			continue
+		}
 		if c, _ := setup.Connection(m.on); !seen[m.on] || strange(m, c) {
 			s.problem(m.name, fmt.Errorf("%s serves %s, which is no longer a connection; connect it again to have the runner removed", m.name, strings.TrimSpace(m.on+" "+m.place)))
 			if m.alive {
@@ -388,6 +434,7 @@ type glance struct {
 	here, all   []machine // of this connection, and of every one
 	drain       bool
 	stage       map[string]string
+	wants       map[string]string // what was asked of a runner
 	connections int
 	hidden      func(pool string) bool // its containers cannot be seen in this look
 }
@@ -421,7 +468,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 	}
 	for _, r := range listed {
 		part := runnerRe.FindStringSubmatch(r.Name)
-		if part == nil || part[2] != s.id || s.Only != "" && part[1] != s.Only || r.Status != "offline" || r.Busy ||
+		if part == nil || part[2] != s.id || s.Only != "" && part[1] != s.Only || r.Status != "offline" || r.Busy || s.sole != "" ||
 			l.hidden(part[1]) || slices.ContainsFunc(l.all, func(m machine) bool { return m.name == r.Name }) {
 			continue
 		}
@@ -460,6 +507,16 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			if s.busy[m.name].IsZero() {
 				s.busy[m.name] = s.Now()
 			}
+			if l.wants[m.name] == atOnce {
+				s.say("stopped", m.pool, m.name, verb(s.Dry, "someone asked for that; its job ends too"))
+				if stage[m.name] = "stopping"; s.Dry {
+					continue
+				}
+				if err := s.halt(ctx, m); err != nil {
+					return alive, err
+				}
+				continue
+			}
 			longest := m.limit // of a pool that was removed
 			if i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool }); i >= 0 {
 				longest, _ = time.ParseDuration(pools[i].Timeout)
@@ -474,7 +531,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 					return alive, err
 				}
 			}
-		case s.missing[m.name] > 0 && s.missing[m.name] < enough:
+		case s.missing[m.name] > 0 && s.missing[m.name] < enough && l.wants[m.name] != atOnce:
 			working[m.pool]++ // it may well have a job
 		case !known && s.Now().Sub(m.started) > settle:
 			working[m.pool]++ // it takes its place until it has ended
@@ -498,7 +555,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			return nil
 		}
 		if s.Dry {
-			s.say("stopped", m.pool, m.name, "would stop it: "+why)
+			s.say("stopped", m.pool, m.name, verb(true, why))
 			return nil
 		}
 		// GitHub decides whether it is still idle, so no job is cut off.
@@ -512,6 +569,23 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 	}
 	paused := func(name string) bool {
 		return slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name && p.Paused })
+	}
+	for _, ms := range idle {
+		for _, m := range ms {
+			i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool })
+			switch {
+			case l.wants[m.name] != "":
+				err = retire(m, "someone asked for that")
+			case i >= 0 && !m.started.After(pools[i].changed()):
+				err = retire(m, "its pool was changed since it started")
+			}
+			if err != nil {
+				return alive, err
+			}
+		}
+	}
+	if s.sole != "" {
+		return alive, nil
 	}
 	if len(idle) > 0 && !drain {
 		// A repository can become public while runners wait for it.
@@ -642,6 +716,10 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 	// Asked each time: a repository can become public.
 	if err := g.Usable(ctx, c); err != nil {
 		return machine{}, err
+	}
+	if s.Dry {
+		s.say("started", p.Name, "", "would start a runner")
+		return machine{}, nil
 	}
 	if err := s.fetch(ctx, p); err != nil {
 		return machine{}, err
@@ -827,6 +905,7 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 	}
 	// GitHub drops a runner once it has done its job.
 	unused := s.busy[m.name].IsZero() && listed.Name == m.name && !listed.Busy
+	answered(askPrefix + m.name)
 	halted := s.halted[m.name]
 	delete(s.busy, m.name)
 	delete(s.halted, m.name)
@@ -952,28 +1031,38 @@ func Events(n int) ([]Event, error) {
 	}
 	out := []Event{}
 	for _, name := range []string{"events.jsonl.old", "events.jsonl"} {
-		f, err := os.Open(filepath.Join(dir, name))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+		more, err := readEvents(filepath.Join(dir, name))
 		if err != nil {
-			return nil, exitcode.New(exitcode.Environment, "%v", err)
+			return nil, err
 		}
-		lines := bufio.NewReader(f)
-		var line []byte
-		for err == nil {
-			line, err = lines.ReadBytes('\n') // of any length
-			var e Event
-			if json.Unmarshal(line, &e) == nil { // a line cut off by a crash is passed over
-				out = append(out, e)
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			err = nil
-		}
-		if err = errors.Join(err, f.Close()); err != nil {
-			return nil, exitcode.New(exitcode.Environment, "%v", err)
-		}
+		out = append(out, more...)
 	}
 	return out[max(0, len(out)-n):], nil
+}
+
+func readEvents(file string) ([]Event, error) {
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, exitcode.New(exitcode.Environment, "%v", err)
+	}
+	var out []Event
+	lines := bufio.NewReader(f)
+	for err == nil {
+		var line []byte
+		line, err = lines.ReadBytes('\n') // of any length
+		var e Event
+		if json.Unmarshal(line, &e) == nil { // a line cut off by a crash is passed over
+			out = append(out, e)
+		}
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return nil, exitcode.New(exitcode.Environment, "%v", err)
+	}
+	return out, nil
 }

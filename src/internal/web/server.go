@@ -5,7 +5,7 @@
 // A browser can choose a project, a tier and jobs from the project's config. It
 // cannot send a command, a path or a setting. With ManageRunners it can also pause
 // and resume a pool of runners, change its size within the limit set in the
-// terminal, and describe a new pool of containers or VMs.
+// terminal, describe a new pool of containers or VMs, and end one runner.
 package web
 
 import (
@@ -101,6 +101,8 @@ func (s *Server) routes() http.Handler {
 		mux.HandleFunc("POST /runners/pools/{name}/pause", s.pausePool)
 		mux.HandleFunc("POST /runners/pools/{name}/resume", s.resumePool)
 		mux.HandleFunc("POST /runners/pools/{name}/scale", s.scalePool)
+		mux.HandleFunc("POST /runners/{name}/drain", s.drainRunner)
+		mux.HandleFunc("POST /runners/{name}/remove", s.removeRunner)
 	}
 	if !s.opts.ReadOnly {
 		// A read-only server does not have these routes, so no mistake in a check can open them.

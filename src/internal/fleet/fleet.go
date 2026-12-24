@@ -67,6 +67,7 @@ type Pool struct {
 	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"`       // the one cloned for each job; "" is BaseVM
 	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
 	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
+	Changed string   `yaml:"changed,omitempty" json:"changed,omitempty"` // when it was edited; runners from before are replaced
 }
 
 // Setup is the file.
@@ -263,6 +264,9 @@ func (p Pool) check() error {
 	if p.VM != "" && (p.Backend != "vm" || !vmRe.MatchString(p.VM)) {
 		return fmt.Errorf("%s: the VM to clone is for --backend vm, and its name has letters, digits, spaces, dots and dashes", p.Name)
 	}
+	if _, err := time.Parse(time.RFC3339, p.Changed); p.Changed != "" && err != nil {
+		return fmt.Errorf("%s: changed %q is not a time", p.Name, p.Changed)
+	}
 	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
 		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)
 	}
@@ -313,9 +317,7 @@ func (s *Setup) Disconnect(name string) error {
 
 // AddPool adds a pool, with GitHub's own label for a runner that is not theirs.
 func (s *Setup) AddPool(p Pool) error {
-	if !slices.Contains(p.Labels, "self-hosted") {
-		p.Labels = append([]string{"self-hosted"}, p.Labels...)
-	}
+	p.Labels = withOwn(p.Labels)
 	if p.Memory == "" {
 		p.Memory = "8g"
 	}
@@ -324,6 +326,31 @@ func (s *Setup) AddPool(p Pool) error {
 	}
 	s.Pools = append(s.Pools, p)
 	return s.check()
+}
+
+func withOwn(labels []string) []string {
+	if slices.Contains(labels, "self-hosted") {
+		return labels
+	}
+	return append([]string{"self-hosted"}, labels...)
+}
+
+// EditPool changes what a pool is. Its idle runners are replaced, and running jobs go on.
+func (s *Setup) EditPool(name string, now time.Time, edit func(*Pool)) error {
+	return s.change(name, func(p *Pool) {
+		before := *p
+		edit(p)
+		p.Name, p.Labels = name, withOwn(p.Labels)
+		if !reflect.DeepEqual(before, *p) {
+			p.Changed = now.UTC().Format(time.RFC3339)
+		}
+	})
+}
+
+// changed is when the pool was edited; long ago if never.
+func (p Pool) changed() time.Time {
+	at, _ := time.Parse(time.RFC3339, p.Changed)
+	return at
 }
 
 // RemovePool removes a pool.
