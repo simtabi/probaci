@@ -2,6 +2,8 @@ package detect
 
 import (
 	"encoding/json"
+	"encoding/xml"
+	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -61,12 +63,13 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	pm, locks, named := nodeManager(t, dir)
 	p.Lockfiles = locks
-	yarnDir := dir
+	yarnDir, toRoot := dir, ""
 	if len(locks) == 0 && named == "" {
 		// A member of a workspace is installed by the workspace's manager from its lock file.
 		if root, ok := workspaceRoot(t, dir); ok {
 			pm, locks, named = nodeManager(t, root)
 			yarnDir = root
+			toRoot = "cd " + strings.TrimSuffix(strings.Repeat("../", strings.Count(dir[len(prefix(root)):], "/")+1), "/") + " && "
 			for _, l := range locks {
 				p.SharedFiles = append(p.SharedFiles, join(root, l))
 			}
@@ -106,6 +109,11 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if len(locks) == 0 {
 		p.Install = pm + " install"
 		p.Warnings = append(p.Warnings, "no lockfile: installs are not reproducible and the dependency audit has nothing to verify")
+	}
+	if pm == "npm" {
+		// The members share the root's node_modules, and npm ci in a member's own folder
+		// leaves only that member's packages there.
+		p.Install = toRoot + p.Install
 	}
 	for _, tf := range []string{"vitest", "jest", "mocha", "ava", "@playwright/test", "cypress", "node:test"} {
 		if _, ok := deps[tf]; ok {
@@ -433,6 +441,15 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	case t.Exists(join(dir, "uv.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"uv"}, []string{"uv.lock"}, "uv run "
 		p.Install = "uv sync --frozen"
+		extras, groups := toolGroups(pyproject)
+		for _, e := range extras {
+			p.Install += " --extra " + e
+		}
+		for _, g := range groups {
+			if g != "dev" { // which uv installs by itself
+				p.Install += " --group " + g
+			}
+		}
 	case t.Exists(join(dir, "poetry.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"poetry"}, []string{"poetry.lock"}, "poetry run "
 		// In the project, as each job sees its own copy of it and a container's HOME is gone.
@@ -494,14 +511,14 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	} else if has(text, "pyright") {
 		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: runner + "pyright", Tiers: pc, Tool: tool("pyright"), Paths: paths})
 	}
-	if !usesPytest(t, dir, text) && t.Exists(join(dir, "tests")) {
+	if pytest := usesPytest(t, dir, text); !pytest && t.Exists(join(dir, "tests")) {
 		p.TestFrameworks = append(p.TestFrameworks, "unittest")
 		discover := "python -m unittest discover -s tests"
 		if t.Exists(join(dir, "tests/__init__.py")) {
 			discover += " -t ."
 		}
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + discover, Tiers: pp, Paths: paths})
-	} else if usesPytest(t, dir, text) {
+	} else if pytest {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
@@ -516,16 +533,34 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
-// usesPytest reports whether the project names pytest, in its files or in its tests.
+// unittests is what a test file for Python's own unittest, or Django's, holds.
+var unittests = regexp.MustCompile(`\bTestCase\b|(?m)^import unittest\s*$`)
+
+// usesPytest reports whether the project's tests are for pytest: it names pytest, in its
+// files or in its tests, or has tests that unittest would pass over.
 func usesPytest(t Tree, dir, text string) bool {
+	for _, f := range append(t.Glob(dir, "requirements*.txt"), join(dir, "Pipfile"), join(dir, "setup.py"), join(dir, "setup.cfg"), join(dir, "tox.ini")) {
+		text += t.Read(f)
+	}
 	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "conftest.py")) || t.Exists(join(dir, "tests/conftest.py")) {
 		return true
 	}
-	return slices.ContainsFunc(t.Glob(join(dir, "tests"), "*.py"), func(f string) bool { return has(t.Read(f), "pytest") })
+	others := false
+	for _, f := range t.below(join(dir, "tests"), "*.py") {
+		src := t.Read(f)
+		if has(src, "pytest") {
+			return true
+		}
+		others = others || unittests.MatchString(src)
+	}
+	return !others && t.Exists(join(dir, "tests"))
 }
 
 // groupName is a name that needs no quoting in a shell.
 var groupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// toolName is a tool the checks run, or a plugin of one, which brings it along.
+var toolName = regexp.MustCompile(`(?i)^(?:ruff|black|flake8|mypy|pyright|pytest)(?:[-_].+)?$`)
 
 // toolGroups lists the extras and the dependency groups of a pyproject.toml that hold a
 // tool the checks run. pip installs neither unless it is asked to.
@@ -534,7 +569,7 @@ func toolGroups(pyproject string) (extras, groups []string) {
 		var out []string
 		for _, key := range tomlKeys(pyproject, table) {
 			for _, dep := range key.values {
-				if name := regexp.MustCompile(`^[A-Za-z0-9._-]+`).FindString(strings.TrimSpace(dep)); groupName.MatchString(key.name) && contains([]string{"ruff", "black", "flake8", "mypy", "pyright", "pytest"}, strings.ToLower(name)) {
+				if name := regexp.MustCompile(`^[A-Za-z0-9._-]+`).FindString(strings.TrimSpace(dep)); groupName.MatchString(key.name) && toolName.MatchString(name) {
 					out = append(out, key.name)
 					break
 				}
@@ -720,7 +755,7 @@ func cargoRoot(t Tree, dir string) (string, bool) {
 			continue
 		}
 		rel := strings.Split(strings.TrimPrefix(dir, root+"/"), "/")
-		in := func(key string) bool {
+		in := func(key string, rel []string) bool {
 			for _, k := range tomlKeys(cargo, "workspace") {
 				if k.name == key {
 					return slices.ContainsFunc(k.values, func(p string) bool { return matchFolder(strings.Split(path.Clean(p), "/"), rel) })
@@ -728,7 +763,11 @@ func cargoRoot(t Tree, dir string) (string, bool) {
 			}
 			return false
 		}
-		if in("members") && !in("exclude") {
+		left := false // out, with everything below
+		for i := range rel {
+			left = left || in("exclude", rel[:i+1])
+		}
+		if in("members", rel) && !left {
 			return root, true
 		}
 	}
@@ -759,7 +798,7 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pom := t.Read(join(dir, "pom.xml"))
 	gradle := t.Read(join(dir, "build.gradle")) + t.Read(join(dir, "build.gradle.kts"))
 	settings := gradleSettings(t, dir)
-	if pom == "" && gradle == "" && settings == "" {
+	if pom == "" && gradle == "" && len(gradleModules(settings)) == 0 {
 		return nil, false
 	}
 	if root, ok := jvmRoot(t, dir, pom != ""); ok {
@@ -800,11 +839,14 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if t.Exists(join(dir, "gradle.lockfile")) {
 			p.Lockfiles = []string{"gradle.lockfile"}
 		}
-		p.Install = gw + " --no-daemon dependencies"
+		// It resolves and downloads what the code and the tests of every project are
+		// compiled with; the dependencies task reports on one project and downloads nothing.
+		p.Install = gw + " --no-daemon testClasses"
 		p.TestFrameworks = []string{"junit"}
 		p.Checks = append(p.Checks,
 			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
-			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: reports + "build/test-results/test/*.xml", Tiers: pp, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
+			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: reports + "build/test-results/test/*.xml", Tiers: pp, Network: "registry", // for what only running the tests needs
+				Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
 	}
 	// Neither build tool checks for known vulnerabilities by itself.
 	switch {
@@ -828,28 +870,38 @@ func gradleSettings(t Tree, dir string) string {
 }
 
 var (
-	mavenModule  = regexp.MustCompile(`<module>\s*([^<]+?)\s*</module>`)
 	gradleQuoted = regexp.MustCompile(`["']([^"'$]+)["']`)
-	gradleOther  = regexp.MustCompile(`(?m)^\s*(?:includeBuild\b|//).*$`)
-	gradleList   = regexp.MustCompile(`\binclude\s*(?:\([^)]*\)|(?:[^\n]*,[ \t]*\n)*[^\n]*)`)
+	gradleOther  = regexp.MustCompile(`(?s:(?:^|\s)/\*.*?\*/)|(?m)^\s*(?:includeBuild\b|//).*$`)
+	gradleList   = regexp.MustCompile(`\binclude\b\s*(?:\([^)]*\)|(?:[^\n]*,[ \t]*\n)*[^\n]*)`)
 )
 
-// mavenModules lists the folders a parent pom builds.
+// mavenModules lists the folders a parent pom always builds. Those of a profile keep their
+// own jobs, as the profile may be off.
 func mavenModules(pom string) []string {
+	var project struct {
+		Modules []string `xml:"modules>module"`
+	}
+	dec := xml.NewDecoder(strings.NewReader(pom))
+	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+	_ = dec.Decode(&project) // what a broken file has before the fault counts
 	var out []string
-	for _, m := range mavenModule.FindAllStringSubmatch(pom, -1) {
-		out = append(out, strings.TrimSuffix(path.Clean(m[1]), "/pom.xml"))
+	for _, m := range project.Modules {
+		out = append(out, strings.TrimSuffix(path.Clean(strings.TrimSpace(m)), "/pom.xml"))
 	}
 	return out
 }
 
 // gradleModules lists the folders a settings file includes, where Gradle looks unless
-// the file says otherwise.
+// the file says otherwise. Each folder above one is a project too.
 func gradleModules(settings string) []string {
 	var out []string
 	for _, list := range gradleList.FindAllString(gradleOther.ReplaceAllString(settings, ""), -1) {
 		for _, m := range gradleQuoted.FindAllStringSubmatch(list, -1) {
-			out = append(out, strings.Trim(strings.ReplaceAll(m[1], ":", "/"), "/"))
+			for dir := strings.Trim(strings.ReplaceAll(m[1], ":", "/"), "/"); dir != "." && dir != ""; dir = path.Dir(dir) {
+				if !contains(out, dir) {
+					out = append(out, dir)
+				}
+			}
 		}
 	}
 	return out
@@ -900,8 +952,8 @@ func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if len(t.Glob(dir, "*.fsproj")) > 0 {
 		p.Languages = []string{"fsharp"}
 	}
-	if t.Exists(join(dir, "packages.lock.json")) {
-		p.Lockfiles = []string{"packages.lock.json"}
+	for _, f := range t.below(dir, "packages.lock.json") { // each project has its own
+		p.Lockfiles = append(p.Lockfiles, strings.TrimPrefix(f, prefix(dir)))
 	}
 	if v := t.Read(join(dir, "global.json")); v != "" {
 		p.VersionFiles["global.json"] = "present"
@@ -955,6 +1007,10 @@ func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.VersionFiles[".ruby-version"] = v
 	}
 	p.Install = locked(p, "bundle install", "BUNDLE_FROZEN=true bundle install")
+	if !bundlesForLinux(t.Read(join(dir, "Gemfile.lock"))) {
+		p.Install = "bundle install"
+		p.Warnings = append(p.Warnings, "Gemfile.lock does not name both Linux platforms, so installs may change it; bundle lock --add-platform x86_64-linux aarch64-linux lets them keep to it")
+	}
 	paths := []string{"**/*.rb", "Gemfile", "Gemfile.lock"}
 	if has(gem, "rails") {
 		p.Frameworks = append(p.Frameworks, "rails")
@@ -983,6 +1039,21 @@ func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.AIProviders = aiProviders(gem)
 	p.Services = servicesIn(t, dir, gem)
 	return p, true
+}
+
+// bundlesForLinux reports whether a Gemfile.lock can be installed as it is in a container
+// of any computer. A frozen install refuses a platform that the file does not name.
+func bundlesForLinux(lock string) bool {
+	_, list, ok := strings.Cut(lock, "\nPLATFORMS\n")
+	if !ok {
+		return true
+	}
+	list, _, _ = strings.Cut(list, "\n\n")
+	names := strings.Fields(list)
+	on := func(cpu string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return n == cpu+"-linux" || n == cpu+"-linux-gnu" })
+	}
+	return contains(names, "ruby") || on("x86_64") && on("aarch64")
 }
 
 // ---------- Swift ----------

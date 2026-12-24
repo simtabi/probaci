@@ -88,6 +88,7 @@ type Supervisor struct {
 	why      map[string]string // the last failure, by pool
 	missing  map[string]int    // looks in a row in which GitHub did not list it, by runner
 	blind    bool              // the last look could not see everything
+	unseen   error             // why it could not see the runner End looks after
 	stop     context.Context   // ends when no more work is wanted; nil outside Up
 	sole     string            // the one runner End looks after
 	wanted   string            // of it
@@ -223,16 +224,19 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	defer end()
 	defer answered(askDown)
 	s.stop = ctx
-	for _, p := range pools {
-		if err := s.fetch(ctx, p); err != nil {
-			return err
-		}
-	}
 	s.seen = &Status{Started: s.Now().UTC().Format(time.RFC3339), PID: os.Getpid(), Only: s.Only}
 	defer func() {
 		s.seen.Ended = true
 		s.publish()
 	}()
+	s.publish() // a download can take minutes, and runners down has to find this supervisor
+	for _, p := range pools {
+		if err := s.fetch(ctx, p); ctx.Err() != nil {
+			break // it was told to stop, which is no failure
+		} else if err != nil {
+			return err
+		}
+	}
 	s.say("up", "", "", fmt.Sprintf("serving %d pool(s); press Ctrl-C to stop", len(pools)))
 	for ctx.Err() == nil {
 		// Not ctx: a signal must not cut a registration off half way.
@@ -300,8 +304,8 @@ func (s *Supervisor) Clean(ctx context.Context) (left int, err error) {
 	}
 	defer lock.Release()
 	alive, err := s.step(ctx, true)
-	if err == nil && !s.Dry {
-		alive, err = s.step(ctx, true) // what the first look stopped is removed by the second
+	for look := 1; err == nil && !s.Dry && len(alive) > 0 && look <= missingIdle; look++ {
+		alive, err = s.step(ctx, true) // what one look stopped is removed by the next
 	}
 	return len(alive), err
 }
@@ -346,7 +350,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.blind = off != nil
+	s.blind, s.unseen = off != nil, nil
 	wants := asked()
 	if s.sole != "" {
 		wants = map[string]string{s.sole: s.wanted}
@@ -392,8 +396,13 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		}
 		kept, err := s.place(ctx, glance{c, pools, here, all, drain, stage, wants, len(setup.Connections), hidden})
 		alive = append(alive, kept...)
+		for _, m := range kept { // the next connection may be to the same place
+			if !slices.ContainsFunc(all, func(o machine) bool { return o.name == m.name }) {
+				all = append(all, m)
+			}
+		}
 		if err != nil {
-			s.blind = true
+			s.blind, s.unseen = true, err
 			delete(s.clients, c.Name) // the token may have been replaced
 			if s.seen != nil {
 				s.seen.Unread[c.Name] = clean(err.Error())
@@ -408,7 +417,9 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 			continue
 		}
 		if c, _ := setup.Connection(m.on); !seen[m.on] || strange(m, c) {
-			s.problem(m.name, fmt.Errorf("%s serves %s, which is no longer a connection; connect it again to have the runner removed", m.name, strings.TrimSpace(m.on+" "+m.place)))
+			err := fmt.Errorf("%s serves %s, which is no longer a connection; connect it again to have the runner removed", m.name, strings.TrimSpace(m.on+" "+m.place))
+			s.unseen = err
+			s.problem(m.name, err)
 			if m.alive {
 				alive = append(alive, m)
 			}
@@ -517,8 +528,8 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				}
 				continue
 			}
-			longest := m.limit // of a pool that was removed
-			if i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool }); i >= 0 {
+			longest := m.limit // as it was when the runner started
+			if i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool }); i >= 0 && longest == 0 {
 				longest, _ = time.ParseDuration(pools[i].Timeout)
 			}
 			if longest == 0 || s.Dry {
@@ -535,8 +546,19 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			working[m.pool]++ // it may well have a job
 		case !known && s.Now().Sub(m.started) > settle:
 			working[m.pool]++ // it takes its place until it has ended
+			// Its job is over, or someone removed it at GitHub: it will get no other. The
+			// list may also have left it out, so GitHub is asked for this one.
+			if !s.Dry {
+				gone, err := g.Remove(ctx, c, m.runner)
+				if err != nil {
+					return alive, err
+				}
+				if !gone && l.wants[m.name] != atOnce {
+					stage[m.name] = "busy"
+					continue
+				}
+			}
 			stage[m.name] = "stopping"
-			// Its job is over, or someone removed it at GitHub: it will get no other.
 			if !s.Dry {
 				if err := s.halt(ctx, m); err != nil {
 					return alive, err
@@ -612,7 +634,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				}
 			}
 		}
-		if drain || paused(name) || !slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name }) && s.Only == "" {
+		if drain || paused(name) || !slices.ContainsFunc(pools, func(p Pool) bool { return p.Name == name }) {
 			for _, m := range ms {
 				if err := retire(m, "it had no job"); err != nil {
 					return alive, err
@@ -639,7 +661,11 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				continue
 			}
 			if waiting = 1; len(idle[p.Name]) > 0 { // left by an earlier supervisor
-				s.once = idle[p.Name][0].name
+				i := slices.IndexFunc(idle[p.Name], func(m machine) bool { return stage[m.name] != "stopping" })
+				if i < 0 {
+					continue // once it is gone, another one starts
+				}
+				s.once = idle[p.Name][i].name
 			}
 		} else {
 			for _, job := range s.looks[c.Name].jobs {
@@ -840,8 +866,9 @@ func (s *Supervisor) machines(ctx context.Context, setup *Setup) (found []machin
 		return found, nil, err
 	}
 	more, off := s.containers(ctx)
-	if off != nil && !slices.ContainsFunc(setup.Pools, func(p Pool) bool { return p.Backend == "container" }) {
-		off = nil // a runtime that nobody needs may be off
+	served := func(p Pool) bool { return p.Backend == "container" && (s.Only == "" || p.Name == s.Only) }
+	if off != nil && !slices.ContainsFunc(setup.Pools, served) {
+		off = nil // a runtime that nobody needs here may be off
 	}
 	return append(found, more...), off, nil
 }

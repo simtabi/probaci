@@ -21,12 +21,13 @@ func TestTheRunnerAndTheClockAreJudged(t *testing.T) {
 		"soon":       {fleet.Upstream{Clock: now, Deadline: days(3)}, nil, []string{"ok", "warn"}},
 		"refused":    {fleet.Upstream{Clock: now, Deadline: days(-1)}, nil, []string{"ok", "fail"}},
 		"changed":    {fleet.Upstream{Clock: now, Wrong: []string{"x"}}, nil, []string{"ok", "fail"}},
+		"own image":  {fleet.Upstream{Clock: now, Deadline: days(-1)}, nil, []string{"ok", "ok"}},
 		"no clock":   {fleet.Upstream{}, nil, []string{"ok", "ok"}},
 		"a bit off":  {fleet.Upstream{Clock: now.Add(2 * time.Minute)}, nil, []string{"warn", "ok"}},
 		"far off":    {fleet.Upstream{Clock: now.Add(-time.Hour)}, nil, []string{"fail", "ok"}},
 		"no network": {fleet.Upstream{}, errors.New("away"), []string{"warn"}},
 	} {
-		got := upstreamChecks(c.u, c.err, now)
+		got := upstreamChecks(c.u, c.err, now, what != "own image")
 		if len(got) != len(c.want) {
 			t.Errorf("%s: %+v", what, got)
 			continue

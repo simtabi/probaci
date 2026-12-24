@@ -222,8 +222,8 @@ func Prepare(root string, r *report.Record, ctxName, apiURL string) (*Post, erro
 	if sha == "" {
 		return nil, errors.New("no commit to post a status for")
 	}
-	if gitx.Dirty(root) {
-		return nil, errors.New("the work tree has uncommitted changes; the status would describe code that is not in the commit")
+	if err := gitx.Clean(root); err != nil {
+		return nil, fmt.Errorf("the status would describe code that is not in the commit: %w", err)
 	}
 	key, err := report.PublicKey(report.KeyDir())
 	if err != nil {

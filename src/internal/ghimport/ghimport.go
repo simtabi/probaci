@@ -484,7 +484,7 @@ func (w *workflowImport) job(id string, node *yaml.Node, needs []string) {
 	}
 	var made []*jobImport
 	for _, c := range all {
-		j := &jobImport{workflowImport: w, id: id, combination: c, computed: len(m.computed) > 0, steps: map[string]bool{}}
+		j := &jobImport{workflowImport: w, id: id, combination: c, computed: len(m.computed) > 0, steps: map[string]bool{}, unknown: map[string]bool{}}
 		j.job.Needs = names
 		if j.read(fill(node, c.values, j.computed)) {
 			made = append(made, j)
@@ -558,6 +558,7 @@ type jobImport struct {
 	from        workflowJob
 	job         config.Job
 	steps       map[string]bool // ids of the steps so far that must have passed
+	unknown     map[string]bool // variables with a part that only GitHub knows
 	imageKey    string          // which of probaci's images the job runs in
 	exports     []string        // variables that hold a secret, set in the script where the shell has it
 	cmds        []string
@@ -666,7 +667,8 @@ func (j *jobImport) folder(dir string) bool {
 // fill puts in the variables of the workflow and the job. Any other expression stays.
 func (j *jobImport) fill(s string) string {
 	return envRef.ReplaceAllStringFunc(s, func(ref string) string {
-		if v, ok := j.job.Env[envRef.FindStringSubmatch(ref)[1]]; ok {
+		name := envRef.FindStringSubmatch(ref)[1]
+		if v, ok := j.job.Env[name]; ok && !j.unknown[name] {
 			return v
 		}
 		return ref
@@ -683,6 +685,7 @@ func (j *jobImport) env(outer map[string]string) {
 	for _, k := range sortedKeys(env) {
 		if hasOtherExpr(env[k]) {
 			j.lost("", "env "+k+replaced)
+			j.unknown[k] = true
 		}
 		if secretRe.MatchString(env[k]) {
 			j.exports = append(j.exports, "export "+k+"="+shellValue(env[k]))
@@ -770,6 +773,8 @@ func (j *jobImport) image(label, action, key, versioned string) {
 	case j.imageKey == key:
 		if versioned != "" && j.job.Image == key {
 			j.job.Image = versioned // another action of the same language came first and named none
+		} else if versioned != "" && j.job.Image != versioned {
+			j.lost(label, action+": the job runs in the image "+j.job.Image+", which an earlier step chose; on GitHub the version of this step comes first from here on; make two jobs")
 		}
 	default:
 		j.lost(label, action+": the job runs in the image "+j.job.Image+", which an earlier step chose and which may lack this; set image: to one that has both, or make two jobs")
@@ -789,13 +794,14 @@ func (j *jobImport) lint(label, action string, s step) string {
 		return text, !exprRe.MatchString(text)
 	}
 	var used []string
+	in := "." // GitHub runs an action in the root, whatever folder the job's own commands have
 	switch action {
 	case "golangci/golangci-lint-action":
 		if args, ok := option("args"); ok {
 			cmd, used = cmd+" "+strings.Join(strings.Fields(args), " "), append(used, "args")
 		}
 		if dir, ok := option("working-directory"); ok && !path.IsAbs(dir) {
-			cmd, used = "(cd "+shellValue(path.Join(toRoot(j.job.Dir), dir))+" && "+cmd+")", append(used, "working-directory")
+			in, used = path.Clean(dir), append(used, "working-directory")
 		}
 	case "hadolint/hadolint-action":
 		if file, ok := option("dockerfile"); ok {
@@ -810,6 +816,9 @@ func (j *jobImport) lint(label, action string, s step) string {
 	}
 	if len(unread) > 0 {
 		j.lost(label, action+": "+strings.Join(unread, ", ")+unused+", so this may check other files or rules")
+	}
+	if to := path.Join(toRoot(j.job.Dir), in); to != "." {
+		cmd = "(cd " + shellValue(to) + " && " + cmd + ")"
 	}
 	return cmd
 }

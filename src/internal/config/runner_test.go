@@ -17,6 +17,8 @@ func TestWhatWouldNotHappenIsRefused(t *testing.T) {
 		"no time for any":     {"version: 1\nrunner: {max_timeout: 0m}\n" + job + "}\n", "runner.max_timeout is 0m"},
 		"no time for a tier":  {"version: 1\ntiers: {full: {budget: 0s}}\n" + job + "}\n", "tiers.full.budget is 0s"},
 		"a second document":   {"version: 1\n" + job + "}\n---\nversion: 9\njobs: nonsense\n", "second document"},
+		"nothing after ---":   {"version: 1\n" + job + "}\n---\n# the end\n", ""},
+		"a third document":    {"version: 1\n" + job + "}\n---\n---\nversion: 2\n", "second document"},
 		"a marked start, end": {"---\nversion: 1\n" + job + "}\n...\n", ""},
 	} {
 		_, err := config.Parse([]byte(c.text), "x")
@@ -36,6 +38,20 @@ func TestTheRunnersPlatformAndRegistriesAreUsed(t *testing.T) {
 	}
 	if c.Runner.Registry == nil || len(c.Runner.Registry) != 0 {
 		t.Errorf("an empty list became %v", c.Runner.Registry)
+	}
+	raw, err := config.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := config.Parse(raw, "x"); err != nil || len(again.Runner.Registry) != 0 {
+		t.Errorf("written and read again: %v, %v", again, err)
+	}
+	c.Runner.Registry = nil
+	if raw, err = config.Marshal(c); err != nil || strings.Contains(string(raw), "registry_allowlist") {
+		t.Errorf("no list was written as one: %s %v", raw, err)
+	}
+	if p := c.JobPlatform(config.Job{Name: "lint", Image: "tools"}); p != "" {
+		t.Errorf("the tools image, which is built here, as %s", p)
 	}
 	if c, err = config.Parse([]byte("version: 1\njobs: []\n"), "x"); err != nil || len(c.Runner.Registry) != len(config.DefaultRegistries) {
 		t.Errorf("without a list: %v, %v", c, err)

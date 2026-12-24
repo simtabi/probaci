@@ -122,6 +122,37 @@ func TestARetryIsJudgedByItsOwnReports(t *testing.T) {
 	}
 }
 
+// Each member of an npm workspace names an install in the root, which one is enough for.
+func TestMembersThatInstallFromTheirRootDoSoOnce(t *testing.T) {
+	r, err := runWith(t, nil, map[string]string{"a/keep": "", "b/keep": "", config.FileName: head + "jobs:\n" +
+		"  - {name: a, kind: test, tiers: [pre-commit], dir: a, install: 'cd .. && echo once >> installs', run: 'test \"$(cat ../installs)\" = once'}\n" +
+		"  - {name: b, kind: test, tiers: [pre-commit], dir: b, install: 'cd .. && echo once >> installs', run: 'test \"$(cat ../installs)\" = once'}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if j := jobNamed(t, r, name); j.Status != report.StatusPass {
+			t.Errorf("%s: %s %s", name, j.Status, j.Reason)
+		}
+	}
+}
+
+// A build tool does not repeat the part that had passed, nor report it again.
+func TestARetryKeepsWhatHadPassed(t *testing.T) {
+	r, err := runWith(t, nil, map[string]string{
+		"bad.xml": `<testsuite><testcase name="y"><failure message="no"/></testcase></testsuite>`, "y.xml": `<testsuite><testcase name="y"/></testsuite>`,
+		"x.xml": `<testsuite><testcase name="x"/></testsuite>`, "reports/keep": "",
+		"t.sh":          "if test -e reports/x.xml; then cp y.xml reports/y.xml; exit 0; fi\ncp x.xml reports/x.xml\ncp bad.xml reports/y.xml\nexit 1\n",
+		config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], retries: 1, junit: 'reports/*.xml', run: sh t.sh}\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := jobNamed(t, r, "t"); j.Status != report.StatusFlaky || len(j.Tests) != 2 {
+		t.Errorf("%s %s %+v", j.Status, j.Reason, j.Tests)
+	}
+}
+
 func TestGoldensInSubfoldersAreCompared(t *testing.T) {
 	for out, want := range map[string]string{"right": report.StatusPass, "wrong": report.StatusFail} {
 		r, err := runWith(t, nil, map[string]string{

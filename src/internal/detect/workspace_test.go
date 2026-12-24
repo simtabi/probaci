@@ -62,7 +62,7 @@ func TestAWorkspaceMemberUsesTheManagerOfItsWorkspace(t *testing.T) {
 		"bun": {map[string]string{"package.json": `{"workspaces":{"packages":["./packages/*/"]}}`, "bun.lock": ""},
 			"bun install --frozen-lockfile", "bun run lint", "bunx prettier"},
 		"npm": {map[string]string{"package.json": `{"workspaces":["packages/*"]}`, "package-lock.json": "{}"},
-			"npm ci", "npm run lint", "npx --no-install prettier"},
+			"cd ../.. && npm ci", "npm run lint", "npx --no-install prettier"},
 		"named only": {map[string]string{"package.json": `{"packageManager":"pnpm@10.1.0"}`, "pnpm-workspace.yaml": "packages: [packages/*]\n"},
 			"pnpm install", "pnpm run lint", "pnpm exec prettier"},
 	} {

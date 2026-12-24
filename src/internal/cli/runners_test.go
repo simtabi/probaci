@@ -252,6 +252,10 @@ func TestAPoolIsEditedFromTheCommandLine(t *testing.T) {
 	if out, code = pbc(t, dir, "runners", "pool", "edit", "fast", "--memory", "3g"); code != 0 || !strings.Contains(kept(), "memory: 3g") || !strings.Contains(kept(), "timeout: 30m") || !strings.Contains(kept(), "limit: 2") {
 		t.Errorf("%d %s\n%s", code, out, kept())
 	}
+	// At once, so within the same second as the last one.
+	if out, code = pbc(t, dir, "runners", "pool", "edit", "fast", "--timeout", "40m"); code != 0 || !strings.Contains(kept(), "timeout: 40m") {
+		t.Errorf("%d %s\n%s", code, out, kept())
+	}
 	before := kept()
 	for _, args := range [][]string{{"fast"}, {"fast", "--memory", "3g"}, {"other", "--cpus", "1"}, {"fast", "--backend", "host"}, {"fast", "--on", "elsewhere"}, {"fast", "--labels", "ubuntu-latest"}} {
 		if out, code := pbc(t, dir, append([]string{"runners", "pool", "edit"}, args...)...); code != 2 {

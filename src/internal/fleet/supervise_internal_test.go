@@ -54,23 +54,24 @@ esac
 
 // world is a fake GitHub with one repository, and the fake runtime.
 type world struct {
-	t       *testing.T
-	dir     string
-	url     string
-	token   string
-	secret  string
-	mu      sync.Mutex
-	public  bool
-	down    bool
-	taken   bool       // a job arrives after the list of runners was read
-	waiting [][]string // the labels of each queued job
-	runners map[int64]*Runner
-	next    int64
-	now     time.Time
-	events  []Event
-	gone    bool // the run was deleted after the list of runs was read
-	limit   int  // requests an hour; 0 is a server without a limit
-	looked  int  // how often the waiting jobs were read
+	t        *testing.T
+	dir      string
+	url      string
+	token    string
+	secret   string
+	mu       sync.Mutex
+	public   bool
+	down     bool
+	taken    bool       // a job arrives after the list of runners was read
+	waiting  [][]string // the labels of each queued job
+	runners  map[int64]*Runner
+	next     int64
+	now      time.Time
+	events   []Event
+	gone     bool // the run was deleted after the list of runs was read
+	limit    int  // requests an hour; 0 is a server without a limit
+	unlisted bool // the list of runners is empty for a moment
+	looked   int  // how often the waiting jobs were read
 }
 
 func newWorld(t *testing.T, pool string) *world {
@@ -127,6 +128,9 @@ func newWorld(t *testing.T, pool string) *world {
 		reply("GET"+base+"/actions/runners", func(*http.Request) (int, any) {
 			list := []any{}
 			for _, r := range w.runners {
+				if w.unlisted {
+					break
+				}
 				list = append(list, map[string]any{"id": r.ID, "name": r.Name, "status": r.Status, "busy": r.Busy})
 			}
 			return 200, map[string]any{"total_count": len(list), "runners": list}

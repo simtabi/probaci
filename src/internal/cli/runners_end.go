@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -144,6 +145,9 @@ func endRunner(g *globals, c *cobra.Command, name string, now, dry bool) error {
 	state := "asked" // of the supervisor
 	if st.Running() {
 		if !slices.ContainsFunc(st.Runners, func(r fleet.Seen) bool { return r.Name == name }) {
+			if st.Only != "" && !strings.HasPrefix(name, "probaci-"+st.Only+"-") {
+				return exitcode.New(exitcode.Usage, "probaci runners up serves only the pool %s now; end it, or start it without --pool, to remove %s", st.Only, name)
+			}
 			return exitcode.New(exitcode.Usage, "%s is not running here; probaci runners status shows those that are", name)
 		}
 		if !dry {

@@ -306,8 +306,10 @@ func CheckPush(root string, refs io.Reader) error {
 			return fmt.Errorf("%s is %.12s but %.12s is checked out, and only the checked-out commit is tested; check it out and push again", f[0], commit, head)
 		}
 	}
-	if pushed && gitx.Dirty(root) {
-		return errors.New("there are uncommitted changes, so the tests would not run on what is pushed; commit or stash them and push again")
+	if pushed {
+		if err := gitx.Clean(root); err != nil {
+			return fmt.Errorf("the tests would not run on what is pushed: %w; commit or stash what is not committed and push again", err)
+		}
 	}
 	return nil
 }

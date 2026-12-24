@@ -49,7 +49,11 @@ func (c Connection) Place() string { return c.Repo + c.Org }
 
 // where is the place and its server, as a runner started for it remembers them.
 func (c Connection) where() string {
-	return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(c.API, "/") + " " + c.Place()))
+	api := strings.TrimSuffix(strings.ToLower(c.API), "/")
+	if api == "https://api.github.com" {
+		api = "" // the address that is used when none is set
+	}
+	return strings.ToLower(strings.TrimSpace(api + " " + c.Place()))
 }
 
 // Pool is a number of equal runners for one connection.
@@ -166,8 +170,12 @@ func (s *Setup) apply(change func(*Setup) error) error {
 		err = s.check()
 	}
 	for _, p := range s.Pools {
-		if err == nil && !slices.ContainsFunc(before, func(b Pool) bool { return reflect.DeepEqual(b, p) }) {
-			err = p.fits(memory()) // a pool that is there already goes on working
+		var was Pool // as it is, or none
+		if i := slices.IndexFunc(before, func(b Pool) bool { return b.Name == p.Name && b.Backend == p.Backend }); i >= 0 {
+			was = before[i]
+		}
+		if err == nil {
+			err = p.fits(memory(), was)
 		}
 	}
 	if err != nil {
@@ -177,16 +185,23 @@ func (s *Setup) apply(change func(*Setup) error) error {
 }
 
 // fits says why this computer cannot hold a pool, given its memory in gigabytes, or 0
-// where that is not known.
-func (p Pool) fits(gigabytes int) error {
-	each, _ := strconv.Atoi(strings.TrimSuffix(p.Memory, "g")) // checked before
-	if gigabytes > 0 && each*p.Max > gigabytes {
+// where that is not known. A pool that already asked for as much goes on working, so
+// that it can still be paused or made smaller.
+func (p Pool) fits(gigabytes int, was Pool) error {
+	if all := p.memory(); gigabytes > 0 && all > gigabytes && all > was.memory() {
 		return fmt.Errorf("%s: %d runners with %s each do not fit in the %dg of this computer", p.Name, p.Max, p.Memory, gigabytes)
 	}
-	if d, _ := time.ParseDuration(p.Timeout); p.Backend == "vm" && d > longestVM {
+	before, _ := time.ParseDuration(was.Timeout)
+	if d, _ := time.ParseDuration(p.Timeout); p.Backend == "vm" && d > longestVM && d > before {
 		return fmt.Errorf("%s: a job in a VM can take %s at most, not %s", p.Name, longestVM, p.Timeout)
 	}
 	return nil
+}
+
+// memory is what all its runners take together, in gigabytes.
+func (p Pool) memory() int {
+	each, _ := strconv.Atoi(strings.TrimSuffix(p.Memory, "g")) // checked before
+	return each * p.Max
 }
 
 // longestVM leaves a new clone an hour to wait for its job.

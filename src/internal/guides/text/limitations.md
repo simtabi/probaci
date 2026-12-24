@@ -19,6 +19,7 @@ What probaci cannot do yet, and what it would take.
 | `commitlint` does not run a configuration written in JavaScript or TypeScript, and lists the rules it does not know | running commitlint itself, which needs Node |
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | gVisor, Kata, a named AppArmor profile, `tmp_noexec`, `socket: true` and the `socket` image are covered by tests of the arguments given to the runtime. None has started a container yet | running each on a Linux host that has it |
+| The jobs that `init` writes for Maven, Gradle, .NET, Cargo, Poetry, Bundler, Mix and Dart follow the documentation of those tools. No run with the tools themselves was made | a run on a real project of each |
 | `install.ps1`, the Windows VM script and the vendor programs of `probaci vendor` were never run here; the tests use stand-ins for the programs | a Windows machine, and an account with each vendor |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |

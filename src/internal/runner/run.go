@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -704,10 +706,12 @@ func failedTests(p report.Parsed) map[string]bool {
 }
 
 func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, work, out string, n int) (int, report.Parsed, string, string) {
+	var passed []string // reports of the first attempt that hold no failure
 	if n > 1 {
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
-		if err := e.ageReports(work, j); err != nil {
+		var err error
+		if passed, err = e.ageReports(work, j); err != nil {
 			return -1, report.Parsed{}, report.StatusError, "set the first attempt's reports aside: " + err.Error()
 		}
 	}
@@ -778,6 +782,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		if i := strings.LastIndex(logText, "----- probaci: retry"); i >= 0 {
 			logText = logText[i:]
 		}
+	}
+	if err := keepPassed(filepath.Join(work, j.Dir), j, passed); err != nil {
+		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + err.Error()
 	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
@@ -983,10 +990,17 @@ func (e *engine) servicePassword() string {
 	return e.svcPass
 }
 
+// installAt is an install that the configuration runs in a folder above the job's own.
+var installAt = regexp.MustCompile(`^cd (\.\.(?:/\.\.)*) && (.+)$`)
+
 // install runs a package's dependency install once per run, with registry
 // network, holding the shared cache lock so concurrent runs do not corrupt it. When
 // it did not work, status is what the jobs that need it get.
 func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, status string) {
+	// Members of a workspace that install from its root need that once.
+	if m := installAt.FindStringSubmatch(j.Install); m != nil && filepath.IsLocal(filepath.Join(j.Dir, m[1])) {
+		j.Dir, j.Install = strings.TrimPrefix(path.Join(j.Dir, m[1]), "."), m[2]
+	}
 	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
 	e.instMu.Lock()
 	ir := e.installs[key]
@@ -1122,7 +1136,7 @@ var readiness = map[string][]string{
 	"redis":         {"redis-cli", "ping"},
 	"mongo":         {"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"},
 	"rabbitmq":      {"rabbitmq-diagnostics", "-q", "check_port_connectivity"},
-	"elasticsearch": {"curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9200/"},
+	"elasticsearch": {"sh", "-c", "curl -s -o /dev/null http://127.0.0.1:9200/ || curl -sk -o /dev/null https://127.0.0.1:9200/"}, // any answer: with security on it is a refusal,
 }
 
 func (e *engine) startServices(ctx context.Context, jobs []config.Job) {

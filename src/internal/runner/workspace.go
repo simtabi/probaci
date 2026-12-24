@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/config"
@@ -82,9 +83,33 @@ func (e *engine) markOldReports(jobs []config.Job) error {
 }
 
 // ageReports marks what the first attempt of j reported in work, so that a retry is
-// judged by its own reports.
-func (e *engine) ageReports(work string, j config.Job) error {
-	return e.age(work, report.ExpandReports(filepath.Join(work, j.Dir), []string{j.JUnit, j.SARIF}))
+// judged by its own reports. It returns those without a failure, for keepPassed.
+func (e *engine) ageReports(work string, j config.Job) ([]string, error) {
+	dir := filepath.Join(work, j.Dir)
+	var passed []string
+	for _, p := range report.ExpandReports(dir, []string{j.JUnit}) {
+		if r := report.Parse("", report.ParseInput{JUnit: []string{p}}, false); written(p) && len(r.Unread)+len(failedTests(r)) == 0 {
+			passed = append(passed, p)
+		}
+	}
+	return passed, e.age(work, report.ExpandReports(dir, []string{j.JUnit, j.SARIF}))
+}
+
+// keepPassed lets reports of the first attempt count again when the retry wrote others
+// but not these: a build tool does not repeat the part that had passed.
+func keepPassed(dir string, j config.Job, passed []string) error {
+	if len(passed) == 0 || !slices.ContainsFunc(report.ExpandReports(dir, []string{j.JUnit}), written) {
+		return nil
+	}
+	now := time.Now()
+	for _, p := range passed {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().Equal(beforeRun) {
+			if err := os.Chtimes(p, now, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // age gives files in work the time that means no job of this run wrote them.

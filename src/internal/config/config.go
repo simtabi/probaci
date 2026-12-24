@@ -83,16 +83,16 @@ func (c *Config) AIDeclared() bool {
 
 // Runner sets the isolation defaults for every job.
 type Runner struct {
-	Isolation string   `yaml:"isolation,omitempty" json:"isolation,omitempty"` // container | host | vm
-	Runtime   string   `yaml:"runtime,omitempty" json:"runtime,omitempty"`     // auto | docker | podman | nerdctl
-	CPUs      string   `yaml:"cpus,omitempty" json:"cpus,omitempty"`
-	Memory    string   `yaml:"memory,omitempty" json:"memory,omitempty"`
-	Timeout   string   `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Registry  []string `yaml:"registry_allowlist,omitempty" json:"registry_allowlist"`
-	Parallel  int      `yaml:"parallel,omitempty" json:"parallel,omitempty"`
-	Platform  string   `yaml:"platform,omitempty" json:"platform,omitempty"`
-	Workspace string   `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared | checkout
-	PIDs      int      `yaml:"pids,omitempty" json:"pids,omitempty"`           // processes per container
+	Isolation string `yaml:"isolation,omitempty" json:"isolation,omitempty"` // container | host | vm
+	Runtime   string `yaml:"runtime,omitempty" json:"runtime,omitempty"`     // auto | docker | podman | nerdctl
+	CPUs      string `yaml:"cpus,omitempty" json:"cpus,omitempty"`
+	Memory    string `yaml:"memory,omitempty" json:"memory,omitempty"`
+	Timeout   string `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Registry  Hosts  `yaml:"registry_allowlist,omitempty" json:"registry_allowlist"`
+	Parallel  int    `yaml:"parallel,omitempty" json:"parallel,omitempty"`
+	Platform  string `yaml:"platform,omitempty" json:"platform,omitempty"`
+	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"` // isolated | shared | checkout
+	PIDs      int    `yaml:"pids,omitempty" json:"pids,omitempty"`           // processes per container
 	// Mirror is a registry, with an optional path, that Docker Hub's images come from.
 	Mirror string `yaml:"registry_mirror,omitempty" json:"registry_mirror,omitempty"`
 	// Unpinned is what happens to an image without a digest: warn | refuse.
@@ -269,8 +269,13 @@ func Parse(raw []byte, name string) (*Config, error) {
 		return nil, exitcode.New(exitcode.ConfigError, "%s: %v", name, err)
 	}
 	rest := yaml.NewDecoder(bytes.NewReader(raw))
-	var first, second yaml.Node
-	if rest.Decode(&first) == nil && !errors.Is(rest.Decode(&second), io.EOF) {
+	for n := 0; ; n++ {
+		var one yaml.Node
+		if err := rest.Decode(&one); errors.Is(err, io.EOF) {
+			break
+		} else if n == 0 || err == nil && len(one.Content) == 1 && one.Content[0].Tag == "!!null" {
+			continue // the configuration, or nothing
+		}
 		return nil, exitcode.New(exitcode.ConfigError, "%s: there is a second document after ---, which nothing would read; keep one", name)
 	}
 	if err := ValidateDoc(toJSONCompatible(doc)); err != nil {
@@ -676,9 +681,15 @@ func (c *Config) JobTimeout(j Job) time.Duration {
 	return d
 }
 
+// Hosts is a list that says something when it is empty, and nothing when it is absent.
+type Hosts []string
+
+// IsZero keeps an empty list in the YAML that is written.
+func (h Hosts) IsZero() bool { return h == nil }
+
 // JobPlatform is the platform a job's container runs as, "" for this machine's own.
 func (c *Config) JobPlatform(j Job) string {
-	if j.Platform == "" && j.VM == "" && j.Builtin == "" {
+	if j.Platform == "" && j.VM == "" && j.Builtin == "" && c.Image(j) != ToolsImage { // that one is built for this machine only
 		return c.Runner.Platform
 	}
 	return j.Platform

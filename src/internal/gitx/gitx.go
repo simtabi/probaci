@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,12 +22,19 @@ import (
 var honest = []string{"-c", "core.fsmonitor=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true"}
 
 // Run executes git in dir and returns trimmed stdout.
-func Run(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func Run(dir string, args ...string) (string, error) { return run(dir, "", nil, args...) }
+
+func run(dir, stdin string, env []string, args ...string) (string, error) {
+	limit := 30 * time.Second
+	if env != nil {
+		limit = 10 * time.Minute // git reads every file
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", dir}, honest...), args...)...)
 	// git replace can stand another commit in for a base commit and so hide a diff.
-	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = append(append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1"), env...)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -42,6 +51,30 @@ func Run(dir string, args ...string) (string, error) {
 func IsRepo(dir string) bool {
 	out, err := Run(dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
+}
+
+// Broken says why git does not take dir for part of a work tree although there is a
+// .git in it or above it, or returns nil: such a project is not one without git.
+func Broken(dir string) error {
+	out, err := Run(dir, "rev-parse", "--is-inside-work-tree")
+	if err == nil && out == "true" {
+		return nil
+	}
+	if err == nil {
+		err = errors.New("git says the folder is outside the work tree; look at core.worktree in the repository's configuration and at GIT_WORK_TREE")
+	}
+	at, absErr := filepath.Abs(dir)
+	for absErr == nil {
+		if _, statErr := os.Lstat(filepath.Join(at, ".git")); statErr == nil {
+			return err
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			break
+		}
+		at = up
+	}
+	return nil
 }
 
 // Toplevel is the work tree root (per worktree).
@@ -65,18 +98,16 @@ func Branch(dir string) string {
 	return out
 }
 
-// Dirty reports uncommitted changes (tracked or untracked), ignoring probaci's
-// own run state, which is not part of the project. Edits hidden from git status
-// count, and so does a git status that fails: only a proven clean tree is clean.
-func Dirty(dir string) bool {
+// Dirty reports uncommitted changes. Only a tree proven clean is not dirty.
+func Dirty(dir string) bool { return Clean(dir) != nil }
+
+// Clean says what keeps the work tree from being what HEAD holds, tracked or untracked,
+// or returns nil. probaci's own run state is not part of the project and does not count;
+// edits hidden from git status do, and so does a git that fails.
+func Clean(dir string) error {
 	out, err := Run(dir, "status", "--porcelain", "--untracked-files=all", "-z")
 	if err != nil {
-		return true
-	}
-	// status prints paths from the top of the repository, whatever dir is.
-	prefix, err := Run(dir, "rev-parse", "--show-prefix")
-	if err != nil {
-		return true
+		return err
 	}
 	entries := nulList(out)
 	for i := 0; i < len(entries); i++ {
@@ -87,59 +118,94 @@ func Dirty(dir string) bool {
 		if l[0] == 'R' || l[0] == 'C' {
 			i++ // the next entry is the name it came from
 		}
-		p := strings.TrimPrefix(l[3:], prefix)
-		if strings.HasPrefix(p, ".probaci/runs/") || strings.HasPrefix(p, ".probaci/passing/") || strings.HasPrefix(p, ".probaci/locks/") || p == ".probaci/last" || p == ".probaci/hook-state" {
-			continue
+		if !runState.MatchString(l[3:]) {
+			return errors.New("there are uncommitted changes")
 		}
-		return true
 	}
 	hidden, err := Hidden(dir)
-	return err != nil || len(hidden) > 0
+	if err != nil {
+		return err
+	}
+	if len(hidden) > 0 {
+		return fmt.Errorf("%s (%d in all) is not what the commit holds, and %s", hidden[0], len(hidden), HiddenHelp)
+	}
+	return nil
 }
 
-// Hidden lists tracked files whose edits git status and git diff do not report,
-// because the index marks them assume-unchanged or skip-worktree, or because a filter
-// of the project's own git configuration rewrites them before git compares. A run
-// copies what is on disk, so such an edit would be tested without being in any commit.
-// A sparse checkout sets skip-worktree on the files it leaves out; those are absent
-// by design and not listed.
+// runState matches what probaci writes in a project, which may be a subfolder.
+var runState = regexp.MustCompile(`(?:^|/)\.probaci/(?:runs/|passing/|locks/|last$|hook-state$)`)
+
+// HiddenHelp says why git does not show an edit that Hidden lists, and the way out.
+const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or a filter of this repository's own configuration rewrites it (git config --local --get-regexp ^filter). If you need that filter, for git-crypt or nbstripout for example, set it with git config --global, where the project cannot change it"
+
+// Hidden lists tracked files whose content differs from the index although git diff
+// does not say so, and those the index marks so that it would not. A filter of the
+// project's own configuration, or file times recorded while one was set, can hide an
+// edit too. A run copies what is on disk, so such an edit would be tested without being
+// in any commit. A sparse checkout marks the files it leaves out, which are not listed.
+//
+// git therefore compares again, with an index that holds no marks and no file times,
+// which makes it read every file, and without the project's filters.
 func Hidden(dir string) ([]string, error) {
-	out, err := Run(dir, "ls-files", "-v", "-z")
-	if err != nil {
-		return nil, err
-	}
-	sparse, _ := Run(dir, "config", "--bool", "core.sparseCheckout")
-	var hidden []string
-	for _, l := range nulList(out) {
-		if len(l) < 3 {
-			continue
-		}
-		tag, f := l[0], l[2:]
-		assumed := tag >= 'a' && tag <= 'z'
-		if !assumed && tag != 'S' {
-			continue
-		}
-		if (tag == 'S' || tag == 's') && sparse == "true" {
-			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f))); os.IsNotExist(err) {
-				continue
-			}
-		}
-		hidden = append(hidden, f)
-	}
 	filters, err := projectFilters(dir)
 	if err != nil {
 		return nil, err
 	}
+	entries, err := Run(dir, "ls-files", "--stage", "--full-name", "-z")
+	if err != nil || entries == "" {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "probaci-index-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	fresh := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index"), "PROBACI_EMPTY=", "PROBACI_FALSE=false"}
+	if _, err := run(dir, entries, fresh, "update-index", "-z", "--index-info"); err != nil {
+		return nil, err
+	}
+	var args []string
 	for _, name := range filters {
-		out, err := Run(dir, "ls-files", "-z", "--", ":(attr:filter="+name+")")
-		if err != nil {
-			return nil, err
+		// Not -c, which would take a name with = in it for something else.
+		args = append(args, "--config-env=filter."+name+".clean=PROBACI_EMPTY", "--config-env=filter."+name+".process=PROBACI_EMPTY", "--config-env=filter."+name+".required=PROBACI_FALSE")
+	}
+	list := []string{"diff", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z"}
+	differs, err := run(dir, "", fresh, append(args, list...)...)
+	if err != nil {
+		return nil, err
+	}
+	// Asked second, so that an edit made in between is not taken for a hidden one.
+	shown, err := Run(dir, list...)
+	if err != nil {
+		return nil, err
+	}
+	tags, err := Run(dir, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	skipped := map[string]bool{} // skip-worktree, as a sparse checkout sets it
+	var hidden []string
+	for _, l := range nulList(tags) {
+		if len(l) < 3 {
+			continue
 		}
-		for _, f := range nulList(out) {
-			if !slices.Contains(hidden, f) {
-				hidden = append(hidden, f)
-			}
+		tag, f := l[0], l[2:]
+		skipped[f] = tag == 'S' || tag == 's'
+		if skipped[f] || tag >= 'a' && tag <= 'z' {
+			hidden = append(hidden, f) // marked, so the next edit is hidden too
 		}
+	}
+	known := nulList(shown)
+	for _, f := range nulList(differs) {
+		if !slices.Contains(known, f) && !slices.Contains(hidden, f) {
+			hidden = append(hidden, f)
+		}
+	}
+	if sparse, _ := Run(dir, "config", "--bool", "core.sparseCheckout"); sparse == "true" {
+		hidden = slices.DeleteFunc(hidden, func(f string) bool {
+			_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f)))
+			return skipped[f] && os.IsNotExist(err)
+		})
 	}
 	return hidden, nil
 }

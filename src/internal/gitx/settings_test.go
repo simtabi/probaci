@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,12 @@ func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 			testutil.Git(t, repo, "config", "filter.f.clean", "git show HEAD:%f")
 			testutil.Write(t, repo, map[string]string{"a.go": "package b\n"})
 			testutil.Git(t, repo, "add", "a.go")
+		},
+		"clean filter used once": func(t *testing.T, repo, file string) {
+			testutil.Write(t, repo, map[string]string{".git/info/attributes": "a.go filter=f\n", "a.go": "package b\n"})
+			time.Sleep(1100 * time.Millisecond) // or git reads the file again, as one just written
+			testutil.Git(t, repo, "-c", "filter.f.clean=git show HEAD:%f", "add", "a.go")
+			testutil.Write(t, repo, map[string]string{".git/info/attributes": ""})
 		},
 		"file monitor": func(t *testing.T, repo, file string) {
 			testutil.Write(t, repo, map[string]string{".git/monitor": "#!/bin/sh\nprintf 'now\\0'\n"})
@@ -65,6 +72,16 @@ func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 func TestAFilterThatIsNotTheProjectsIsNoHiddenEdit(t *testing.T) {
 	testutil.Isolate(t)
 	repo := testutil.Repo(t, map[string]string{"a.bin": "x\n", ".gitattributes": "*.bin filter=lfs\n"})
+	bin := t.TempDir()
+	testutil.Write(t, bin, map[string]string{"git-lfs": "#!/bin/sh\ncat\n"})
+	if err := os.Chmod(filepath.Join(bin, "git-lfs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const same = "git show HEAD:%f"
+	testutil.Write(t, repo, map[string]string{"a.bin": "y\n"})
+	time.Sleep(1100 * time.Millisecond)
+	testutil.Git(t, repo, "-c", "filter.lfs.clean="+same, "add", "a.bin")
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	for _, c := range []struct {
@@ -72,9 +89,10 @@ func TestAFilterThatIsNotTheProjectsIsNoHiddenEdit(t *testing.T) {
 		clean string
 		want  []string
 	}{
-		{[]string{"--global"}, "cat", nil},
-		{[]string{"--local"}, "git-lfs clean -- %f", nil},
-		{[]string{"--local"}, "cat", []string{"a.bin"}},
+		{[]string{"--global"}, same, nil},
+		{[]string{"--local"}, same, []string{"a.bin"}},
+		{[]string{"--local"}, "git-lfs clean -- %f", []string{"a.bin"}}, // it says what the file is
+
 	} {
 		cmd := exec.Command("git", append(append([]string{"-C", repo, "config"}, c.where...), "filter.lfs.clean", c.clean)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -82,6 +100,37 @@ func TestAFilterThatIsNotTheProjectsIsNoHiddenEdit(t *testing.T) {
 		}
 		if got, err := gitx.Hidden(repo); err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%v %s: %q %v, want %q", c.where, c.clean, got, err, c.want)
+		}
+	}
+}
+
+// A filter that changes nothing hides nothing, and one that does is named.
+func TestAnUneditedFileUnderAFilterIsClean(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a.ipynb": "x\n", "b.go": "package b\n", ".gitattributes": "*.ipynb filter=nb=strip\n"})
+	testutil.Git(t, repo, "config", "filter.nb=strip.clean", "sed s/y/x/")
+	if err := gitx.Clean(repo); err != nil {
+		t.Errorf("nothing was edited: %v", err)
+	}
+	testutil.Write(t, repo, map[string]string{"a.ipynb": "y\n"})
+	if err := gitx.Clean(repo); err == nil || !strings.Contains(err.Error(), "a.ipynb") || !strings.Contains(err.Error(), "--global") {
+		t.Errorf("the edit the filter takes out: %v", err)
+	}
+}
+
+func TestARepositoryThatPointsElsewhereIsBroken(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a/b.go": "package b\n"})
+	if err := gitx.Broken(filepath.Join(repo, "a")); err != nil {
+		t.Errorf("a good one: %v", err)
+	}
+	if err := gitx.Broken(t.TempDir()); err != nil {
+		t.Errorf("none at all: %v", err)
+	}
+	testutil.Git(t, repo, "config", "core.worktree", t.TempDir())
+	for _, dir := range []string{repo, filepath.Join(repo, "a")} {
+		if err := gitx.Broken(dir); err == nil {
+			t.Errorf("%s passes for a project without git", dir)
 		}
 	}
 }

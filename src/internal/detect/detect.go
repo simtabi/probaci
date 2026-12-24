@@ -164,6 +164,29 @@ func (t Tree) Glob(dir, pattern string) []string {
 	return out
 }
 
+// below lists the files under dir, at any depth, whose name matches pattern. Folders that
+// hold no source of the project are passed over.
+func (t Tree) below(dir, pattern string) []string {
+	var out []string
+	_ = filepath.WalkDir(t.abs(dir), func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case d.IsDir():
+			if defaultSkip[d.Name()] && p != t.abs(dir) {
+				return fs.SkipDir
+			}
+		default:
+			if ok, _ := path.Match(pattern, d.Name()); ok {
+				rel, _ := filepath.Rel(t.Root, p)
+				out = append(out, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return out
+}
+
 // Detector recognises one ecosystem in one directory.
 type Detector interface {
 	Name() string

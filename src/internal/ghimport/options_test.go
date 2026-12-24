@@ -28,9 +28,9 @@ func importText(t *testing.T, text string) *Result {
 func TestAJobRunsInTheFolderItsWorkflowNames(t *testing.T) {
 	for dir, want := range map[string]string{
 		"src": "src", "${{ env.APP }}/web": "app/web",
-		"/tmp": "-outside the project", "../x": "-outside the project", "${{ inputs.dir }}": "-known only on GitHub",
+		"/tmp": "-outside the project", "../x": "-outside the project", "${{ inputs.dir }}": "-known only on GitHub", "${{ env.VAR }}": "-known only on GitHub",
 	} {
-		res := importText(t, "on: push\nenv: {APP: app}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    defaults: {run: {working-directory: '"+dir+"'}}\n    steps: [{run: make}]\n  b:\n    runs-on: ubuntu-latest\n    steps: [{run: make}]\n")
+		res := importText(t, "on: push\nenv: {APP: app, VAR: \"${{ vars.X }}\"}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    defaults: {run: {working-directory: '"+dir+"'}}\n    steps: [{run: make}]\n  b:\n    runs-on: ubuntu-latest\n    steps: [{run: make}]\n")
 		jobNamed(t, res, "gha:ci:b")
 		if why, out := strings.CutPrefix(want, "-"); out {
 			if len(res.Jobs) != 1 || !strings.Contains(reasons(res), why) {
@@ -81,5 +81,26 @@ func TestAnImageProbaciCannotKnowIsListed(t *testing.T) {
 	}
 	if strings.Contains(reasons(res), "service db") {
 		t.Error(reasons(res))
+	}
+}
+
+// GitHub runs an action in the root, whatever folder the job's own commands run in.
+func TestALintActionRunsInTheRoot(t *testing.T) {
+	for step, want := range map[string]string{
+		"{uses: hadolint/hadolint-action@v3, with: {dockerfile: docker/Dockerfile}}": "(cd ../.. && hadolint docker/Dockerfile)",
+		"{uses: golangci/golangci-lint-action@v9}":                                   "(cd ../.. && golangci-lint run)",
+		"{uses: golangci/golangci-lint-action@v9, with: {working-directory: tools}}": "(cd ../../tools && golangci-lint run)",
+	} {
+		res := importText(t, "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    defaults: {run: {working-directory: src/app}}\n    steps: ["+step+"]\n")
+		if j := jobNamed(t, res, "gha:ci:a"); j.Dir != "src/app" || !strings.Contains(strings.ReplaceAll(j.Run, "'", ""), want) {
+			t.Errorf("%s: %s in %s", step, j.Run, j.Dir)
+		}
+	}
+}
+
+func TestASecondVersionOfALanguageIsListed(t *testing.T) {
+	res := importText(t, "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - {uses: actions/setup-python@v6, with: {python-version: '3.11'}}\n      - {uses: actions/setup-python@v6, with: {python-version: '3.13'}}\n      - {run: tox}\n")
+	if j := jobNamed(t, res, "gha:ci:a"); j.Image != "python:3.11-slim" || !strings.Contains(reasons(res), "make two jobs") {
+		t.Errorf("%s\n%s", j.Image, reasons(res))
 	}
 }

@@ -67,7 +67,8 @@ type form struct {
 var (
 	php     = regexp.MustCompile(`\.php$`)
 	ruby    = regexp.MustCompile(`\.rb$`)
-	calls   = regexp.MustCompile(`\.(?:[cm]?[jt]sx?|rb)$`)
+	calls   = regexp.MustCompile(`\.(?:[cm]?[jt]sx?|rb|swift)$`)
+	scripts = regexp.MustCompile(`\.[cm]?[jt]sx?$`)
 	csharp  = regexp.MustCompile(`\.cs$`)
 	anyFile = regexp.MustCompile(``)
 )
@@ -76,14 +77,16 @@ var (
 const starts = `(?:^|[;{]|=>|\bdo\b|\bthen\b)\s*`
 
 // Pest puts these at the end of a test: on the line of the test, after its closing
-// brace, or on a line of their own. A query's offset is a number or a variable.
-const pest = `^\s*(?:(?:it|test|describe|arch)\(.*|\}.*)?->`
+// brace or bracket, or on a line of their own. A query's offset is a number or is called one.
+const pest = `^\s*(?:(?:it|test|describe|arch)\(.*|[}\])].*)?->`
 
 var skipForms = []form{
-	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*->skip\(\s*[0-9$]`)},
-	{j("skip", ": true"), anyFile, regexp.MustCompile(`(?:^|[^A-Za-z0-9_.$])skip: true`), regexp.MustCompile(`\buse[A-Z]\w*\(`)}, // a React hook's option
+	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*->skip\(\s*(?:[0-9]|\$(?:\w+->)*\w*(?i:offset|page|start)\w*\s*[*)])`)},
+	{j("skip", ": true"), anyFile, regexp.MustCompile(`(?:^|[^A-Za-z0-9_.$])skip: true`), regexp.MustCompile(`\buse[A-Z]\w*\([^()]*(?:\([^()]*\)[^()]*)*skip: true`)}, // a React hook's own option
+	{j("skip", ": '"), scripts, regexp.MustCompile(`^\s*(?:it|test|describe|suite)\(.*[{,]\s*skip:\s*['"\x60]`), nil},                                                 // node:test takes the reason
 	{j("pending", "("), calls, regexp.MustCompile(starts + `pending\(`), nil},
-	{j("skip", " '"), ruby, regexp.MustCompile(starts + `(?:skip|pending|xit|xspecify|xdescribe|xcontext|xexample)(?:\s+['"]|\s*$)`), nil},
+	{j("skip", " '"), ruby, regexp.MustCompile(starts + `(?:skip|pending|xit|xspecify|xdescribe|xcontext|xexample)(?:\s*\(?\s*['"]|\s+(?:if|unless)\b|\s*$)`), nil},
+	{j("skip", ": '"), ruby, regexp.MustCompile(`^\s*(?:it|specify|describe|context|example)\b.*,\s*(?:skip|pending):\s*['"]`), nil},
 	{j("[Fact(", "Skip"), csharp, regexp.MustCompile(`\[(?:Fact|Theory)\(.*\bSkip\s*=`), nil},
 }
 

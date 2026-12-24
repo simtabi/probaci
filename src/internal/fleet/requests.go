@@ -123,8 +123,11 @@ func (s *Supervisor) End(ctx context.Context, name string, now bool) (left bool,
 		s.wanted = atOnce
 	}
 	alive, err := s.step(ctx, false)
-	if err == nil && !s.Dry {
-		alive, err = s.step(ctx, false) // what the first look stopped is removed by the second
+	for look := 1; err == nil && !s.Dry && len(alive) > 0 && look <= missingIdle; look++ {
+		alive, err = s.step(ctx, false) // what one look stopped is removed by the next
+	}
+	if err == nil && s.unseen != nil {
+		err = exitcode.New(exitcode.Environment, "%s was not looked after: %v", name, s.unseen)
 	}
 	return len(alive) > 0, err
 }

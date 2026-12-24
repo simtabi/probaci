@@ -105,3 +105,18 @@ func TestOldHooksAreNamed(t *testing.T) {
 		t.Errorf("got %v", old)
 	}
 }
+
+func TestARunInASubfolderIsNoChange(t *testing.T) {
+	testutil.Isolate(t)
+	dir := testutil.Repo(t, map[string]string{"app/a.go": "package a\n"})
+	testutil.Write(t, dir, map[string]string{"app/.probaci/last": "x", "app/.probaci/runs/x/record.json": "{}"})
+	head := testutil.Git(t, dir, "rev-parse", "HEAD")
+	refs := "refs/heads/main " + head + " refs/heads/main " + strings.Repeat("0", 40) + "\n"
+	if err := hooks.CheckPush(dir, strings.NewReader(refs)); err != nil {
+		t.Error(err)
+	}
+	testutil.Write(t, dir, map[string]string{"app/b.go": "package a\n"})
+	if err := hooks.CheckPush(dir, strings.NewReader(refs)); err == nil {
+		t.Error("a new file is no change")
+	}
+}

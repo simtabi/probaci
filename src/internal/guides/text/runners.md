@@ -58,8 +58,8 @@ probaci runners up
 - **For an organisation**, `up` looks at every private repository that is not archived. The organisation's default runner group has to serve them; for one it does not serve, a runner would start and find no job.
 - **`up --once`** starts one runner, waits until it has done a job, and ends. It exits 4 when the runner fails.
 - **Ctrl-C** removes idle runners and waits for running jobs. A second Ctrl-C leaves those running, and the next `up` finds them.
-- **A job that takes longer than `--timeout`** is stopped, also when its pool was removed meanwhile. The time starts again when `up` does.
-- **A runner that GitHub no longer lists** is stopped once it was missing in 2 looks, or in 6 when it had a job, so one incomplete answer ends no job.
+- **A job that takes longer than `--timeout`** is stopped. The limit is the one the pool had when the runner started, also when the pool was changed or removed meanwhile. The time starts again when `up` does.
+- **A runner that GitHub no longer lists** is stopped once it was missing in 2 looks, or in 6 when it had a job, so one incomplete answer ends no job. GitHub is also asked for that one runner first, and one that has a job stays.
 - **When the container runtime is off**, pools of VMs go on. `up` says so once and starts containers again when it answers.
 - **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes. A runner that ends without having had a job counts as a failure.
 - **`PROBACI_RUNTIME`** chooses the container runtime here too, before your settings.

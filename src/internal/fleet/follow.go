@@ -189,6 +189,9 @@ func Show(ctx context.Context, bin, name string) (Shown, error) {
 			}
 		}
 	}
+	if !seen && r.Ended == "" && last.Running() && last.Only != "" && last.Only != r.Pool {
+		r.Stage = "unknown" // that probaci runners up looks after another pool only
+	}
 	log, err := Log(ctx, bin, name)
 	if err != nil && !seen && len(r.Events) == 0 {
 		return r, exitcode.New(exitcode.Usage, "nothing is known of %s", name)

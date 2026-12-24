@@ -51,7 +51,7 @@ func spaceCheck(free uint64) doctor.Check {
 }
 
 // upstreamChecks reads the clock and the version of the runner off GitHub's answer.
-func upstreamChecks(u fleet.Upstream, err error, now time.Time) []doctor.Check {
+func upstreamChecks(u fleet.Upstream, err error, now time.Time, ours bool) []doctor.Check {
 	const again = "probaci runners pins --check"
 	if err != nil {
 		return []doctor.Check{{Name: "runner version", Status: "warn", Detail: err.Error(), Fix: again + " asks again"}}
@@ -64,6 +64,10 @@ func upstreamChecks(u fleet.Upstream, err error, now time.Time) []doctor.Check {
 		}
 	}
 	version := doctor.Check{Name: "runner version", Status: "ok", Detail: "the newest"}
+	if !ours {
+		version.Detail = "not checked: every pool names an image of its own"
+		return []doctor.Check{clock, version}
+	}
 	if !u.Deadline.IsZero() {
 		version.Detail = fmt.Sprintf("%s is newer; GitHub gives this one jobs until %s", u.Latest, u.Deadline.Format(time.DateOnly))
 		switch left := u.Deadline.Sub(now); {
@@ -118,7 +122,8 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			}
 		}
 		u, err := fleet.Newest(ctx)
-		out = append(out, upstreamChecks(u, err, time.Now())...)
+		ours := slices.ContainsFunc(setup.Pools, func(p fleet.Pool) bool { return p.Image == "" })
+		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {
 		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME")

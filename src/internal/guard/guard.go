@@ -164,6 +164,9 @@ func Check(in Input) (*Result, error) {
 	res := &Result{Base: in.Base}
 	if res.Base == "" {
 		b := ResolveBase(in.Root, in.Config)
+		if err := gitx.Broken(in.Root); err != nil {
+			return nil, err
+		}
 		if b.Commit == "" {
 			res.NotChecked = b.Missing
 			return res, nil
@@ -204,7 +207,7 @@ func Check(in Input) (*Result, error) {
 		return nil, err
 	}
 	for _, f := range hidden {
-		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to hide edits to this file, so no diff shows them: by a mark in the index (undo it with git update-index --no-assume-unchanged --no-skip-worktree) or by a filter in this repository's own git configuration (git config --local --get-regexp ^filter)"})
+		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "it is not what the index holds, and " + gitx.HiddenHelp})
 	}
 	for _, f := range files {
 		st := status[f]
@@ -671,9 +674,14 @@ var testNameRe = regexp.MustCompile(`(^|/)(test_[^/]+\.py|[^/]+_test\.(go|py|exs
 // IsTestFile reports whether a path is test code by name or location.
 func IsTestFile(f string) bool { return testNameRe.MatchString(f) }
 
+var fixture = regexp.MustCompile(`(?:^|/)(?:testdata|fixtures|__fixtures__)/`)
+
 // isToolConfig reports whether f is the configuration of a tool the guardrails know
 // by its file name, in whatever folder it is: one in a test folder has limits too.
 func isToolConfig(f string) bool {
+	if fixture.MatchString(f) {
+		return false // what a test reads; no tool runs with it
+	}
 	for _, g := range config.DefaultProtected {
 		if !strings.Contains(g, "/") && globMatch(g, path.Base(f)) {
 			return true

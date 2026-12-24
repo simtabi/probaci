@@ -9,8 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed and tightened after the third audit
 
 - **Hidden edits.** A filter, a file monitor or loose file-time settings in the repository's own git configuration could
-  make an edited file look unchanged, so an untested commit got a green status. probaci now compares files itself, and a
-  file behind such a filter counts as a `hidden-edit`. Git LFS and filters of your global configuration are not affected.
+  make an edited file look unchanged, so an untested commit got a green status. probaci now compares files itself, and
+  an edit that such a filter hides counts as a `hidden-edit`. Git LFS and filters of your global configuration are not
+  affected. A repository that git cannot read is an error, no longer taken for a project without git.
 - **Signed approvals.** `require_signed_approvals` accepted whatever signing program the repository named. Now only your
   own git configuration says which program and keys count, and a key must be fully trusted.
 - probaci runs gosec on itself in the pre-push and full tiers, as its CI does.
@@ -21,20 +22,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     than 100 jobs are read to the end.
   - An idle VM is renewed before its day is over, instead of ending in the middle of a job. A new or changed VM pool may
     have a time limit of 22 hours at most, and a pool may not have more memory than the computer.
-  - VM pools go on while the container runtime is off. A job of a removed pool still has its time limit. A runner that ends
+  - VM pools go on while the container runtime is off. A job keeps the time limit its runner started with, also when the
+    pool is changed or removed. A runner that ends
     without a job counts as a failure, so a broken pool waits instead of starting one after another.
   - `up` no longer ends while GitHub cannot be asked and something may be left. `up --once` exits 4 when its runner fails.
-    Ctrl-C stops the download of an image. A job's very long line no longer breaks `runners events`.
+    Ctrl-C and `runners down` stop the download of an image. A job's very long line no longer breaks `runners events`.
   - New commands: `runners pool edit`, `drain`, `remove`, `down`, `show` and `pins`. `logs` and `events` take `--follow`,
     and every command that changes something takes `--dry-run`, `up` too. A page can remove one runner, after its job or
     at once, with `serve --manage-runners`.
   - `runners doctor` also looks at the free space, the clock, and how long GitHub still accepts the runner in use.
   - `PROBACI_RUNTIME` counts here too. `runners check` reads expressions around a matrix value, and warns of workflows
     called from another repository.
-- **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
 - **Guardrails and hooks.** The skip, focus and lint-disable rules know more documented forms: pytest module marks, RSpec's `skip` and `xit`, `test.concurrent`, Elixir's `@moduletag`, `# ruff: noqa`, `//lint:ignore` and others; and `.test.mjs`, `.spec.mts`, `.cy.ts`, `_test.rb` and `_test.cc` are test files. **This is stricter: a change that adds one now needs an approval.** Laravel's `->skip(10)` and `->only([...])`, a React hook's `skip` option and Python's `def fit(` are no longer taken for one. A tool's configuration in a test folder keeps its limits, an entry added to a multi-line ignore list is reported, a file name with brackets is no longer read as a pattern, and `log.showSignature` no longer breaks approvals.
 - `hooks install` works for a project in a subfolder, refuses a second project, leaves husky's hooks alone and names the lines to add, and writes nothing where sange already runs probaci. The pre-push hook says to run `probaci status post` after pushing a new commit, which GitHub does not have while the hook runs, and the status goes to the repository that `origin` pushes to.
 - The workflow from `remote workflow` also runs when a draft is marked ready, and reads files that `.gitattributes` marks as binary. **Generate it again to get both.**
+- **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
   `max_usd` stopped nothing. Such a config is now invalid (exit 3).
   - An install that takes too long ends the run with exit 6, and one that cannot reach the network with exit 4. Both gave
     exit 1. Two installs that start with the same word no longer share one log.
@@ -43,25 +45,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - PostgreSQL, RabbitMQ and Elasticsearch are asked in a way that shows they are ready, and a service may take two
     minutes. The log says when a service of your own is not checked. Its generated password is no longer on a command line.
   - Expected model outputs in subfolders are compared too. They were passed over without a word.
-  - A retry is judged by its own reports only. The end of a job no longer waits for a slow AI answer.
+  - A retry is judged by its own reports, and by the passed ones of the first try that it did not write again. The end of a job no longer waits for a slow AI answer.
   - What an eval writes to `$PROBACI_OUT` is masked, and so is a secret in a very long line, wherever it sits.
+  - `**/` in `junit:` and `sarif:` means folders of any depth. It meant exactly one.
   - The `egress` check says when it could see nothing, and fails when a paid answer could not be recorded.
   - The `node` image of the Dockerfile installs pnpm and Yarn from npm, because Node's images have no corepack.
 - **`init`** works when two languages share a folder: jobs with the same name get the language in front, such as
   `php-audit` and `node-audit`. Members of a pnpm, Yarn, Bun or npm workspace are installed and run with the workspace's
-  package manager and lock file, and a change of that file runs their jobs. The format jobs of Python, .NET and Elixir
+  package manager and lock file, and a change of that file runs their jobs. npm installs them once, from the root. The format jobs of Python, .NET and Elixir
   install the formatter first.
 - **Detection** gives projects jobs that work:
   - The modules of a Maven or Gradle build and the members of a Cargo workspace are checked once, by the root, which
-    reads their test reports and has the services they need.
-  - pip installs the extras and dependency groups that hold pytest, Ruff and the like. Tests that never mention pytest
-    run with `unittest`.
-  - A folder name with a space or an accent no longer makes a configuration that probaci refuses.
+    reads their test reports and has the services they need. Modules of a Maven profile keep their own jobs.
+  - Gradle's install downloads what every project is compiled with, and its `check` job may use the registries.
+  - pip installs the extras and dependency groups that hold pytest, Ruff and the like. Tests written for
+    `unittest`, in a project that names pytest nowhere, run with that.
+  - A folder name with a space or an accent no longer makes a configuration that probaci refuses. The hadolint and shellcheck
+    jobs of a file with a space in its name have new names.
   - Biome's linter, `.slnx` solutions and Composer's `^7.3|^8.0` are understood. `Dockerfile.dockerignore` is no
     Dockerfile.
 - **The import of workflows** says more of what it cannot do. A job whose folder is outside the project or known only on
   GitHub is left out, instead of making the whole configuration invalid. The options of the golangci-lint and hadolint
-  actions are used; other options, a second language and Flutter's missing image are listed. A workflow's service no
+  actions are used, and such an action runs in the root, as on GitHub; other options, a second language or version and
+  Flutter's missing image are listed. A workflow's service no
   longer replaces the one the project's own tests need.
 - **Settings that did nothing** are used or refused. **These can fail a configuration that passed before (exit 3):**
   - `runner.isolation: vm` with a job that names no `vm`; it ran in a container.
@@ -69,7 +75,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `status` and `remote workflow` with a broken `.probaci.yml`; they went on as if there were none.
 - A run that runs out of its tier's time ends with exit 6 (timeout). It ended with exit 5 and a list of the tests it did
   not reach, as if somebody had weakened them.
-- `runner.platform` applies to every job without its own, and an empty `registry_allowlist` allows no host. Both had no
+- `runner.platform` applies to every job without its own, except those in the tools image, which is built here, and an empty `registry_allowlist` allows no host. Both had no
   effect. `doctor` warns that a service's `port` has none.
 - `init` counts the jobs of a configuration it keeps and says that `--with` and `--workflow` changed nothing.
   `status post --if-configured` without a run exits 0. `config restore` works when your settings file is a link.
@@ -85,7 +91,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   signal.
 
 - **Installs keep to the lock file** of Cargo, Bundler, Poetry, .NET, Mix and pub projects, and fail when it does not fit
-  the manifest. This applies to configurations that `init` writes from now on.
+  the manifest. For Poetry, `poetry check --lock` also refuses other mistakes in `pyproject.toml`. Bundler does so only
+  where the lock file names Linux on both kinds of processor. This applies to configurations that `init` writes from now on.
 - **An approval committed by a bot or a coding agent under its own name** no longer counts, also when
   `guardrails.agent_identities` is empty.
 - `remote workflow` has no test step unless `remote.quick_test` is set. It had one that only printed a hint and passed.

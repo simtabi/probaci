@@ -175,6 +175,7 @@ func TestTheLogOfAVMIsFollowedToItsEnd(t *testing.T) {
 	if text := out.String(); strings.Contains(text, "\x1b") || strings.Contains(text, "ghp_a1") || strings.Contains(text, w.secret) {
 		t.Errorf("%q", text)
 	}
+	w.waiting = nil // or another clone starts, and outlives the test
 	w.step(s, false)
 	var kept heard
 	if err := FollowLog(context.Background(), "", name, &kept); err != nil || !strings.Contains(kept.String(), "hello") {

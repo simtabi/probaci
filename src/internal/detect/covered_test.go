@@ -24,15 +24,15 @@ func jobsIn(t *testing.T, files map[string]string, dir string) []string {
 }
 
 func TestTheRootOfABuildCoversItsModules(t *testing.T) {
-	parent := "<project><packaging>pom</packaging><modules><module>core</module><module>web/app</module></modules></project>"
+	parent := "<project><packaging>pom</packaging><modules><module>core</module><module>web/app</module><!-- <module>tool</module> --></modules><profiles><profile><modules><module>it</module></modules></profile></profiles></project>"
 	for name, c := range map[string]struct {
 		files        map[string]string
 		covered      string
 		run, reports string
 		other        string // a folder that is no module
 	}{
-		"maven":       {map[string]string{"pom.xml": parent, "mvnw": "", "core/pom.xml": "<project/>", "web/app/pom.xml": "<artifactId>postgresql</artifactId>", "tool/pom.xml": "<project/>"}, "web/app", "./mvnw -B verify", "**/target/surefire-reports/*.xml", "tool"},
-		"gradle":      {map[string]string{"settings.gradle.kts": "// include(\"tool\")\ninclude(\":core\", \":web:app\")\nincludeBuild(\"tool\")\n", "gradlew": "", "core/build.gradle.kts": "x", "web/app/build.gradle.kts": "x", "tool/build.gradle.kts": "x"}, "web/app", "./gradlew --no-daemon check", "**/build/test-results/test/*.xml", "tool"},
+		"maven":       {map[string]string{"pom.xml": parent, "mvnw": "", "it/pom.xml": "<project/>", "core/pom.xml": "<project/>", "web/app/pom.xml": "<artifactId>postgresql</artifactId>", "tool/pom.xml": "<project/>"}, "web/app", "./mvnw -B verify", "**/target/surefire-reports/*.xml", "tool"},
+		"gradle":      {map[string]string{"settings.gradle.kts": "// include(\"tool\")\n/* include(\":tool\") */\nincludeGroupByRegex(\"com\\\\.android.*\")\ninclude(\":core\", \":web:app\")\nincludeBuild(\"tool\")\n", "gradlew": "", "core/build.gradle.kts": "x", "web/app/build.gradle.kts": "x", "tool/build.gradle.kts": "x"}, "web/app", "./gradlew --no-daemon check", "**/build/test-results/test/*.xml", "tool"},
 		"gradle, old": {map[string]string{"settings.gradle": "include 'core',\n  'web:app'\n", "build.gradle": "x", "core/build.gradle": "x", "web/app/build.gradle": "x", "tool/build.gradle": "x"}, "web/app", "gradle --no-daemon check", "**/build/test-results/test/*.xml", "tool"},
 		"cargo":       {map[string]string{"Cargo.toml": "[workspace]\nmembers = [\n  \"core\", # one\n  \"web/*\",\n]\nexclude = [\"web/old\"]\n", "core/Cargo.toml": "[package]\nname = \"core\"\n", "web/app/Cargo.toml": "[package]\nname = \"app\"\n", "web/old/Cargo.toml": "[package]\nname = \"old\"\n"}, "web/app", "cargo test --workspace", "", "web/old"},
 	} {
@@ -61,7 +61,7 @@ func TestTheRootOfABuildCoversItsModules(t *testing.T) {
 			if !found {
 				t.Errorf("the root does not run %q: %+v", c.run, jobs)
 			}
-			if !res.Monorepo || len(res.Workspaces) != 1 || len(res.Workspaces[0].Members) != 2 {
+			if !res.Monorepo || len(res.Workspaces) != 1 || len(res.Workspaces[0].Members) != 2+strings.Count(name, "gradle") {
 				t.Errorf("%+v", res.Workspaces)
 			}
 		})
@@ -76,6 +76,8 @@ func TestPipInstallsTheGroupsThatHoldTheTools(t *testing.T) {
 	}{
 		"an extra":       {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\ndocs = [\"sphinx\"]\ndev = [\n  \"uvicorn[standard]\", # a ] here\n  \"ruff>=0.5\",\n  \"pytest\",\n]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'"},
 		"a group":        {map[string]string{"pyproject.toml": project + "[dependency-groups]\ntest = [\"pytest>=8\"]\nlint = [\"ruff\", {include-group = \"test\"}]\n"}, "python3 -m venv .venv && .venv/bin/pip install 'pip>=25.1' && .venv/bin/pip install -e . --group test --group lint"},
+		"a plugin":       {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\nlint = [\"ruff\"]\ntest = [\"pytest-cov\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e '.[lint,test]'"},
+		"uv":             {map[string]string{"uv.lock": "", "pyproject.toml": project + "[project.optional-dependencies]\nlint = [\"ruff\"]\n[dependency-groups]\ndev = [\"mypy\"]\ntest = [\"pytest\"]\n"}, "uv sync --frozen --extra lint --group test"},
 		"requirements":   {map[string]string{"requirements.txt": "x\n", "pyproject.toml": project + "[project.optional-dependencies]\ntest = ['pytest']\n"}, "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -e '.[test]'"},
 		"neither":        {map[string]string{"pyproject.toml": project + "[tool.ruff]\nselect = [\"E\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e ."},
 		"an unsafe name": {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\n\"a'b\" = [\"ruff\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e ."},
@@ -99,6 +101,10 @@ func TestTestsWithoutPytestRunWithUnittest(t *testing.T) {
 		"unittest":         {map[string]string{"setup.py": "x", "tests/test_a.py": "import unittest\n"}, "python -m unittest discover -s tests"},
 		"a package":        {map[string]string{"setup.py": "x", "tests/__init__.py": "", "tests/test_a.py": "import unittest\n"}, "python -m unittest discover -s tests -t ."},
 		"pytest in a test": {map[string]string{"setup.py": "x", "tests/test_a.py": "import pytest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"Pipfile":          {map[string]string{"setup.py": "x", "Pipfile": "[dev-packages]\npytest = \"*\"\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"setup.cfg":        {map[string]string{"setup.py": "x", "setup.cfg": "[tool:pytest]\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"in a folder":      {map[string]string{"setup.py": "x", "tests/test_b.py": "import unittest\n", "tests/unit/test_a.py": "import pytest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"functions only":   {map[string]string{"setup.py": "x", "tests/test_a.py": "def test_a(): pass\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"a conftest":       {map[string]string{"setup.py": "x", "tests/conftest.py": ""}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 	} {
 		if _, jobs := generated(t, c.files); !strings.HasSuffix(jobs["test"].Run, c.want) {
@@ -203,5 +209,59 @@ func TestInfrastructureOtherThanTerraform(t *testing.T) {
 		if j := jobs["deploy:"+want]; j.Dir != "deploy" || !strings.HasPrefix(j.Run, strings.Replace(want, "helm-", "helm ", 1)) {
 			t.Errorf("%s: %+v", file, j)
 		}
+	}
+}
+
+// The members of an npm workspace share one node_modules, and npm ci in one of them
+// deletes what the others need.
+func TestNpmMembersAreInstalledFromTheirRoot(t *testing.T) {
+	member := `{"scripts":{"test":"node t.js"}}`
+	_, jobs := generated(t, map[string]string{
+		"web/package.json": `{"workspaces":["packages/*","tool"]}`, "web/package-lock.json": "{}",
+		"web/packages/a/package.json": member, "web/packages/b/package.json": member, "web/tool/package.json": member,
+	})
+	for dir, up := range map[string]string{"web/packages/a": "../..", "web/packages/b": "../..", "web/tool": ".."} {
+		if j := jobs[dir+":test"]; j.Install != "cd "+up+" && npm ci" || j.Dir != dir {
+			t.Errorf("%s: %q in %s", dir, j.Install, j.Dir)
+		}
+	}
+}
+
+func TestADotnetSolutionKeepsToTheLockFilesOfItsProjects(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"a.sln": "", "src/a/a.csproj": "<Project/>", "src/a/packages.lock.json": "{}", "src/a/obj/packages.lock.json": "{}"})
+	if j := jobs["build"]; j.Install != "dotnet restore --locked-mode" {
+		t.Errorf("%q", j.Install)
+	}
+}
+
+func TestBundlerIsFrozenOnlyWhereLinuxIsLocked(t *testing.T) {
+	for platforms, frozen := range map[string]bool{
+		"  ruby\n": true, "  aarch64-linux\n  arm64-darwin-24\n  x86_64-linux\n": true, "  aarch64-linux-gnu\n  x86_64-linux-gnu\n": true,
+		"  arm64-darwin-24\n  x86_64-linux\n": false,
+	} {
+		_, p := project(t, "ruby", map[string]string{"Gemfile": "gem 'rspec'\n", "Gemfile.lock": "GEM\n  specs:\n\nPLATFORMS\n" + platforms + "\nDEPENDENCIES\n  rspec\n"})
+		if got := strings.HasPrefix(p.Install, "BUNDLE_FROZEN=true "); got != frozen || (len(p.Warnings) == 0) != frozen {
+			t.Errorf("%q: %q, %q", platforms, p.Install, p.Warnings)
+		}
+	}
+}
+
+func TestGradleFoldersAboveAModuleAndEmptySettings(t *testing.T) {
+	if got := jobsIn(t, map[string]string{"settings.gradle": "include ':libs:core'\n", "libs/build.gradle": "x", "libs/core/build.gradle": "x"}, "libs"); len(got) != 0 {
+		t.Errorf("libs is a project of the build: %v", got)
+	}
+	if got := jobsIn(t, map[string]string{"settings.gradle": "includeBuild('a')\n", "a/build.gradle": "x"}, ""); len(got) != 0 {
+		t.Errorf("a root that has no project: %v", got)
+	}
+	_, jobs := generated(t, map[string]string{"build.gradle": "x", "gradlew": ""})
+	if j := jobs["check"]; j.Install != "./gradlew --no-daemon testClasses" || j.Network != "registry" {
+		t.Errorf("%+v", j)
+	}
+}
+
+func TestWhatACargoWorkspaceLeavesOutIsLeftOutWithAllBelow(t *testing.T) {
+	files := map[string]string{"Cargo.toml": "[workspace]\nmembers = [\"crates/**\"]\nexclude = [\"crates/old\"]\n", "crates/old/sub/Cargo.toml": "[package]\nname = \"sub\"\n"}
+	if got := jobsIn(t, files, "crates/old/sub"); len(got) == 0 {
+		t.Error("it has no jobs")
 	}
 }

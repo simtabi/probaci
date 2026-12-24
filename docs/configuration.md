@@ -26,7 +26,7 @@
 | Field | Default | Values |
 |---|---|---|
 | `isolation` | `container` | `container`, `host`, `vm`; with `vm`, every job with a `run` must name its `vm` |
-| `platform` | this machine's own | the platform of every container job that sets none, such as `linux/amd64` |
+| `platform` | this machine's own | the platform of every container job that sets none, such as `linux/amd64`; jobs in the tools image, which is built for this machine, keep its own |
 | `runtime` | `auto` | `auto` (docker, then podman, then nerdctl), `docker`, `podman`, `nerdctl` |
 | `cpus`, `memory` | `2`, `4g` | per container |
 | `timeout` | `15m` | default per job |

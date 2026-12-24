@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"strings"
 	"text/tabwriter"
@@ -306,7 +307,7 @@ running jobs finish as they are.`,
 			}
 			p, _ := s.Pool(args[0])
 			old, _ := before.Pool(args[0])
-			if p.Changed == old.Changed {
+			if old.Changed = p.Changed; reflect.DeepEqual(old, p) {
 				return exitcode.New(exitcode.Usage, "nothing about %s would change; name what should, such as --memory 4g", args[0])
 			}
 			return printer(g).Emit(map[string]any{"pool": p, "dry_run": dry}, func(w io.Writer) { describePool(w, did(dry, "change", "changed"), p) })

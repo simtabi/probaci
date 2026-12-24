@@ -140,7 +140,7 @@ func TestOneIncompleteListStopsNoJob(t *testing.T) {
 
 func TestTwoConnectionsToOnePlaceLeaveEachOthersRunners(t *testing.T) {
 	w := newWorld(t, "min: 1, max: 1")
-	w.edit("pools:\n", "  - {name: again, platform: github, repo: ACME/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: slow, on: again, backend: container, labels: [self-hosted, linux], cpus: 1, memory: 2g, timeout: 30m, min: 1, max: 1}\n")
+	w.edit("pools:\n", "  - {name: again, platform: github, repo: acme/widgets, api: 'https://api.github.com', token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: slow, on: again, backend: container, labels: [self-hosted, linux], cpus: 1, memory: 2g, timeout: 30m, min: 1, max: 1}\n")
 	s := w.opened()
 	w.step(s, false)
 	w.step(s, false)
@@ -302,7 +302,7 @@ func TestAPoolHasToFitThisComputer(t *testing.T) {
 	} {
 		p := pool
 		c.change(&p)
-		if err := p.fits(c.has); c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+		if err := p.fits(c.has, Pool{}); c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%+v in %dg: %v", p, c.has, err)
 		}
 	}
@@ -311,7 +311,125 @@ func TestAPoolHasToFitThisComputer(t *testing.T) {
 	w.ok(Update(context.Background(), func(s *Setup) error {
 		return s.Connect(Connection{Name: "b", Platform: "github", Repo: "a/b", Token: "gh"})
 	}))
-	if err := Update(context.Background(), func(s *Setup) error { return s.Pause("fast", true) }); memory() > 0 && err == nil {
-		t.Error("9999g are accepted for a changed pool")
+	w.ok(Update(context.Background(), func(s *Setup) error { return s.Pause("fast", true) }))
+	to := func(memory string) error {
+		return Update(context.Background(), func(s *Setup) error {
+			return s.EditPool("fast", w.now, func(p *Pool) { p.Memory = memory })
+		})
+	}
+	w.ok(to("9000g")) // a step towards one that fits
+	if err := to("9001g"); memory() > 0 && err == nil {
+		t.Error("more than there is was accepted")
+	}
+}
+
+func TestAShorterLimitIsForNewRunners(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.opened()
+	w.step(s, false)
+	w.runner().Status, w.runner().Busy = "online", true
+	w.step(s, false)
+	w.ok(Update(context.Background(), func(s *Setup) error {
+		return s.EditPool("fast", w.now, func(p *Pool) { p.Timeout = "5m" })
+	}))
+	w.now = w.now.Add(20 * time.Minute)
+	if w.step(s, false); w.read("stopped") != "" {
+		t.Errorf("the job was cut off: %s", w.said("stopped"))
+	}
+}
+
+// GitHub is asked for the one runner when its list leaves it out.
+func TestCleaningUpEndsNoJobThatTheListLeavesOut(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	w.step(w.opened(), false)
+	r := w.runner()
+	r.Status, r.Busy = "online", true
+	w.now = w.now.Add(10 * time.Minute)
+	w.unlisted = true
+	if left, err := w.supervisor().Clean(context.Background()); err != nil || left != 1 || w.read("stopped") != "" {
+		t.Errorf("left %d, %v, stopped %q", left, err, w.read("stopped"))
+	}
+	r.Busy = false
+	if left, err := w.supervisor().Clean(context.Background()); err != nil || left != 0 || len(w.containers()) != 0 {
+		t.Errorf("an idle one: left %d, %v, %v", left, err, w.containers())
+	}
+}
+
+func TestOneRunnerIsNotCalledRemovedWhenGitHubIsAway(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	w.step(w.opened(), false)
+	name := w.containers()[0]
+	w.down = true
+	if left, err := w.supervisor().End(context.Background(), name, true); err == nil || !strings.Contains(err.Error(), "not looked after") {
+		t.Errorf("running: left %v, %v", left, err)
+	}
+	w.set(name, "exited", 0)
+	if left, err := w.supervisor().End(context.Background(), name, true); err == nil {
+		t.Errorf("ended: left %v, %v", left, err)
+	}
+}
+
+func TestAPoolServedAloneNeedsNoOthersRuntime(t *testing.T) {
+	w := vmWorld(t, "min: 0, max: 1")
+	w.edit("pools:\n", "pools:\n  - {name: boxes, on: widgets, backend: container, labels: [self-hosted, linux], cpus: 1, memory: 2g, timeout: 30m, min: 1, max: 1}\n")
+	w.flag("off", true)
+	s := w.openedVM()
+	s.Bin, s.Only = filepath.Join(w.dir, "docker"), "fast"
+	if w.step(s, true); s.blind || w.said("problem") != "" {
+		t.Errorf("blind %v: %s", s.blind, w.said("problem"))
+	}
+}
+
+func TestAPoolServedAloneAndRemovedLosesItsIdleRunners(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.opened()
+	s.Only = "fast"
+	w.step(s, false)
+	w.runner().Status = "online"
+	w.ok(Update(context.Background(), func(s *Setup) error { return s.RemovePool("fast") }))
+	w.step(s, false)
+	if w.step(s, false); len(w.containers()) != 0 || len(w.runners) != 0 {
+		t.Errorf("left %v, %v", w.containers(), w.runners)
+	}
+}
+
+func TestOnceDoesNotTakeARunnerItRetires(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	w.step(w.opened(), false)
+	old := w.containers()[0]
+	w.runner().Status = "online"
+	w.now = w.now.Add(time.Minute)
+	w.ok(Update(context.Background(), func(s *Setup) error {
+		return s.EditPool("fast", w.now, func(p *Pool) { p.Memory = "1g" })
+	}))
+	w.now = w.now.Add(time.Minute)
+	s := w.opened()
+	s.Once = true
+	w.step(s, false)
+	if s.once != "" {
+		t.Fatalf("it waits for %s, which is going", s.once)
+	}
+	w.step(s, false)
+	if got := w.containers(); s.once == "" || s.once == old || len(got) != 1 {
+		t.Errorf("it waits for %q; there are %v", s.once, got)
+	}
+}
+
+func TestASupervisorIsFoundDuringItsFirstDownload(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	w.flag("absent", true)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := w.up(ctx, w.supervisor())
+	w.until("it is found", func() bool { st, _ := Last(); return st.Running() })
+	w.ok(AskDown())
+	select {
+	case err := <-done:
+		w.ok(err)
+	case <-time.After(10 * time.Second):
+		t.Error("it goes on")
+	}
+	if st, _ := Last(); st.Running() {
+		t.Error("it is said to run")
 	}
 }
