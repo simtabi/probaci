@@ -51,6 +51,7 @@ The ruleset requires a pull request with one approval (zero for a solo maintaine
 - The printed address signs in one browser, once. The session ends after 12 hours or with the server.
 - A page elsewhere cannot use it: requests need this server's own host name, a same-site cookie, this server's origin and a token from the page.
 - The browser sends a project number, a tier, job names that are in the config and two switches. It cannot send a command, a path or a setting.
+- With `--manage-runners` it can also pause, resume and resize a pool of [your own runners](runners.md), up to the limit set in the terminal, and add a pool of containers or VMs with a name, labels and numbers. A form with any other field is refused, and so is the flag together with `--allow-remote`.
 - Records and logs are shown masked, as plain text. A log is opened only inside its own run's folder, because a repository could ship a forged record.
 - `--read-only` leaves out the routes that start or stop anything.
 

@@ -1,10 +1,13 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
@@ -42,15 +45,31 @@ func OnGitHub(c Connection) (GitHub, error) {
 const answerLimit = 4 << 20
 
 func (g GitHub) get(ctx context.Context, path string, into any) error {
-	body, code, err := status.Client{BaseURL: g.BaseURL, Token: g.Token, HTTP: g.HTTP}.Call(ctx, http.MethodGet, path, nil, answerLimit)
-	if err != nil {
-		return exitcode.New(exitcode.Environment, "GitHub cannot be reached: %v", err)
-	}
-	if code == http.StatusOK {
-		if err := json.Unmarshal(body, into); err != nil {
-			return exitcode.New(exitcode.Environment, "GitHub's answer to %s cannot be read: %v", path, err)
+	_, err := g.send(ctx, http.MethodGet, path, nil, into)
+	return err
+}
+
+// send returns GitHub's status too, for the callers that expect one that is not a success.
+func (g GitHub) send(ctx context.Context, method, path string, body, into any) (int, error) {
+	var data io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
 		}
-		return nil
+		data = bytes.NewReader(raw)
+	}
+	got, code, err := status.Client{BaseURL: g.BaseURL, Token: g.Token, HTTP: g.HTTP}.Call(ctx, method, path, data, answerLimit)
+	if err != nil {
+		return 0, exitcode.New(exitcode.Environment, "GitHub cannot be reached: %v", err)
+	}
+	if code >= 200 && code < 300 {
+		if into != nil {
+			if err := json.Unmarshal(got, into); err != nil {
+				return code, exitcode.New(exitcode.Environment, "GitHub's answer to %s cannot be read: %v", path, err)
+			}
+		}
+		return code, nil
 	}
 	why := ""
 	switch code {
@@ -61,7 +80,7 @@ func (g GitHub) get(ctx context.Context, path string, into any) error {
 	case http.StatusNotFound:
 		why = ": it does not exist, or the token cannot see it"
 	}
-	return exitcode.New(exitcode.Environment, "GitHub answered %d for %s%s", code, path, why)
+	return code, exitcode.New(exitcode.Environment, "GitHub answered %d for %s%s", code, path, why)
 }
 
 func (c Connection) path() string {
@@ -131,4 +150,77 @@ func (g GitHub) Runners(ctx context.Context, c Connection) ([]Runner, error) {
 		}
 	}
 	return out, nil
+}
+
+// Register makes a runner that GitHub removes after one job, and returns its number and
+// the registration, which is a secret.
+func (g GitHub) Register(ctx context.Context, c Connection, name string, labels []string) (int64, string, error) {
+	var got struct {
+		Runner struct {
+			ID int64 `json:"id"`
+		} `json:"runner"`
+		Config string `json:"encoded_jit_config"`
+	}
+	_, err := g.send(ctx, http.MethodPost, c.path()+"/actions/runners/generate-jitconfig",
+		map[string]any{"name": name, "runner_group_id": 1, "labels": labels, "work_folder": "_work"}, &got)
+	if err == nil && (got.Runner.ID == 0 || got.Config == "") {
+		err = exitcode.New(exitcode.Environment, "GitHub registered %s but sent no registration", name)
+	}
+	return got.Runner.ID, got.Config, err
+}
+
+// Remove removes a runner. It reports false for one that is running a job, which GitHub
+// keeps. One that is already gone counts as removed.
+func (g GitHub) Remove(ctx context.Context, c Connection, id int64) (bool, error) {
+	code, err := g.send(ctx, http.MethodDelete, fmt.Sprintf("%s/actions/runners/%d", c.path(), id), nil, nil)
+	switch code {
+	case http.StatusNotFound:
+		return true, nil
+	case http.StatusUnprocessableEntity:
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Waiting counts the jobs of a repository that wait for a runner with these labels. A run
+// that has begun can still have such jobs, so those are read too, the newest 20 of each.
+func (g GitHub) Waiting(ctx context.Context, c Connection, labels []string) (int, error) {
+	n := 0
+	for _, state := range []string{"queued", "in_progress"} {
+		var runs struct {
+			Runs []struct {
+				ID int64 `json:"id"`
+			} `json:"workflow_runs"`
+		}
+		if err := g.get(ctx, c.path()+"/actions/runs?per_page=20&status="+state, &runs); err != nil {
+			return 0, err
+		}
+		for _, r := range runs.Runs {
+			var jobs struct {
+				Jobs []struct {
+					Status string   `json:"status"`
+					Labels []string `json:"labels"`
+				} `json:"jobs"`
+			}
+			if err := g.get(ctx, fmt.Sprintf("%s/actions/runs/%d/jobs?per_page=100", c.path(), r.ID), &jobs); err != nil {
+				return 0, err
+			}
+			for _, j := range jobs.Jobs {
+				if j.Status == "queued" && serves(labels, j.Labels) {
+					n++
+				}
+			}
+		}
+	}
+	return n, nil
+}
+
+// serves reports whether a runner with the labels has gets a job that asks for wants.
+func serves(has, wants []string) bool {
+	for _, w := range wants {
+		if !slices.ContainsFunc(has, func(h string) bool { return strings.EqualFold(h, w) }) {
+			return false
+		}
+	}
+	return len(wants) > 0
 }

@@ -8,8 +8,11 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,23 +115,54 @@ func funcs(assets map[string]asset) template.FuncMap {
 			s = strings.TrimPrefix(s, "sha256:")
 			return s[:min(len(s), 12)]
 		},
-		"badge": badge,
+		"status": statusClass,
+		"dict": func(k1 string, v1 any, k2 string, v2 any) map[string]any { // for a template that needs two values
+			return map[string]any{k1: v1, k2: v2}
+		},
+		"jobs": func(n int) string {
+			if n == 1 {
+				return "1 job"
+			}
+			return strconv.Itoa(n) + " jobs"
+		},
+		"stage": func(s string) string { // of a runner
+			switch s {
+			case "busy", "starting":
+				return "status-blue"
+			case "idle":
+				return "status-green"
+			case "unknown":
+				return "status-yellow"
+			}
+			return "status-secondary"
+		},
+		"happened": func(kind string) string {
+			switch kind {
+			case "problem":
+				return "status-red"
+			case "started":
+				return "status-blue"
+			case "ended":
+				return "status-green"
+			}
+			return "status-secondary"
+		},
 	}
 }
 
-// badge is the colour of a job's, check's or run's status. app.js has the same list.
-func badge(status string) string {
+// statusClass is Tabler's colour for the status of a job, check or run.
+func statusClass(status string) string {
 	switch status {
 	case report.StatusPass, "ok":
-		return "badge-ok"
+		return "status-green"
 	case report.StatusSkipped, "pending", report.StatusCancelled:
-		return "badge-muted"
+		return "status-secondary"
 	case "running":
-		return "badge-info"
+		return "status-blue"
 	case report.StatusFlaky, "warn":
-		return "badge-warn"
+		return "status-yellow"
 	}
-	return "badge-bad"
+	return "status-red"
 }
 
 // view is what every page gets.
@@ -138,12 +172,37 @@ type view struct {
 	CSRF     string // "" for a browser that is not signed in
 	Version  string
 	ReadOnly bool
+	Manage   bool // the pools of runners can be changed
 	Running  bool
 	Data     any
+	query    url.Values
+}
+
+// Open is the tab that is open: the one the address names, if the page has it.
+func (v view) Open(first string, others ...string) string {
+	if asked := v.query.Get("tab"); slices.Contains(others, asked) {
+		return asked
+	}
+	return first
+}
+
+type tab struct {
+	Href, ID, Name string
+	Count          int // not shown below 0
+	Open           bool
+}
+
+// Tab is one tab. Its link opens it without the script too, and keeps the project.
+func (v view) Tab(open, id, name string, count int) tab {
+	q := url.Values{"tab": {id}}
+	if p := v.query.Get("project"); p != "" {
+		q.Set("project", p)
+	}
+	return tab{"?" + q.Encode(), id, name, count, open == id}
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, status int, name, nav, title string, data any) {
-	v := view{Title: title, Nav: nav, CSRF: csrfOf(r), Version: version.Version, ReadOnly: s.opts.ReadOnly, Data: data}
+	v := view{Title: title, Nav: nav, CSRF: csrfOf(r), Version: version.Version, ReadOnly: s.opts.ReadOnly, Manage: s.manages(), Data: data, query: r.URL.Query()}
 	if v.CSRF != "" {
 		run, _, ok := s.live.get(0)
 		v.Running = ok && run.Running()

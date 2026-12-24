@@ -1,7 +1,14 @@
-{{define "content"}}
+{{define "content"}}{{with .Data}}{{$open := $.Open "licence-0" "licence-0" "licence-1" "licence-2" "licence-3" "licence-4" "licence-5" "licence-6" "licence-7"}}
 {{template "header" "Third-party licences"}}
 <div class="page-body"><div class="container-xl">
 <p class="text-secondary">The software inside this program: the Go modules it is built from, and Tabler with what it builds on, which these pages use.</p>
-{{range .Data}}<section class="card mb-3" aria-label="{{.Name}}"><div class="card-header"><h2 class="card-title">{{.Name}}</h2></div><pre class="log mb-0" tabindex="0">{{.Text}}</pre></section>{{end}}
+<div class="row row-cards">
+  <div class="col-md-4 col-lg-3"><div class="card"><div class="card-body"><ul class="nav nav-pills flex-column" aria-label="Licences">
+    {{range $i, $l := .}}{{template "tab" $.Tab $open (printf "licence-%d" $i) .Name -1}}{{end}}
+  </ul></div></div></div>
+  <div class="col-md-8 col-lg-9"><div class="card tab-content">
+    {{range $i, $l := .}}<section class="tab-pane{{if eq $open (printf "licence-%d" $i)}} active{{end}}" id="licence-{{$i}}" aria-label="{{.Name}}"><div class="card-header"><h2 class="card-title">{{.Name}}</h2></div><pre class="log log-full mb-0" tabindex="0">{{.Text}}</pre></section>{{end}}
+  </div></div>
+</div>
 </div></div>
-{{end}}
+{{end}}{{end}}

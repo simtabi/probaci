@@ -717,6 +717,20 @@ func cmdAgentDocs(g *globals) *cobra.Command {
 	}
 }
 
+func showChecks(g *globals, rep doctor.Report) error {
+	p := printer(g)
+	return p.Emit(rep, func(w io.Writer) {
+		for _, ch := range rep.Checks {
+			mark := map[string]string{"ok": p.Paint("32", "ok  "), "warn": p.Paint("33", "warn"), "fail": p.Paint("31", "FAIL")}[ch.Status]
+			line := fmt.Sprintf("%s %-26s %s", mark, ch.Name, ch.Detail)
+			if ch.Fix != "" && ch.Status != "ok" {
+				line += "\n       fix: " + ch.Fix
+			}
+			fmt.Fprintln(w, line)
+		}
+	})
+}
+
 func cmdDoctor(g *globals) *cobra.Command {
 	var strict bool
 	c := &cobra.Command{
@@ -726,17 +740,7 @@ func cmdDoctor(g *globals) *cobra.Command {
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			rep := app.Doctor(app.DoctorInput{Path: pathArg(args)})
-			p := printer(g)
-			if err := p.Emit(rep, func(w io.Writer) {
-				for _, ch := range rep.Checks {
-					mark := map[string]string{"ok": p.Paint("32", "ok  "), "warn": p.Paint("33", "warn"), "fail": p.Paint("31", "FAIL")}[ch.Status]
-					line := fmt.Sprintf("%s %-26s %s", mark, ch.Name, ch.Detail)
-					if ch.Fix != "" && ch.Status != "ok" {
-						line += "\n       fix: " + ch.Fix
-					}
-					fmt.Fprintln(w, line)
-				}
-			}); err != nil {
+			if err := showChecks(g, rep); err != nil {
 				return err
 			}
 			warned := slices.ContainsFunc(rep.Checks, func(ch doctor.Check) bool { return ch.Status == "warn" })

@@ -299,7 +299,7 @@ func TestARunStartedHereIsARunLikeAnyOther(t *testing.T) {
 		t.Errorf("record %+v", rec)
 	}
 	page := b.get("/runs/" + id).Body.String()
-	if !strings.Contains(page, "badge-bad") || !strings.Contains(page, "good") || strings.Contains(page, "<b>broken</b>") {
+	if !strings.Contains(page, "status-red") || !strings.Contains(page, "good") || strings.Contains(page, "<b>broken</b>") {
 		t.Error("the run's page lacks a job, or shows output as HTML")
 	}
 	log := b.get("/runs/" + id + "/log?job=bad").Body.String()
@@ -704,10 +704,10 @@ func TestVendoredFilesMatchTheManifest(t *testing.T) {
 }
 
 func TestTheScriptAndThePagesAgreeOnStatusColours(t *testing.T) {
-	css, _ := assetFS.ReadFile("assets/app.css")
+	css, _ := assetFS.ReadFile("assets/vendor/tabler/tabler.min.css")
 	for _, status := range []string{"pass", "fail", "skipped", "flaky", "cancelled", "timeout", "error", "running", "pending", "warn", "ok"} {
-		if !bytes.Contains(css, []byte("."+badge(status)+" ")) {
-			t.Errorf("%s has the class %s, which app.css lacks", status, badge(status))
+		if !bytes.Contains(css, []byte("."+statusClass(status)+"{")) {
+			t.Errorf("%s has the class %s, which Tabler lacks", status, statusClass(status))
 		}
 	}
 }

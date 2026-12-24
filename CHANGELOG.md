@@ -15,11 +15,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The first release is 0.2.0. Version 0.1.0 of this Go module was an earlier tool of the same name, called
   probaci 0.1 here, and is retracted.
 
-### Added: your own runners, first part
+### Changed: the pages of the web UI
 
+- The pages are built from Tabler's own tabs, cards, status labels, breadcrumbs and progress bars, and almost none of
+  our own style is left. A tab is part of the address and opens without JavaScript.
+- *Runs* can show only the runs that failed or passed. A run opens with the jobs that have something to read, and a run
+  in progress has a bar. *Environment* opens with what needs a look.
+- *Runners* has a card for each pool, and one for each connection.
+- The theme is now chosen in a menu, which needs JavaScript. Without it the pages follow the system.
+
+### Added: your own runners
+
+- `runners up` starts a runner in a container when a job waits for a pool, and removes it after that one job.
+  `--once` takes one job and ends; Ctrl-C waits for running jobs. A container gets no folder of the computer, no
+  runtime socket and no added rights. A supervisor that was killed is picked up by the next one. Jobs
+  directly on the computer cannot be started yet.
+- **Jobs in VMs.** `pool add --backend vm` runs each job in a new clone of a VM of VMPal's, which is deleted after it.
+  `runners vm prepare` installs GitHub's runner, git and Docker in that VM.
+- The web UI has *Runners* pages: pools and their state, each runner and its log, what happened, the connections and
+  the workflow check, which follow `runners up` as it works. `serve --manage-runners` lets them pause, resume and
+  resize a pool within the limit of the terminal, and add a pool of containers or VMs; without it they change nothing.
+- `runners pause`, `resume` and `scale` change a pool while `up` runs. `runners status` shows what `up` last saw, and
+  `runners doctor` checks everything the runners need.
+- `runners events` and `runners logs` show what happened; `runners clean` removes what a killed `up` left.
 - `runners connect`, `connections`, `disconnect`, `pool add`, `pool remove`, `pools` and `list` keep the GitHub
   repositories and organisations your own runners serve, and show the runners registered there. Only where a
-  token is gets kept. A public repository is refused. Starting runners is not possible yet.
+  token is gets kept. A public repository is refused.
 - `runners check` reports jobs that a fork's pull request could run on your computer, labels no pool has, and jobs
   without a time limit. `runners snippet` prints a job that passes it.
 

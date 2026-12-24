@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,6 +53,9 @@ type job struct {
 	Strategy yaml.Node `yaml:"strategy"`
 }
 
+// ErrNoWorkflows says that a project has nothing to check.
+var ErrNoWorkflows = errors.New("no workflows")
+
 // CheckWorkflows reads the workflows of the project at root and reports the jobs that a
 // fork could send to a runner of one's own, that no pool would take, or that have no
 // time limit.
@@ -76,7 +80,7 @@ func CheckWorkflows(root string, pools []Pool) (*Report, error) {
 		}
 	}
 	if out.Files == 0 {
-		return nil, exitcode.New(exitcode.Usage, "%s has no workflows in .github/workflows", root)
+		return nil, exitcode.New(exitcode.Usage, "%s has %w in .github/workflows", root, ErrNoWorkflows)
 	}
 	return out, nil
 }

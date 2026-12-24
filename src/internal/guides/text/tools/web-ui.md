@@ -9,13 +9,14 @@ probaci ui                        # the same command
 prints an address, opens it in your browser and shows:
 
 - **Overview**: the last run, recent runs with those in progress, and a form to start one;
-- **Runs**: every run of the projects, from a terminal, a hook, an agent or this page, with each job's failures and log;
+- **Runs**: the newest 100 runs of the projects, from a terminal, a hook, an agent or this page, all of them or only those that failed or passed. A run's page opens with what there is to read, beside tabs for its jobs and details, and links each job's log;
+- **Runners**: [your own runners](../runners.md#in-the-browser), their pools and logs, the connections and the workflow check;
 - **Configuration**: the jobs and the settings a run uses, defaults included and secrets masked, the address of this server and the folder of the runs;
-- **Environment**: what `probaci doctor` finds, such as the languages, the container runtime and missing tools.
+- **Environment**: what `probaci doctor` finds, such as the languages, the container runtime and missing tools, with what needs a look first.
 
 It uses the same `.probaci.yml` and writes the same records as `probaci run`. A run started here appears in `probaci failures` and can be posted with `probaci status post`. With several projects, the form can run every one of them, a chosen number at once; each keeps its own record, and the page then links to them. One run goes at a time. A run of some jobs is partial and never counts as passing the tier.
 
-The pages are built with [Tabler](https://tabler.io) and are inside the `probaci` binary. They load nothing from the network.
+The pages are built with [Tabler](https://tabler.io) and are inside the `probaci` binary. They load nothing from the network. A tab is part of the address, such as `/config?tab=server`, so it can be bookmarked, and it opens without JavaScript too. Only live updates and choosing the light or dark theme need JavaScript.
 
 ## Flags
 
@@ -27,11 +28,12 @@ The pages are built with [Tabler](https://tabler.io) and are inside the `probaci
 | `--allow-remote` | accepts an `--addr` that other machines can reach; see below |
 | `--allow-host <name>` | with `--allow-remote`, another name the server is reached by, such as a proxy's; repeat for more |
 | `--read-only` | has no way to start, cancel or stop anything |
+| `--manage-runners` | lets the pages pause, resume, resize and add pools of your own runners; not with `--read-only` or `--allow-remote` |
 | `--json` | prints `url`, `address`, `port`, `projects`, `read_only` and `health_token` as one JSON document, then serves |
 
 ## Who can use it
 
-A run executes the commands in the project's `.probaci.yml`, so whoever can use these pages can run them. See [Trust](../trust.md#web-ui).
+A run executes the commands in the project's `.probaci.yml`, so whoever can use these pages can run them. With `--manage-runners` they can also let more jobs run here. See [Trust](../trust.md#web-ui).
 
 From another machine, use a tunnel, and open the printed address there:
 

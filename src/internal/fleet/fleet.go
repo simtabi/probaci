@@ -8,6 +8,7 @@ package fleet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,6 +56,10 @@ type Pool struct {
 	CPUs    int      `yaml:"cpus" json:"cpus"` // of each runner
 	Memory  string   `yaml:"memory" json:"memory"`
 	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
+	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
+	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"`       // the one cloned for each job; "" is BaseVM
+	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
+	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
 }
 
 // Setup is the file.
@@ -69,6 +74,8 @@ var (
 	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
+	vmRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
+	imageRe  = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 	// A name after env: is upper case, so a token pasted there does not fit.
 	envRe = regexp.MustCompile(`^env:[A-Z_][A-Z0-9_]{0,99}$`)
 	refRe = regexp.MustCompile(`^(keychain:[A-Za-z0-9._ -]{1,100}|op://[^\s]{1,300})$`)
@@ -197,10 +204,18 @@ func (p Pool) check() error {
 		return fmt.Errorf("%s: jobs can run in vm, container or host, not %q", p.Name, p.Backend)
 	case p.Max < 1 || p.Min < 0 || p.Min > p.Max:
 		return fmt.Errorf("%s: from %d to %d runners is not possible; the most is at least 1 and the least is not above it", p.Name, p.Min, p.Max)
+	case p.Limit != 0 && p.Max > p.Limit:
+		return fmt.Errorf("%s: %d runners are more than the limit of %d set in the terminal", p.Name, p.Max, p.Limit)
 	case p.CPUs < 1 || p.Max > runtime.NumCPU()/p.CPUs:
 		return fmt.Errorf("%s: %d runners of %d processors do not fit in the %d of this computer", p.Name, p.Max, p.CPUs, runtime.NumCPU())
 	case !memoryRe.MatchString(p.Memory):
 		return fmt.Errorf("%s: memory %q is not a size like 8g", p.Name, p.Memory)
+	}
+	if p.Image != "" && (p.Backend != "container" || !imageRe.MatchString(p.Image)) {
+		return fmt.Errorf("%s: an image is for --backend container, and is named with its checksum: NAME@sha256:…", p.Name)
+	}
+	if p.VM != "" && (p.Backend != "vm" || !vmRe.MatchString(p.VM)) {
+		return fmt.Errorf("%s: the VM to clone is for --backend vm, and its name has letters, digits, spaces, dots and dashes", p.Name)
 	}
 	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
 		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)
@@ -267,6 +282,59 @@ func (s *Setup) RemovePool(name string) error {
 		return fmt.Errorf("there is no pool %q", name)
 	}
 	return nil
+}
+
+// Pool finds one by name.
+func (s *Setup) Pool(name string) (Pool, bool) {
+	i := slices.IndexFunc(s.Pools, func(p Pool) bool { return p.Name == name })
+	if i < 0 {
+		return Pool{}, false
+	}
+	return s.Pools[i], true
+}
+
+func (s *Setup) change(name string, f func(*Pool)) error {
+	i := slices.IndexFunc(s.Pools, func(p Pool) bool { return p.Name == name })
+	if i < 0 {
+		return fmt.Errorf("there is no pool %q", name)
+	}
+	f(&s.Pools[i])
+	return s.check()
+}
+
+// Pause stops a pool from taking jobs, or lets it take them again. A running job goes on.
+func (s *Setup) Pause(name string, paused bool) error {
+	return s.change(name, func(p *Pool) { p.Paused = paused })
+}
+
+// Scale sets how many runners a pool has, and in the terminal also how many the browser
+// may set.
+func (s *Setup) Scale(name string, least, most int) error {
+	return s.change(name, func(p *Pool) { p.Min, p.Max, p.Limit = least, most, 0 })
+}
+
+// ScaleWithin sets the numbers without going over what the terminal allowed.
+func (s *Setup) ScaleWithin(name string, least, most int) error {
+	return s.change(name, func(p *Pool) { p.Limit, p.Min, p.Max = p.Most(), least, most })
+}
+
+// Most is how many runners the terminal allowed.
+func (p Pool) Most() int { return cmp.Or(p.Limit, p.Max) }
+
+// OnlyVMs reports that every pool runs its jobs in VMs, so no container runtime is needed.
+func (s *Setup) OnlyVMs() bool {
+	return len(s.Pools) > 0 && !slices.ContainsFunc(s.Pools, func(p Pool) bool { return p.Backend != "vm" })
+}
+
+// Obstacle says why probaci runners up cannot serve a pool, or "".
+func (s *Setup) Obstacle(p Pool) string {
+	if p.Backend == "host" {
+		return "it runs jobs directly on this computer, which probaci cannot start yet; use a pool with --backend vm or container"
+	}
+	if c, _ := s.Connection(p.On); c.Org != "" && p.Min == 0 {
+		return "it serves an organisation, where probaci cannot see which jobs wait; its least number of runners has to be 1 or more (--min 1)"
+	}
+	return ""
 }
 
 // Secret reads the connection's token from where it is kept.

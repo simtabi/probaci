@@ -202,7 +202,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		for i, j := range run.Jobs {
 			if sent[j.Job] != j {
 				sent[j.Job] = j
-				send("job", 0, map[string]any{"index": i, "job": j.Job, "status": j.Status, "reason": j.Reason, "ms": j.Elapsed(), "class": badge(j.Status)})
+				send("job", 0, map[string]any{"index": i, "job": j.Job, "status": j.Status, "reason": j.Reason, "ms": j.Elapsed(), "class": statusClass(j.Status)})
 			}
 		}
 		for _, l := range run.Lines {
@@ -262,7 +262,7 @@ func (s *Server) list(roots []string, limit int) []listed {
 		one := listed{Project: f.root, Record: rec, Link: "/runs/" + f.id}
 		one.Record.ID = f.id // the folder's name, whatever the file says
 		for _, j := range rec.Jobs {
-			if badge(j.Status) == "badge-bad" {
+			if statusClass(j.Status) == "status-red" {
 				one.Failed++
 			}
 		}
@@ -284,8 +284,34 @@ func (s *Server) goingOn(root, id string) listed {
 	return one
 }
 
+type runsData struct {
+	All, Shown     []listed
+	Passed, Failed int
+	Most           int
+}
+
 func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
-	s.page(w, r, http.StatusOK, "runs", "runs", "Runs", s.list(s.opts.Projects, maxListed))
+	d := runsData{All: s.list(s.opts.Projects, maxListed), Most: maxListed}
+	for _, one := range d.All {
+		class, shown := statusClass(one.Record.Status), true
+		switch {
+		case one.Live:
+		case class == "status-red":
+			d.Failed++
+		case class != "status-secondary":
+			d.Passed++
+		}
+		switch r.URL.Query().Get("tab") {
+		case "failed":
+			shown = class == "status-red"
+		case "passed":
+			shown = !one.Live && class != "status-red" && class != "status-secondary"
+		}
+		if shown {
+			d.Shown = append(d.Shown, one)
+		}
+	}
+	s.page(w, r, http.StatusOK, "runs", "runs", "Runs", d)
 }
 
 // find looks a run up in the projects' stores. The ID has to be one a store lists,
@@ -308,11 +334,18 @@ type runData struct {
 	Project string
 	*report.Record
 	Verified error
+	Wrong    []report.JobResult // the jobs that have something to read
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	if root, rec, ok := s.find(w, r); ok {
-		s.page(w, r, http.StatusOK, "run", "runs", "Run "+rec.ID, runData{root, rec, report.Verify(*rec)})
+		d := runData{Project: root, Record: rec, Verified: report.Verify(*rec)}
+		for _, j := range rec.Jobs {
+			if statusClass(j.Status) == "status-red" || len(j.Failures) > 0 || len(j.Warnings) > 0 {
+				d.Wrong = append(d.Wrong, j)
+			}
+		}
+		s.page(w, r, http.StatusOK, "run", "runs", "Run "+rec.ID, d)
 	}
 }
 
@@ -416,6 +449,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 type environmentData struct {
 	picker
 	doctor.Report
+	Wrong []doctor.Check
 }
 
 func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
@@ -424,7 +458,13 @@ func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
 		s.noProject(w, r)
 		return
 	}
-	s.page(w, r, http.StatusOK, "environment", "environment", "Environment", environmentData{p, app.Doctor(app.DoctorInput{Path: p.Root})})
+	d := environmentData{picker: p, Report: app.Doctor(app.DoctorInput{Path: p.Root})}
+	for _, c := range d.Checks {
+		if statusClass(c.Status) != "status-green" {
+			d.Wrong = append(d.Wrong, c)
+		}
+	}
+	s.page(w, r, http.StatusOK, "environment", "environment", "Environment", d)
 }
 
 type license struct{ Name, Text string }

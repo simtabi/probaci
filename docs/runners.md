@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can keep the places your own GitHub Actions runners serve, list the runners there, and find workflows that would let a stranger run code on your computer. It does not start runners yet.
+probaci can run your GitHub Actions jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ## Connect a repository
 
@@ -39,11 +39,85 @@ probaci runners pools
 
 | Value | What it means |
 |---|---|
-| `vm` | a VM, which keeps the job furthest from your computer. The default where `vmpal` is installed |
+| `vm` | a new clone of [a VM of yours](#jobs-in-a-vm), which keeps the job furthest from your computer. The default where `vmpal` is installed |
 | `container` | a container, which shares this computer's kernel or its Linux VM |
 | `host` | directly on this computer, as you. It needs `--i-understand` |
 
 All runners of a pool together cannot have more processors than the computer.
+
+## Start runners
+
+```bash
+probaci runners pool add fast --on widgets --backend container --max 2 --labels linux,arm64
+probaci runners up
+```
+
+`up` works in this terminal until Ctrl-C. Every 30 seconds it asks GitHub which jobs wait for the labels of a pool, and starts a container or a clone of a VM for each, up to `--max`. `--min` keeps some ready. A runner takes one job, then GitHub forgets it and probaci removes its container or clone.
+
+- **`host` cannot be started yet.** `up` refuses such a pool; choose another with `--pool`.
+- **An organisation needs `--min 1` or more**, because probaci counts waiting jobs only for a repository.
+- **`up --once`** starts one runner, waits until it has done a job, and ends.
+- **Ctrl-C** removes idle runners and waits for running jobs. A second Ctrl-C leaves those running, and the next `up` finds them.
+- **A job that takes longer than `--timeout`** is stopped. The time starts again when `up` does.
+- **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes.
+
+### Pause and resize
+
+```bash
+probaci runners pause fast
+probaci runners resume fast
+probaci runners scale fast --min 1 --max 3
+```
+
+A paused pool takes no new job; its idle runners go and its running jobs finish. A running `up` follows a change within seconds. `--max` is also the most the [pages](#in-the-browser) may set.
+
+| To see or clear up | Command |
+|---|---|
+| what is missing or broken, and how to fix it | `probaci runners doctor` |
+| whether `up` is running, and its runners | `probaci runners status` |
+| what `up` did, and why | `probaci runners events` |
+| what one runner printed | `probaci runners logs <runner>` |
+| what a killed `up` left | `probaci runners clean --dry-run`, then without it |
+
+### Jobs in a VM
+
+This needs a Mac with VMPal and its `vmpal` command. Make one Ubuntu VM, and let probaci install GitHub's runner, git, Docker and build tools in it:
+
+```bash
+vmpal create download:ubuntu --name probaci-base --cpus 4 --memory 8 --terminal-only --wait
+vmpal stop probaci-base
+probaci runners vm prepare
+probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g
+```
+
+`vm prepare --show` prints what it would run in the VM, and changes nothing. Run `vm prepare` again after an update of probaci, because GitHub refuses runners that are months old.
+
+- **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
+- **Another VM** is named with `--vm NAME`. It needs GitHub's runner in `~/actions-runner`, as `vm prepare` and [ci-vm](https://github.com/simtabi/ci-vm) put it there.
+- **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
+- **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
+
+### What a job can reach
+
+The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
+
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM.
+
+A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job is an administrator in it.
+
+The container image is GitHub's own, named with its checksum. GitHub stops accepting runners that are months old; `--image NAME@sha256:…` chooses a newer one before probaci does.
+
+## In the browser
+
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
+
+The pages change nothing unless you allow it:
+
+```bash
+probaci serve --manage-runners
+```
+
+Then a page can pause and resume a pool, change its size up to the limit of the terminal, and add a pool of containers or VMs to a connection you already have. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
 
 ## Check your workflows
 
@@ -65,7 +139,7 @@ probaci knows the usual forms of the condition and reports any other, even one t
 
 ## Where it is kept
 
-In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner.
+In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. Events and the logs of ended runners are in `runners/`, beside probaci's own logs, as are the files of runners in VMs and `status.json`, what `up` last saw, with secrets it recognises replaced by `***`.
 
 ---
 

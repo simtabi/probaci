@@ -1,0 +1,278 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/fleet"
+	"github.com/simtabi/probaci/src/internal/runner"
+	"github.com/simtabi/probaci/src/internal/settings"
+)
+
+// supervisor is one that uses this person's container runtime and VMPal, where they are.
+func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
+	mine, err := settings.Load()
+	if err != nil {
+		return nil, err
+	}
+	setup, err := fleet.Load()
+	if err != nil {
+		return nil, err
+	}
+	vmpal, _ := exec.LookPath("vmpal")
+	bin, err := runner.DetectRuntime(mine.Runtime)
+	if err != nil && !setup.OnlyVMs() {
+		return nil, exitcode.New(exitcode.Environment, "%v", err)
+	}
+	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.OnGitHub, Now: time.Now, Say: say}, nil
+}
+
+func eventLine(w io.Writer, e fleet.Event) {
+	at := e.Time
+	if t, err := time.Parse(time.RFC3339, e.Time); err == nil {
+		at = t.Local().Format(time.DateTime)
+	}
+	about := e.Runner
+	if about == "" {
+		about = e.Pool
+	}
+	fmt.Fprintln(w, strings.Join(strings.Fields(strings.Join([]string{at, e.Kind, about, e.Text}, " ")), " "))
+}
+
+func runnersUp(g *globals) *cobra.Command {
+	var pool string
+	var once bool
+	c := &cobra.Command{
+		Use: "up", Short: "Start runners when jobs wait, until Ctrl-C",
+		Long: `up looks every 30 seconds for jobs that wait for one of your pools, starts a container or
+a clone of a VM for each, and removes it when its job is over. A runner takes one job.
+
+Ctrl-C stops idle runners and waits for running jobs. A second Ctrl-C leaves those
+running; the next up finds them. With --json each event is one line.`,
+		Example: "  probaci runners up\n  probaci runners up --pool fast --once",
+		Args:    cobra.NoArgs,
+		RunE: func(cc *cobra.Command, _ []string) error {
+			out := printer(g)
+			s, err := supervisor(func(e fleet.Event) {
+				if out.JSON {
+					_ = json.NewEncoder(out.Out).Encode(e)
+					return
+				}
+				eventLine(out.Out, e)
+			})
+			if err != nil {
+				return err
+			}
+			s.Only, s.Once = pool, once
+			return s.Up(cc.Context(), func() (context.Context, context.CancelFunc) {
+				return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			})
+		},
+	}
+	c.Flags().StringVar(&pool, "pool", "", "serve only this pool")
+	c.Flags().BoolVar(&once, "once", false, "start one runner, wait until it has done a job, and end")
+	return c
+}
+
+func runnersLogs(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "logs <runner>", Short: "Print what a runner of probaci's printed",
+		Example: "  probaci runners events\n  probaci runners logs probaci-fast-0a1b2c3d-4e5f60",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			bin := "" // the log of an ended runner needs no runtime
+			if s, err := supervisor(nil); err == nil {
+				bin = s.Bin
+			}
+			text, err := fleet.Log(c.Context(), bin, args[0])
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(map[string]string{"runner": args[0], "log": text}, func(w io.Writer) { fmt.Fprint(w, text) })
+		},
+	}
+}
+
+func runnersEvents(g *globals) *cobra.Command {
+	var n int
+	c := &cobra.Command{
+		Use: "events", Short: "Show what probaci runners up did, and why",
+		Example: "  probaci runners events --last 50 --json",
+		Args:    cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if n < 1 {
+				return exitcode.New(exitcode.Usage, "--last needs a number of 1 or more")
+			}
+			events, err := fleet.Events(n)
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(map[string]any{"events": events}, func(w io.Writer) {
+				if len(events) == 0 {
+					fmt.Fprintln(w, "nothing has happened yet; probaci runners up starts runners")
+				}
+				for _, e := range events {
+					eventLine(w, e)
+				}
+			})
+		},
+	}
+	c.Flags().IntVar(&n, "last", 20, "how many to show")
+	return c
+}
+
+func runnersClean(g *globals) *cobra.Command {
+	var dry bool
+	c := &cobra.Command{
+		Use: "clean", Short: "Remove what a killed probaci runners up left behind",
+		Long: `clean removes ended containers and clones, idle runners, and registrations without either.
+It touches only what probaci started for you on this computer, and leaves a runner that has
+a job. probaci runners up does the same when it starts.`,
+		Example: "  probaci runners clean --dry-run",
+		Args:    cobra.NoArgs,
+		RunE: func(cc *cobra.Command, _ []string) error {
+			events := []fleet.Event{}
+			s, err := supervisor(func(e fleet.Event) { events = append(events, e) })
+			if err != nil {
+				return err
+			}
+			s.Dry = dry
+			left, err := s.Clean(cc.Context())
+			if err != nil {
+				return err
+			}
+			bad := false
+			for _, e := range events {
+				bad = bad || e.Kind == "problem"
+			}
+			err = printer(g).Emit(map[string]any{"events": events, "left": left, "dry_run": dry}, func(w io.Writer) {
+				for _, e := range events {
+					eventLine(w, e)
+				}
+				fmt.Fprintf(w, "%d runner(s) left\n", left)
+			})
+			if err == nil && bad {
+				return codeErr{code: exitcode.Environment}
+			}
+			return err
+		},
+	}
+	c.Flags().BoolVar(&dry, "dry-run", false, "say what would be removed")
+	return c
+}
+
+// changePool changes one pool and shows what became of it.
+func changePool(g *globals, c *cobra.Command, name, done string, change func(*fleet.Setup) error) error {
+	if err := fleet.Update(c.Context(), change); err != nil {
+		return err
+	}
+	s, err := fleet.Load()
+	if err != nil {
+		return err
+	}
+	p, _ := s.Pool(name)
+	return printer(g).Emit(map[string]any{"pool": p}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s: %s (%d to %d runners)\n", name, done, p.Min, p.Max)
+	})
+}
+
+func runnersPause(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "pause <pool>", Short: "Let a pool take no new jobs; running ones go on",
+		Example: "  probaci runners pause fast",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			return changePool(g, c, args[0], "paused; it takes no new jobs", func(s *fleet.Setup) error { return s.Pause(args[0], true) })
+		},
+	}
+}
+
+func runnersResume(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "resume <pool>", Short: "Let a paused pool take jobs again",
+		Example: "  probaci runners resume fast",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			return changePool(g, c, args[0], "takes jobs again", func(s *fleet.Setup) error { return s.Pause(args[0], false) })
+		},
+	}
+}
+
+func runnersScale(g *globals) *cobra.Command {
+	var least, most int
+	c := &cobra.Command{
+		Use: "scale <pool>", Short: "Change how many runners a pool has",
+		Long: `scale sets the least and the most runners of a pool. The most is also the limit for the
+browser, which can set less but not more.`,
+		Example: "  probaci runners scale fast --min 1 --max 3",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cc *cobra.Command, args []string) error {
+			if !cc.Flags().Changed("min") && !cc.Flags().Changed("max") {
+				return exitcode.New(exitcode.Usage, "say --min, --max or both")
+			}
+			return changePool(g, cc, args[0], "resized", func(s *fleet.Setup) error {
+				p, _ := s.Pool(args[0])
+				if !cc.Flags().Changed("min") {
+					least = p.Min
+				}
+				if !cc.Flags().Changed("max") { // the limit stays too
+					return s.ScaleWithin(args[0], least, p.Max)
+				}
+				return s.Scale(args[0], least, most)
+			})
+		},
+	}
+	c.Flags().IntVar(&least, "min", 0, "how many wait for work (default: as now)")
+	c.Flags().IntVar(&most, "max", 0, "how many run at once (default: as now)")
+	return c
+}
+
+func runnersStatus(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use: "status", Short: "Show whether probaci runners up is running, and what it last saw",
+		Example: "  probaci runners status --json",
+		Args:    cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			st, err := fleet.Last()
+			if err != nil {
+				return err
+			}
+			return printer(g).Emit(map[string]any{"running": st.Running(), "last": st}, func(w io.Writer) {
+				switch {
+				case !st.Running():
+					fmt.Fprintln(w, "not running; probaci runners up starts runners")
+				case st.Quiet(time.Now()):
+					fmt.Fprintf(w, "running, but it has not looked since %s\n", st.Time)
+				default:
+					fmt.Fprintf(w, "running since %s\n", st.Started)
+				}
+				if !st.Running() {
+					return
+				}
+				columns(w, func(w io.Writer) {
+					for _, r := range st.Runners {
+						fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, r.Stage, r.Pool)
+					}
+				})
+				for _, m := range []map[string]string{st.Problems, st.Unread} {
+					for _, name := range slices.Sorted(maps.Keys(m)) {
+						fmt.Fprintf(w, "problem  %s: %s\n", name, m[name])
+					}
+				}
+			})
+		},
+	}
+}

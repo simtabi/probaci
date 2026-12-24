@@ -1,0 +1,18 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">Runners</h1>{{template "runnertabs" "check"}}</div></div>
+<div class="page-body"><div class="container-xl">
+{{template "projects" .}}
+{{if .Err}}{{template "alert" dict "Title" "The workflows cannot be checked" "Text" .Err}}
+{{else}}{{with .Report}}
+{{if $.Data.Problems}}<div class="alert alert-danger" role="note"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">{{$.Data.Problems}} problem{{if gt $.Data.Problems 1}}s{{end}}</h2><div class="alert-description">Fix them before your own runners serve this repository.</div></div></div>{{end}}
+<section class="card" aria-label="Findings">
+  {{if .Findings}}<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th scope="col">Job</th><th scope="col">Weight</th><th scope="col">What is wrong</th></tr></thead>
+    <tbody>{{range .Findings}}<tr><td class="text-break">{{plain .Job}}<div class="text-secondary small text-nowrap">{{plain .File}}:{{.Line}}</div></td><td>{{if .Problem}}{{template "label" dict "Class" "status-red" "Text" "problem"}}{{else}}{{template "label" dict "Class" "status-yellow" "Text" "warning"}}{{end}}</td><td class="text-break">{{plain .Text}}</td></tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<div class="empty"><p class="empty-title">{{if .Files}}Nothing to fix{{else}}No workflows{{end}}</p><p class="empty-subtitle text-secondary">{{if .Files}}No fork can send a job to your computer from here.{{else}}There is no file in .github/workflows.{{end}}</p></div>{{end}}
+  <div class="card-footer text-secondary">{{.Files}} workflow file{{if ne .Files 1}}s{{end}} read; {{.Jobs}} job{{if ne .Jobs 1}}s{{end}} can reach a runner of your own.</div>
+</section>
+{{end}}{{end}}
+</div></div>
+{{end}}{{end}}

@@ -1,10 +1,10 @@
 {{define "content"}}{{with .Data}}
 <div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center">
-  <div class="col"><div class="page-pretitle">{{if .Each}}{{len .Each}} projects{{else}}{{base .Project}}{{end}} · {{.Input.Tier}}</div><h1 class="page-title">{{if .Running}}Run in progress{{else if .Each}}The run is over{{else}}The run did not finish{{end}}</h1></div>
+  <div class="col"><ol class="breadcrumb mb-1" aria-label="Where you are"><li class="breadcrumb-item"><a href="/runs">Runs</a></li><li class="breadcrumb-item active" aria-current="page">{{if .Each}}{{len .Each}} projects{{else}}{{base .Project}}{{end}}, {{.Input.Tier}}</li></ol><h1 class="page-title">{{if .Running}}Run in progress{{else if .Each}}The run is over{{else}}The run did not finish{{end}}</h1></div>
   {{if and .Running (not $.ReadOnly)}}<div class="col-auto"><form method="post" action="/runs/current/cancel" data-confirm="Jobs that finished keep their results. The ones running now are stopped." data-confirm-title="Cancel this run?" data-confirm-button="Cancel run"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-outline-danger">{{icon "player-stop"}}Cancel run</button></form></div>{{end}}
 </div></div></div>
 <div class="page-body"><div class="container-xl">
-{{if .Err}}<div class="alert alert-danger" role="alert"><div class="alert-icon">{{icon "alert-triangle"}}</div><div><h2 class="alert-heading h4">No record was written</h2><div class="alert-description">{{.Err}}</div></div></div>{{end}}
+{{if .Err}}{{template "alert" dict "Title" "No record was written" "Text" .Err}}{{end}}
 {{if and .Each (not .Running)}}<section class="card mb-3" aria-labelledby="each">
   <div class="card-header"><h2 class="card-title" id="each">Projects</h2></div>
   <div class="list-group list-group-flush">
@@ -15,8 +15,9 @@
   <div class="col-lg-4">
     <section class="card" aria-labelledby="jobs">
       <div class="card-header"><h2 class="card-title" id="jobs">Jobs</h2><div class="card-actions text-secondary" id="progress" role="status">{{if not .Jobs}}{{if .Running}}Preparing{{end}}{{end}}</div></div>
+      <progress class="progress progress-sm w-100" id="bar" max="1" value="0" aria-label="Jobs that are over"{{if not .Running}} hidden{{end}}></progress>
       <div class="list-group list-group-flush" id="job-list">
-        {{range .Jobs}}<div class="list-group-item d-flex justify-content-between align-items-start"><span class="text-break">{{plain .Job}}<span class="d-block text-secondary small" data-role="reason">{{.Reason}}</span></span><span class="text-nowrap ms-2"><span class="text-secondary small me-2" data-role="time">{{if ne .Status "pending"}}{{dur .Elapsed}}{{end}}</span><span class="badge {{badge .Status}}" data-role="status">{{.Status}}</span></span></div>{{end}}
+        {{range .Jobs}}<div class="list-group-item d-flex justify-content-between align-items-start"><span class="text-break">{{plain .Job}}<span class="d-block text-secondary small" data-role="reason">{{.Reason}}</span></span><span class="text-nowrap ms-2"><span class="text-secondary small me-2" data-role="time">{{if ne .Status "pending"}}{{dur .Elapsed}}{{end}}</span><span class="status {{status .Status}}"><span class="status-dot{{if eq .Status "running"}} status-dot-animated{{end}}"></span><span data-role="status">{{.Status}}</span></span></span></div>{{end}}
       </div>
     </section>
   </div>
