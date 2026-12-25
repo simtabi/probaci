@@ -17,9 +17,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     has files that end lines in that way, set it with `git config --global`.
   - **A file whose lines end in CRLF, or partly so, where neither the commit nor git would have that, counts as a
     `hidden-edit`**, although `* text=auto` makes git call it unchanged. Delete it and run `git checkout -- FILE`.
+    Files in UTF-16, and `text` files that git takes for binary, are looked at too. A file with a filter is left to that
+    filter.
+  - An attributes file that a conditional include of your global configuration names counts.
   - Only the run state of the project itself is left out of the check for uncommitted changes. A file in another folder
     named `.probaci/runs` counts, and so does one that was moved there.
   - A repository that git cannot read is an error, no longer taken for a project without git.
+- **Sparse checkouts.** A run left out the files that a sparse checkout leaves out, so a test could be missing from a
+  passing run. They are now part of every run, as the git index has them, and a partial clone fetches what it lacks. A
+  file that cannot be written ends the run with exit 4.
 - **Signed approvals.** `require_signed_approvals` accepted whatever signing program the repository named. Now only your
   own git configuration says which program and keys count, and a key must be fully trusted.
 - probaci runs gosec on itself in the pre-push and full tiers, as its CI does.
@@ -329,7 +335,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (exit 5) and makes the run dirty. Git hides edits to such a file, so a run could pass on content
   that was in no commit. If you use either flag on purpose, clear it with
   `git update-index --no-assume-unchanged --no-skip-worktree <file>`, or have a person approve it.
-  Files that a sparse checkout leaves out do not count.
+  Files that a sparse checkout leaves out do not count: a run takes them from the index.
 - **`$PROBACI_OUT` reaches a job only as an environment variable.** Its value used to be pasted into
   the script, so a project path with a space lost the output or overwrote a neighbouring file, a path
   with shell characters ran as shell, and VM jobs wrote to a path that exists only on the host.

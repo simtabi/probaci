@@ -39,7 +39,6 @@ What probaci cannot do yet, and what it would take.
 | The tools image is built on each machine (`make tools-image`) from a probaci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
 | Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
-| Files that a sparse checkout leaves out are not in the run, and whoever can write the project's git folder can turn one on. A test left out that way is noticed only when the last passing run had it | refusing the push and the status when files below the project are left out |
 | Git submodules are not part of a run; it says so when a project has them | copying each submodule at its recorded commit |
 | The `eval` job runs on this machine with live credentials; it runs in a copy without what other jobs added and refuses to start when one changed the project, but its own script is trusted | running the eval in a container behind the same capped server |
 | macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |
