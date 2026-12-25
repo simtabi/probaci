@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -225,12 +226,12 @@ func TestPinsAreComparedWithTheReleases(t *testing.T) {
 	releasesURL = srv.URL
 	release := func(version, at, sum string) string {
 		assets := ""
-		for _, p := range Pins()[1:] {
-			digest := p.SHA256
+		for _, f := range linux[0].Files {
+			digest := f.SHA256
 			if sum != "" {
 				digest = sum
 			}
-			assets += `,{"name":"` + p.Name + `","digest":"sha256:` + digest + `"}`
+			assets += `,{"name":"` + path.Base(f.URL) + `","digest":"sha256:` + digest + `"}`
 		}
 		return `{"tag_name":"v` + version + `","published_at":"` + at + `T00:00:00Z","assets":[` + strings.TrimPrefix(assets, ",") + `]}`
 	}

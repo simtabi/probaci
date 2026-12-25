@@ -100,6 +100,7 @@
 {{define "runnertabs"}}
 <div class="page-header-tabs"><ul class="nav nav-bordered flex-nowrap overflow-x-auto overflow-y-hidden text-nowrap" aria-label="Runners">
   <li class="nav-item"><a class="nav-link{{if eq . "all"}} active{{end}}"{{if eq . "all"}} aria-current="page"{{end}} href="/runners">Now</a></li>
+  <li class="nav-item"><a class="nav-link{{if eq . "images"}} active{{end}}"{{if eq . "images"}} aria-current="page"{{end}} href="/runners/images">Images</a></li>
   <li class="nav-item"><a class="nav-link{{if eq . "connections"}} active{{end}}"{{if eq . "connections"}} aria-current="page"{{end}} href="/runners/connections">Connections</a></li>
   <li class="nav-item"><a class="nav-link{{if eq . "check"}} active{{end}}"{{if eq . "check"}} aria-current="page"{{end}} href="/runners/check">Workflow check</a></li>
 </ul></div>

@@ -140,7 +140,9 @@ func (s *Server) runnersChanged(w http.ResponseWriter, r *http.Request) {
 		if len(d.Events) > 0 {
 			newest = d.Events[0]
 		}
-		return fmt.Sprintf("%+v %+v %v %v %s %d %+v", d.Pools, d.Last, d.Up, d.Quiet, d.Err, len(d.Events), newest)
+		images, _ := fleet.Images() // not VMPal: this looks every second
+		work, _ := fleet.LastWork()
+		return fmt.Sprintf("%+v %+v %v %+v %+v %v %v %s %d %+v", images, work, work.Running(), d.Pools, d.Last, d.Up, d.Quiet, d.Err, len(d.Events), newest)
 	}
 	before := look()
 	fmt.Fprint(w, ": watching\n\n")
@@ -413,6 +415,7 @@ func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) { s.endRun
 type newPoolData struct {
 	Err         string
 	Connections []fleet.Connection
+	Images      []fleet.VMImage // with GitHub's runner
 	Form        map[string]string
 }
 
@@ -422,11 +425,21 @@ func (s *Server) newPool(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) poolForm(w http.ResponseWriter, r *http.Request, status int, problem string, form map[string]string) {
 	setup, d := s.seeRunners()
-	s.page(w, r, status, "new-pool", "runners", "New pool", newPoolData{Err: cmp.Or(report.Plain(problem), d.Err), Connections: setup.Connections, Form: form})
+	images, err := usableImages()
+	if err != nil && problem == "" {
+		problem = err.Error()
+	}
+	s.page(w, r, status, "new-pool", "runners", "New pool", newPoolData{Err: cmp.Or(report.Plain(problem), d.Err), Connections: setup.Connections, Images: images, Form: form})
+}
+
+// usableImages are those that a pool can be given from here.
+func usableImages() ([]fleet.VMImage, error) {
+	all, err := fleet.Images()
+	return slices.DeleteFunc(all, func(i fleet.VMImage) bool { return !i.Has("github") }), err
 }
 
 func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
-	form, ok := s.fields(w, r, "name", "on", "labels", "min", "max", "cpus", "memory", "minutes", "backend")
+	form, ok := s.fields(w, r, "name", "on", "labels", "min", "max", "cpus", "memory", "minutes", "backend", "vm")
 	if !ok {
 		return
 	}
@@ -448,6 +461,13 @@ func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
 			err = bad
 		}
 	}
+	if vm := form.Get("vm"); p.Backend == "vm" && vm != "" {
+		images, unread := usableImages()
+		if !slices.ContainsFunc(images, func(i fleet.VMImage) bool { return i.Name == vm }) {
+			err = cmp.Or(err, unread, errors.New("choose one of the images")) // another VM only from the terminal
+		}
+		p.VM = vm
+	}
 	if p.Backend != "vm" && p.Backend != "container" { // the host only from the terminal
 		err = errors.New("choose a container or a VM")
 	}
@@ -463,11 +483,7 @@ func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		back := map[string]string{}
-		for name := range form {
-			back[name] = form.Get(name)
-		}
-		s.poolForm(w, r, http.StatusBadRequest, err.Error(), back)
+		s.poolForm(w, r, http.StatusBadRequest, err.Error(), formBack(form))
 		return
 	}
 	http.Redirect(w, r, "/runners/pools/"+url.PathEscape(p.Name), http.StatusSeeOther)

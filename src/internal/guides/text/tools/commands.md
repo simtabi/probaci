@@ -39,7 +39,11 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>`; `--org`, `--token-from`, `--name`, `--api-url`, `--dry-run` |
 | `runners pool add\|edit\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--image`, `--vm`, `--i-understand`, `--dry-run` |
-| `runners vm prepare [vm]` | install GitHub's runner, git and Docker in a VM, for pools with `--backend vm`; `--show` |
+| `runners image build [name]` | make a VM image with every runner, Docker and tools in it, for pools with `--backend vm`; `--processor`, `--only`, `--languages`, `--dry-run` |
+| `runners image list`, `runners image show <name>` | the images, what is in them, and the pools that use them |
+| `runners image check [name]` | whether they are there, shut down and up to date; exit 1 when not |
+| `runners image refresh <name>`, `runners image remove <name>` | make one anew in its place; move one to the Trash (`--yes`) |
+| `runners vm prepare [vm]` | put the same into a VM that you made; `--only`, `--languages`, `--show` |
 | `runners import ci-vm` | make the connection and pool that ci-vm served; `--repo`, `--org`, `--on`, `--token-from`, `--dry-run` |
 | `runners up` | start runners when jobs wait, until Ctrl-C; `--pool`, `--once`, `--dry-run` |
 | `runners down` | let running jobs finish, remove every runner, and end `up` |

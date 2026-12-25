@@ -148,7 +148,7 @@ func TestChangesNeedTheFlag(t *testing.T) {
 	both := newServer(t, true, project(t, conf))
 	both.opts.ManageRunners = true // the command line refuses this; the routes do too
 	both.handler = both.protect(both.routes())
-	changes := []string{"/runners/new-pool", "/runners/pools/fast/pause", "/runners/pools/fast/resume", "/runners/pools/fast/scale", "/runners/" + aRunner + "/drain", "/runners/" + aRunner + "/remove"}
+	changes := []string{"/runners/new-pool", "/runners/pools/fast/pause", "/runners/pools/fast/resume", "/runners/pools/fast/scale", "/runners/" + aRunner + "/drain", "/runners/" + aRunner + "/remove", "/runners/images", "/runners/images/probaci-base/refresh", "/runners/images/probaci-base/remove"}
 	for what, s := range map[string]*Server{"without the flag": newServer(t, false, project(t, conf)), "read-only": newServer(t, true, project(t, conf)), "both": both} {
 		b := signIn(t, s)
 		for _, path := range changes {
@@ -249,18 +249,22 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 	setup(t, oneConnection+onePool)
 	b := managing(t)
 	allowed := map[string][]string{
-		"/runners/new-pool":          {"backend", "cpus", "labels", "max", "memory", "min", "minutes", "name", "on"},
+		"/runners/new-pool":          {"backend", "cpus", "labels", "max", "memory", "min", "minutes", "name", "on", "vm"},
 		"/runners/pools/fast/pause":  nil,
 		"/runners/pools/fast/resume": nil,
 		"/runners/pools/fast/scale":  {"max", "min", "was_max", "was_min"},
 
 		"/runners/" + aRunner + "/drain":  nil,
 		"/runners/" + aRunner + "/remove": nil,
+
+		"/runners/images":                      {"languages", "name", "processor", "with-azure", "with-buildkite", "with-forgejo", "with-gitea", "with-github", "with-gitlab", "with-woodpecker"},
+		"/runners/images/probaci-base/refresh": nil,
+		"/runners/images/probaci-base/remove":  nil,
 	}
-	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
+	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container", "processor": "arm64"}
 	tried := 0
 	for path, fields := range allowed {
-		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "command", "path", "reuse", "min", "max", "name", "on"} {
+		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "system", "vm", "command", "path", "reuse", "min", "max", "name", "on"} {
 			if slices.Contains(fields, extra) {
 				continue
 			}
@@ -292,7 +296,8 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 	}
 	// What the pages send is exactly that list.
 	field := regexp.MustCompile(`<(?:input|select)[^>]* name="([^"]+)"`)
-	for page, path := range map[string]string{"/runners/new-pool": "/runners/new-pool", "/runners/pools/fast": "/runners/pools/fast/scale"} {
+	vmpalSays(t, "")
+	for page, path := range map[string]string{"/runners/images": "/runners/images", "/runners/new-pool": "/runners/new-pool", "/runners/pools/fast": "/runners/pools/fast/scale"} {
 		_, form, _ := strings.Cut(b.get(page).Body.String(), `action="`+path+`"`)
 		form, _, _ = strings.Cut(form, "</form>")
 		var names []string
