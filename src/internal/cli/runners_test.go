@@ -152,7 +152,8 @@ func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 			t.Errorf("%v has no fix", c)
 		}
 	}
-	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn", "runner version": "warn", "disk": got["disk"]}
+	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn", "runner version": "warn"}
+	delete(got, "disk") // as full as this machine is, and not looked at on Windows
 	if code != 4 || !maps.Equal(got, want) || strings.Contains(out, secret) || !strings.Contains(out, "no daemon here") {
 		t.Errorf("%d %s", code, out)
 	}

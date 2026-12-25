@@ -3,6 +3,7 @@ package gitx_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -43,7 +44,10 @@ func TestPathsAreRelativeToTheProject(t *testing.T) {
 // quoted name matches no file, glob or rule.
 func TestUnusualFileNamesSurvive(t *testing.T) {
 	testutil.Isolate(t)
-	names := []string{"größe_test.go", " lead.go", "tab\tname.go"}
+	names := []string{"größe_test.go", " lead.go"}
+	if runtime.GOOS != "windows" { // which has no such names
+		names = append(names, "tab\tname.go")
+	}
 	files := map[string]string{}
 	for _, n := range names {
 		files[n] = "package a\n"

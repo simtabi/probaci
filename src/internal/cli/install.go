@@ -130,6 +130,19 @@ func installProgram(from, to string) error {
 	return os.Rename(tmp.Name(), to)
 }
 
+// removeFile removes f. Windows does not remove a program that is running, as this one is
+// when it removes itself, but lets it be moved, so it goes to the folder for temporary files.
+func removeFile(f string) error {
+	err := os.Remove(f)
+	if err != nil && runtime.GOOS == "windows" {
+		aside := filepath.Join(os.TempDir(), fmt.Sprintf("removed-%d-%s", os.Getpid(), filepath.Base(f)))
+		if os.Rename(f, aside) == nil {
+			return nil
+		}
+	}
+	return err
+}
+
 func cmdUninstall(g *globals) *cobra.Command {
 	var dir string
 	var system, purge, dry bool
@@ -168,7 +181,7 @@ key, the dependency caches ("probaci clean --caches") and everything in a projec
 					continue
 				}
 				if !dry {
-					if err := os.Remove(f); err != nil {
+					if err := removeFile(f); err != nil {
 						stayed = errors.Join(stayed, err)
 						continue
 					}

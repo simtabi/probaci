@@ -230,7 +230,7 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 					}
 					if ch {
 						rel, _ := filepath.Rel(root, p)
-						res.Written = append(res.Written, rel)
+						res.Written = append(res.Written, filepath.ToSlash(rel))
 					}
 				}
 			}

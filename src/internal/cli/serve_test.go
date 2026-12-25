@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,9 @@ func TestServePrintsOneDocumentAndServes(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(page), "Overview") {
 		t.Errorf("the address answered %d", resp.StatusCode)
+	}
+	if runtime.GOOS == "windows" {
+		return // no program can send Ctrl-C to one other there
 	}
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)

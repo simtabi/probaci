@@ -27,15 +27,18 @@ func openLocked(path string) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-// Alive reports whether a process with this ID exists on this machine.
+// Alive reports whether a process with this ID runs on this machine. Windows keeps what
+// it knows of an ended process for as long as another program has it open, so finding one
+// is not enough.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	p, err := os.FindProcess(pid)
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid)) // #nosec G115 -- checked above
 	if err != nil {
-		return false
+		return errors.Is(err, syscall.ERROR_ACCESS_DENIED) // another person's
 	}
-	_ = p.Release()
-	return true
+	defer func() { _ = syscall.CloseHandle(h) }()
+	state, err := syscall.WaitForSingleObject(h, 0)
+	return err == nil && state == syscall.WAIT_TIMEOUT
 }

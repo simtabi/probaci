@@ -106,6 +106,7 @@ func TestLineEndingsOfFilesThatGitCallsBinaryAreFound(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.Isolate(t)
+			global(t, "[core]\n\teol = lf\n") // git for Windows would write CRLF itself
 			repo := testutil.Repo(t, map[string]string{".gitattributes": c.attributes, "sub/a.x": c.lf})
 			wantHidden(t, repo)
 			testutil.Write(t, repo, map[string]string{"sub/a.x": c.crlf})

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/config"
+	"github.com/simtabi/probaci/src/internal/gitx"
 	"github.com/simtabi/probaci/src/internal/store"
 	"github.com/simtabi/probaci/src/internal/vm"
 )
@@ -97,21 +98,21 @@ type Host struct{}
 func (Host) Name() string { return "host" }
 
 func (Host) Exec(ctx context.Context, s Spec) (int, error) {
-	shell := "sh"
-	if runtime.GOOS == "windows" {
-		if _, err := exec.LookPath("bash"); err == nil {
-			shell = "bash"
-		}
+	shell, err := gitx.Shell()
+	if err != nil {
+		return -1, envErr("host runner: %v", err)
 	}
-	if _, err := exec.LookPath(shell); err != nil {
-		return -1, envErr("host runner needs %s on PATH", shell)
+	args := []string{"-c", s.Script}
+	if runtime.GOOS == "windows" { // where sh is bash, which splits a file name at its spaces unless told to be sh
+		args = append([]string{"--posix"}, args...)
 	}
-	cmd := exec.Command(shell, "-c", s.Script)
+	cmd := exec.Command(shell, args...)
 	cmd.Dir = filepath.Join(s.Work, filepath.FromSlash(s.Subdir))
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok && passHostVar(k) {
-			env[k] = v
+		k, v, _ := strings.Cut(kv, "=")
+		if name := hostVar(k, runtime.GOOS == "windows"); name != "" {
+			env[name] = v
 		}
 	}
 	maps.Copy(env, s.Env)
@@ -130,14 +131,13 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 		env["NO_PROXY"], env["no_proxy"] = "localhost,127.0.0.1", "localhost,127.0.0.1"
 	}
 	cmd.Env = sortedEnv(env)
-	setProcessGroup(cmd)
 	read, write, err := os.Pipe()
 	if err != nil {
 		return -1, envErr("output: %v", err)
 	}
 	defer read.Close()
 	cmd.Stdout, cmd.Stderr = write, write
-	err = cmd.Start()
+	kill, err := startInGroup(cmd)
 	write.Close()
 	if err != nil {
 		return -1, envErr("start: %v", err)
@@ -148,9 +148,9 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 	cancelled := false
 	select {
 	case err = <-done:
-		killProcessGroup(cmd) // what the job left running ends with it
+		kill() // what the job left running ends with it
 	case <-ctx.Done():
-		killProcessGroup(cmd)
+		kill()
 		err = <-done
 		cancelled = true
 	}
@@ -227,15 +227,31 @@ func (o *jobOutput) finish(ctx context.Context) {
 	}
 }
 
-// passHostVar decides which host variables a host-runner job inherits. Secrets
-// and tokens in the parent environment are not passed: a job sees only what its
-// config declares.
-func passHostVar(k string) bool {
-	switch k {
-	case "PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SHELL", "TERM", "SystemRoot", "ComSpec", "PATHEXT", "GOPATH", "GOROOT", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOPROXY", "GOPRIVATE", "GONOSUMDB", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME", "ANDROID_HOME", "DOTNET_ROOT", "NVM_DIR", "PYENV_ROOT", "VIRTUAL_ENV", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "SSL_CERT_FILE", "COMPOSER_HOME", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PIP_CACHE_DIR":
-		return true
+// hostVars are the variables of this machine that a job on the host sees. Secrets and
+// tokens in the parent environment are not passed: a job sees only what its config
+// declares.
+var hostVars = []string{"PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SHELL", "TERM", "SystemRoot", "ComSpec", "PATHEXT", "GOPATH", "GOROOT", "GOMODCACHE", "GOCACHE", "GOFLAGS", "GOTOOLCHAIN", "GOPROXY", "GOPRIVATE", "GONOSUMDB", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME", "ANDROID_HOME", "DOTNET_ROOT", "NVM_DIR", "PYENV_ROOT", "VIRTUAL_ENV", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "SSL_CERT_FILE", "COMPOSER_HOME", "GOLANGCI_LINT_CACHE", "npm_config_cache", "PIP_CACHE_DIR"}
+
+// windowsVars are those that programs on Windows need beside them, to find their own
+// caches, settings and libraries.
+var windowsVars = []string{"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemDrive", "windir", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+
+// hostVar is the name under which a job sees the variable k, or "" when it does not.
+// Windows does not tell capitals apart in these names, and calls PATH "Path".
+func hostVar(k string, windows bool) string {
+	for _, name := range hostVars {
+		if k == name || windows && strings.EqualFold(k, name) {
+			return name
+		}
 	}
-	return false
+	if windows {
+		for _, name := range windowsVars {
+			if strings.EqualFold(k, name) {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 func exitStatus(err error) (int, error) {

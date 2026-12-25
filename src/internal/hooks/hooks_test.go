@@ -3,6 +3,7 @@ package hooks_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestInstallKeepsAndRestoresExistingHook(t *testing.T) {
 	if !strings.Contains(string(b), hooks.Marker) || !strings.Contains(string(b), "pre-commit.pre-probaci") {
 		t.Fatalf("hook: %s", b)
 	}
-	if fi, _ := os.Stat(filepath.Join(hookDir, "pre-push")); fi.Mode()&0o111 == 0 {
+	if fi, _ := os.Stat(filepath.Join(hookDir, "pre-push")); runtime.GOOS != "windows" && fi.Mode()&0o111 == 0 {
 		t.Fatal("hook not executable")
 	}
 	if _, err := hooks.Install(dir, "git"); err != nil {

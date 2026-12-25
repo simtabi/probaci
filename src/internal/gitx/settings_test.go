@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ import (
 // Settings in the project's own .git folder can make git call an edited file clean.
 func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
-	for name, hide := range map[string]func(t *testing.T, repo, file string){
+	ways := map[string]func(t *testing.T, repo, file string){
 		"clean filter": func(t *testing.T, repo, file string) {
 			testutil.Write(t, repo, map[string]string{".git/info/attributes": "a.go filter=f\n"})
 			testutil.Git(t, repo, "config", "filter.f.clean", "git show HEAD:%f")
@@ -50,23 +51,6 @@ func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 			testutil.Write(t, repo, map[string]string{".git/info/attributes": "a.go working-tree-encoding=UTF-16LE\n", "a.go": "p\x00a\x00c\x00k\x00a\x00g\x00e\x00 \x00a\x00\n\x00"})
 			testutil.Git(t, repo, "add", "a.go")
 		},
-		"the executable bit": func(t *testing.T, repo, file string) {
-			testutil.Git(t, repo, "config", "core.fileMode", "false")
-			if err := os.Chmod(file, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		},
-		"a link": func(t *testing.T, repo, file string) {
-			if err := errors.Join(os.Remove(file), os.Symlink("b.go", file)); err != nil {
-				t.Fatal(err)
-			}
-			testutil.Git(t, repo, "add", "a.go")
-			testutil.Git(t, repo, "commit", "-qm", "link")
-			testutil.Git(t, repo, "config", "core.symlinks", "false")
-			if err := errors.Join(os.Remove(file), os.WriteFile(file, []byte("b.go"), 0o644)); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"line endings": func(t *testing.T, repo, file string) {
 			testutil.Git(t, repo, "config", "core.autocrlf", "true")
 			testutil.Write(t, repo, map[string]string{"a.go": "package a\r\n"})
@@ -91,7 +75,27 @@ func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-	} {
+	}
+	if runtime.GOOS != "windows" { // which keeps neither, so git reads a file there as the commit has it
+		ways["the executable bit"] = func(t *testing.T, repo, file string) {
+			testutil.Git(t, repo, "config", "core.fileMode", "false")
+			if err := os.Chmod(file, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ways["a link"] = func(t *testing.T, repo, file string) {
+			if err := errors.Join(os.Remove(file), os.Symlink("b.go", file)); err != nil {
+				t.Fatal(err)
+			}
+			testutil.Git(t, repo, "add", "a.go")
+			testutil.Git(t, repo, "commit", "-qm", "link")
+			testutil.Git(t, repo, "config", "core.symlinks", "false")
+			if err := errors.Join(os.Remove(file), os.WriteFile(file, []byte("b.go"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, hide := range ways {
 		t.Run(name, func(t *testing.T) {
 			testutil.Isolate(t)
 			repo := testutil.Repo(t, map[string]string{"a.go": "package a\n"})
@@ -295,6 +299,7 @@ func TestAnotherSpellingOfTheSameTextIsFound(t *testing.T) {
 // refuses "set -e\\r" goes on after a failure.
 func TestOtherLineEndingsAreFound(t *testing.T) {
 	testutil.Isolate(t)
+	global(t, "[core]\n\teol = lf\n") // git for Windows would write CRLF itself
 	repo := testutil.Repo(t, map[string]string{
 		"t.sh": "set -e\nfalse\necho ok\n", "m.sh": "false\ntrue\n", "w.bat": "a\nb\n", "one.txt": "a\n",
 		".gitattributes": "* text=auto\n*.bat eol=crlf\n",
@@ -473,7 +478,7 @@ func TestASignatureIsJudgedByThePersonsOwnSettings(t *testing.T) {
 	}
 	testutil.Write(t, dir, map[string]string{
 		"allowed":   "human@example.com " + string(public),
-		"gitconfig": "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tallowedSignersFile = " + filepath.Join(dir, "allowed") + "\n",
+		"gitconfig": "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tallowedSignersFile = " + filepath.ToSlash(filepath.Join(dir, "allowed")) + "\n",
 		"fake": `#!/bin/sh
 case "$*" in
 *--verify*) printf '[GNUPG:] %s\n' NEWSIG 'GOODSIG 0000000000000000 Someone' 'VALIDSIG 0' 'TRUST_ULTIMATE 0 pgp' ;;

@@ -3,6 +3,7 @@ package ghimport
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +86,9 @@ func TestAStepsTimeoutIsApplied(t *testing.T) {
 
 // Without a timeout program the step still runs.
 func TestAStepsTimeoutNeedsNoProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // the programs of Git's shell do not run from another folder
+	}
 	res := importFile(t, "on: push\njobs:\n  a:\n    steps: [{run: 'echo reached', timeout-minutes: 5}]\n")
 	bin := t.TempDir()
 	for _, p := range []string{"sh", "mktemp", "touch", "rm"} { // everything but timeout

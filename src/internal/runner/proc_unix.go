@@ -10,17 +10,14 @@ import (
 	"syscall"
 )
 
-func setProcessGroup(cmd *exec.Cmd) {
+// startInGroup starts cmd in a process group of its own. kill ends the job and everything
+// it spawned, so a cancelled run leaves no test server or watcher behind.
+func startInGroup(cmd *exec.Cmd) (kill func(), err error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-}
-
-// killProcessGroup kills the job and everything it spawned, so a cancelled run
-// leaves no test server or watcher behind.
-func killProcessGroup(cmd *exec.Cmd) {
-	if cmd.Process == nil {
-		return
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	return func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }, nil
 }
 
 // giveTo makes everything under dir belong to uid, so a job that is not root can

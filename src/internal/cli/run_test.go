@@ -138,7 +138,7 @@ func TestOneWorkflowIsRunByTheNameOfItsJobs(t *testing.T) {
 
 func TestDryRunListsTheJobsAndRunsNothing(t *testing.T) {
 	testutil.Isolate(t)
-	marker := filepath.Join(t.TempDir(), "ran")
+	marker := filepath.ToSlash(filepath.Join(t.TempDir(), "ran"))
 	dir := testutil.Repo(t, map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n" +
 		"  - {name: check, kind: custom, tiers: [pre-push], run: \"touch '" + marker + "' # \\e[31mred\"}\n  - {name: later, kind: custom, tiers: [full], run: 'true'}\n  - {name: real, kind: eval, tiers: [pre-push], builtin: eval}\n"})
 	out, code := pbc(t, dir, "run", "--dry-run", "--json")
