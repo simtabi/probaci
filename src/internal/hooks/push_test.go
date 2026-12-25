@@ -108,7 +108,7 @@ func TestOldHooksAreNamed(t *testing.T) {
 
 func TestARunInASubfolderIsNoChange(t *testing.T) {
 	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{"app/a.go": "package a\n"})
+	dir := testutil.Repo(t, map[string]string{"app/a.go": "package a\n", "app/.probaci.yml": "version: 1\n"})
 	testutil.Write(t, dir, map[string]string{"app/.probaci/last": "x", "app/.probaci/runs/x/record.json": "{}"})
 	head := testutil.Git(t, dir, "rev-parse", "HEAD")
 	refs := "refs/heads/main " + head + " refs/heads/main " + strings.Repeat("0", 40) + "\n"
@@ -118,5 +118,12 @@ func TestARunInASubfolderIsNoChange(t *testing.T) {
 	testutil.Write(t, dir, map[string]string{"app/b.go": "package a\n"})
 	if err := hooks.CheckPush(dir, strings.NewReader(refs)); err == nil {
 		t.Error("a new file is no change")
+	}
+	if err := os.Remove(filepath.Join(dir, "app", "b.go")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Write(t, dir, map[string]string{"lib/.probaci/last": "x"}) // no project there, so a run copies it
+	if err := hooks.CheckPush(dir, strings.NewReader(refs)); err == nil {
+		t.Error("a file named like run state is no change")
 	}
 }

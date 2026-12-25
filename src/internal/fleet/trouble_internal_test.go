@@ -52,6 +52,88 @@ func TestARunnerOfAnotherPlaceIsNotRemovedByItsNumber(t *testing.T) {
 	}
 }
 
+// A runner of an earlier version does not say which place it serves.
+func TestARunnerWithoutAPlaceDoesNotCostAnotherItsNumber(t *testing.T) {
+	for _, state := range []string{"running", "exited"} {
+		w := newWorld(t, "min: 0, max: 1")
+		s := w.opened()
+		name := "probaci-fast-" + s.id + "-aaaaaa"
+		w.ok(os.WriteFile(filepath.Join(w.dir, "c", name), []byte("fast|widgets|21|1800000000||30m"), 0o600))
+		w.runners[21] = &Runner{ID: 21, Name: "office-mac", Status: "online"}
+		w.set(name, state, 0)
+		w.now = w.now.Add(time.Hour)
+		for range missingBusy + 1 {
+			w.step(s, true)
+		}
+		if w.runners[21] == nil || len(w.containers()) != 0 && w.read("stopped") == "" {
+			t.Errorf("%s: %v, %v left", state, w.runners, w.containers())
+		}
+	}
+}
+
+func TestARunnerThatNamesGitHubsOwnServerIsStillOurs(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	s := w.opened()
+	name := "probaci-fast-" + s.id + "-aaaaaa"
+	w.ok(os.WriteFile(filepath.Join(w.dir, "c", name), []byte("fast|widgets|21|1800000000|https://api.github.com acme/widgets|30m"), 0o600))
+	w.runners[21] = &Runner{ID: 21, Name: name, Status: "online"}
+	w.set(name, "running", 0)
+	w.step(s, true)
+	if w.runners[21] != nil || w.said("problem") != "" {
+		t.Errorf("%v %s", w.runners, w.said("problem"))
+	}
+}
+
+func TestAJobThatTheListLeavesOutKeepsItsLimit(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.opened()
+	w.step(s, false)
+	r := w.runner()
+	r.Status, r.Busy, w.unlisted = "online", true, true
+	w.now = w.now.Add(10 * time.Minute)
+	for range missingBusy + 1 {
+		w.step(s, false)
+	}
+	if w.read("stopped") != "" {
+		t.Fatal("GitHub says that it has a job")
+	}
+	w.now = w.now.Add(31 * time.Minute)
+	if w.step(s, false); w.read("stopped") == "" {
+		t.Error("its job takes longer than it may")
+	}
+}
+
+func TestARunnerLeftBehindIsUnknownDuringADownload(t *testing.T) {
+	w := newWorld(t, "min: 1, max: 1")
+	s := w.supervisor()
+	s.seen = &Status{Runners: []Seen{{Name: "probaci-fast-01234567-aaaaaa", Pool: "fast", On: "widgets", Stage: "busy"}}}
+	s.publish()
+	w.flag("absent", true)
+	ctx, stop := context.WithCancel(context.Background())
+	done := w.up(ctx, w.supervisor())
+	w.until("it is found", func() bool { st, _ := Last(); return st.Running() })
+	if st, _ := Last(); len(st.Runners) != 1 || st.Runners[0].Stage != "unknown" {
+		t.Errorf("%+v", st.Runners)
+	}
+	stop()
+	w.ok(<-done)
+}
+
+// A supervisor that serves another pool knows nothing of this one's runners.
+func TestARunnerOfAPoolNobodyLooksAfterIsUnknown(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	name := "probaci-fast-01234567-aaaaaa"
+	w.ok(os.WriteFile(filepath.Join(w.dir, "c", name), nil, 0o600))
+	for only, want := range map[string]string{"": "ended", "fast": "ended", "slow": "unknown"} {
+		s := w.supervisor()
+		s.seen = &Status{PID: os.Getpid(), Only: only}
+		s.publish()
+		if r, err := Show(context.Background(), filepath.Join(w.dir, "docker"), name); err != nil || r.Stage != want {
+			t.Errorf("serving %q: %s %v, want %s", only, r.Stage, err, want)
+		}
+	}
+}
+
 func TestAnIdleCloneIsRenewedBeforeItsVMEnds(t *testing.T) {
 	w := vmWorld(t, "min: 1, max: 1")
 	s := w.openedVM()

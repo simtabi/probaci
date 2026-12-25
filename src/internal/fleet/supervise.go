@@ -225,6 +225,12 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	defer answered(askDown)
 	s.stop = ctx
 	s.seen = &Status{Started: s.Now().UTC().Format(time.RFC3339), PID: os.Getpid(), Only: s.Only}
+	if last, err := Last(); err == nil { // what an earlier one left is there until a look says otherwise
+		for _, r := range last.Runners {
+			r.Stage = "unknown"
+			s.seen.Runners = append(s.seen.Runners, r)
+		}
+	}
 	defer func() {
 		s.seen.Ended = true
 		s.publish()
@@ -379,7 +385,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 			}
 		}
 	}
-	strange := func(m machine, c Connection) bool { return m.place != "" && m.place != c.where() }
+	strange := func(m machine, c Connection) bool { return m.place != "" && sameWhere(m.place) != c.where() }
 	for _, c := range setup.Connections {
 		seen[c.Name] = true
 		here := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return m.on != c.Name || strange(m, c) || s.sole != "" && m.name != s.sole })
@@ -397,7 +403,7 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 		kept, err := s.place(ctx, glance{c, pools, here, all, drain, stage, wants, len(setup.Connections), hidden})
 		alive = append(alive, kept...)
 		for _, m := range kept { // the next connection may be to the same place
-			if !slices.ContainsFunc(all, func(o machine) bool { return o.name == m.name }) {
+			if m.name != "" && !slices.ContainsFunc(all, func(o machine) bool { return o.name == m.name }) { // a dry run names none
 				all = append(all, m)
 			}
 		}
@@ -494,6 +500,19 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 		}
 	}
 
+	// late ends a job that has run for longer than it may.
+	late := func(m machine) error {
+		longest := m.limit // as it was when the runner started
+		if i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool }); i >= 0 && longest == 0 {
+			longest, _ = time.ParseDuration(pools[i].Timeout)
+		}
+		if longest == 0 || s.Dry || s.Now().Sub(s.busy[m.name]) <= longest {
+			return nil
+		}
+		s.say("stopped", m.pool, m.name, "its job took longer than "+longest.String())
+		stage[m.name] = "stopping"
+		return s.halt(ctx, m)
+	}
 	idle, working := map[string][]machine{}, map[string]int{}
 	for _, m := range alive {
 		r, known := at[m.name]
@@ -528,19 +547,8 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				}
 				continue
 			}
-			longest := m.limit // as it was when the runner started
-			if i := slices.IndexFunc(pools, func(p Pool) bool { return p.Name == m.pool }); i >= 0 && longest == 0 {
-				longest, _ = time.ParseDuration(pools[i].Timeout)
-			}
-			if longest == 0 || s.Dry {
-				continue
-			}
-			if s.Now().Sub(s.busy[m.name]) > longest {
-				s.say("stopped", m.pool, m.name, "its job took longer than "+longest.String())
-				stage[m.name] = "stopping"
-				if err := s.halt(ctx, m); err != nil {
-					return alive, err
-				}
+			if err := late(m); err != nil {
+				return alive, err
 			}
 		case s.missing[m.name] > 0 && s.missing[m.name] < enough && l.wants[m.name] != atOnce:
 			working[m.pool]++ // it may well have a job
@@ -548,13 +556,19 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			working[m.pool]++ // it takes its place until it has ended
 			// Its job is over, or someone removed it at GitHub: it will get no other. The
 			// list may also have left it out, so GitHub is asked for this one.
-			if !s.Dry {
+			if !s.Dry && m.place != "" { // else its number may be another's
 				gone, err := g.Remove(ctx, c, m.runner)
 				if err != nil {
 					return alive, err
 				}
 				if !gone && l.wants[m.name] != atOnce {
 					stage[m.name] = "busy"
+					if s.busy[m.name].IsZero() {
+						s.busy[m.name] = s.Now()
+					}
+					if err := late(m); err != nil {
+						return alive, err
+					}
 					continue
 				}
 			}
@@ -579,6 +593,9 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 		if s.Dry {
 			s.say("stopped", m.pool, m.name, verb(true, why))
 			return nil
+		}
+		if m.place == "" && at[m.name].ID != m.runner {
+			return nil // started by an earlier version, so its number may be another's
 		}
 		// GitHub decides whether it is still idle, so no job is cut off.
 		gone, err := g.Remove(ctx, c, m.runner)
@@ -920,9 +937,12 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 			kept = "probaci runners logs " + m.name + " shows its log"
 		}
 	}
-	gone, err := g.Remove(ctx, c, m.runner)
-	if err != nil {
-		return err
+	gone := true
+	if m.place != "" || listed.ID == m.runner { // else its number may be another's
+		var err error
+		if gone, err = g.Remove(ctx, c, m.runner); err != nil {
+			return err
+		}
 	}
 	if !gone {
 		kept += "; GitHub still counts a job on it, and will drop it"

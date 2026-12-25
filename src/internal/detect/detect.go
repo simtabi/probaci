@@ -414,6 +414,9 @@ func join(dir, name string) string {
 	return dir + "/" + name
 }
 
+// below is the path of name, which is in dir, from there.
+func below(dir, name string) string { return strings.TrimPrefix(name, join(dir, "")) }
+
 // has reports whether any of subs occurs in s.
 func has(s string, subs ...string) bool {
 	for _, x := range subs {

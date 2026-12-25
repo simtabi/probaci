@@ -69,7 +69,7 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if root, ok := workspaceRoot(t, dir); ok {
 			pm, locks, named = nodeManager(t, root)
 			yarnDir = root
-			toRoot = "cd " + strings.TrimSuffix(strings.Repeat("../", strings.Count(dir[len(prefix(root)):], "/")+1), "/") + " && "
+			toRoot = "cd " + strings.TrimSuffix(strings.Repeat("../", strings.Count(below(root, dir), "/")+1), "/") + " && "
 			for _, l := range locks {
 				p.SharedFiles = append(p.SharedFiles, join(root, l))
 			}
@@ -428,7 +428,14 @@ func (pythonDetector) Name() string { return "python" }
 
 func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pyproject := t.Read(join(dir, "pyproject.toml"))
-	reqs := t.Read(join(dir, "requirements.txt")) + t.Read(join(dir, "requirements-dev.txt"))
+	var files []string // that pip installs from
+	reqs := ""
+	for _, f := range pipFiles(t, dir) {
+		text := t.Read(join(dir, f))
+		if f == "requirements.txt" || f == "requirements-dev.txt" || has(text, "pytest") {
+			files, reqs = append(files, f), reqs+text
+		}
+	}
 	if pyproject == "" && reqs == "" && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
 		return nil, false
 	}
@@ -446,9 +453,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 			p.Install += " --extra " + e
 		}
 		for _, g := range groups {
-			if g != "dev" { // which uv installs by itself
-				p.Install += " --group " + g
-			}
+			p.Install += " --group " + g
 		}
 	case t.Exists(join(dir, "poetry.lock")):
 		p.PackageManagers, p.Lockfiles, runner = []string{"poetry"}, []string{"poetry.lock"}, "poetry run "
@@ -471,10 +476,8 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 			p.Install += " 'pip>=25.1' && .venv/bin/pip install" // the first that reads dependency groups
 		}
 		if reqs != "" {
-			for _, f := range []string{"requirements.txt", "requirements-dev.txt"} {
-				if t.Exists(join(dir, f)) {
-					p.Install += " -r " + f
-				}
+			for _, f := range files {
+				p.Install += " -r " + f
 			}
 		}
 		if len(extras) > 0 {
@@ -533,13 +536,31 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
+// pipFiles lists the requirements files of a project, the two usual names first. A name
+// that a shell would not read as one word is left out.
+func pipFiles(t Tree, dir string) []string {
+	var out []string
+	for _, name := range []string{"requirements.txt", "requirements-dev.txt"} {
+		if t.Exists(join(dir, name)) {
+			out = append(out, name)
+		}
+	}
+	for _, f := range append(t.Glob(dir, "requirements*.txt"), t.Glob(join(dir, "requirements"), "*.txt")...) {
+		name := below(dir, f)
+		if !contains(out, name) && groupName.MatchString(path.Base(name)) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // unittests is what a test file for Python's own unittest, or Django's, holds.
-var unittests = regexp.MustCompile(`\bTestCase\b|(?m)^import unittest\s*$`)
+var unittests = regexp.MustCompile(`TestCase\b|(?m)^import unittest\s*$`)
 
 // usesPytest reports whether the project's tests are for pytest: it names pytest, in its
 // files or in its tests, or has tests that unittest would pass over.
 func usesPytest(t Tree, dir, text string) bool {
-	for _, f := range append(t.Glob(dir, "requirements*.txt"), join(dir, "Pipfile"), join(dir, "setup.py"), join(dir, "setup.cfg"), join(dir, "tox.ini")) {
+	for _, f := range []string{join(dir, "Pipfile"), join(dir, "setup.py"), join(dir, "setup.cfg"), join(dir, "tox.ini")} {
 		text += t.Read(f)
 	}
 	if has(text, "pytest") || t.Exists(join(dir, "pytest.ini")) || t.Exists(join(dir, "conftest.py")) || t.Exists(join(dir, "tests/conftest.py")) {
@@ -798,7 +819,7 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pom := t.Read(join(dir, "pom.xml"))
 	gradle := t.Read(join(dir, "build.gradle")) + t.Read(join(dir, "build.gradle.kts"))
 	settings := gradleSettings(t, dir)
-	if pom == "" && gradle == "" && len(gradleModules(settings)) == 0 {
+	if pom == "" && gradle == "" && !gradleInclude.MatchString(gradleOther.ReplaceAllString(settings, "")) {
 		return nil, false
 	}
 	if root, ok := jvmRoot(t, dir, pom != ""); ok {
@@ -821,8 +842,16 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if pom != "" {
 		mvn := "mvn"
-		if t.Exists(join(dir, "mvnw")) {
-			mvn = "./mvnw"
+		for up := dir; ; up = path.Dir(up) { // that of a parent serves its modules
+			if t.Exists(join(up, "mvnw")) {
+				if mvn = "./mvnw"; up != dir {
+					mvn = strings.Repeat("../", strings.Count(below(up, dir), "/")+1) + "mvnw"
+				}
+				break
+			}
+			if up == "." || up == "" {
+				break
+			}
 		}
 		p.PackageManagers = []string{"maven"}
 		p.Install = mvn + " -B -q dependency:go-offline"
@@ -841,7 +870,12 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		}
 		// It resolves and downloads what the code and the tests of every project are
 		// compiled with; the dependencies task reports on one project and downloads nothing.
-		p.Install = gw + " --no-daemon testClasses"
+		// A fault in the code is for the jobs to report, so then it only resolves, as it does
+		// for Android, whose modules have no such task.
+		p.Install = gw + " --no-daemon dependencies"
+		if !contains(p.Frameworks, "android") {
+			p.Install = gw + " --no-daemon testClasses --continue || " + p.Install
+		}
 		p.TestFrameworks = []string{"junit"}
 		p.Checks = append(p.Checks,
 			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
@@ -870,9 +904,11 @@ func gradleSettings(t Tree, dir string) string {
 }
 
 var (
-	gradleQuoted = regexp.MustCompile(`["']([^"'$]+)["']`)
-	gradleOther  = regexp.MustCompile(`(?s:(?:^|\s)/\*.*?\*/)|(?m)^\s*(?:includeBuild\b|//).*$`)
-	gradleList   = regexp.MustCompile(`\binclude\b\s*(?:\([^)]*\)|(?:[^\n]*,[ \t]*\n)*[^\n]*)`)
+	// Also one whose modules are worked out by the file itself.
+	gradleInclude = regexp.MustCompile(`\binclude\b`)
+	gradleQuoted  = regexp.MustCompile(`["']([^"'$]+)["']`)
+	gradleOther   = regexp.MustCompile(`(?s:(?:^|\s)/\*.*?\*/)|(?m)^\s*(?:includeBuild\b|//).*$`)
+	gradleList    = regexp.MustCompile(`\binclude\b\s*(?:\([^)]*\)|(?:[^\n]*,[ \t]*\n)*[^\n]*)`)
 )
 
 // mavenModules lists the folders a parent pom always builds. Those of a profile keep their
@@ -882,7 +918,15 @@ func mavenModules(pom string) []string {
 		Modules []string `xml:"modules>module"`
 	}
 	dec := xml.NewDecoder(strings.NewReader(pom))
-	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+	dec.Strict, dec.Entity = false, xml.HTMLEntity
+	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) {
+		b, err := io.ReadAll(in)
+		text := make([]rune, len(b))
+		for i, c := range b { // right for ISO-8859-1, and for the names of folders in most others
+			text[i] = rune(c)
+		}
+		return strings.NewReader(string(text)), err
+	}
 	_ = dec.Decode(&project) // what a broken file has before the fault counts
 	var out []string
 	for _, m := range project.Modules {
@@ -953,7 +997,7 @@ func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Languages = []string{"fsharp"}
 	}
 	for _, f := range t.below(dir, "packages.lock.json") { // each project has its own
-		p.Lockfiles = append(p.Lockfiles, strings.TrimPrefix(f, prefix(dir)))
+		p.Lockfiles = append(p.Lockfiles, below(dir, f))
 	}
 	if v := t.Read(join(dir, "global.json")); v != "" {
 		p.VersionFiles["global.json"] = "present"

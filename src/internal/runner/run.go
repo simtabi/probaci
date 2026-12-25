@@ -706,12 +706,13 @@ func failedTests(p report.Parsed) map[string]bool {
 }
 
 func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, work, out string, n int) (int, report.Parsed, string, string) {
-	var passed []string // reports of the first attempt that hold no failure
+	var before firstReports
 	if n > 1 {
+		var err error
+		before, err = e.ageReports(work, out, j)
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
-		var err error
-		if passed, err = e.ageReports(work, j); err != nil {
+		if err != nil {
 			return -1, report.Parsed{}, report.StatusError, "set the first attempt's reports aside: " + err.Error()
 		}
 	}
@@ -733,7 +734,8 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	script := j.Run
 	if j.Install != "" && vmCfg != nil {
 		// The guest is reset for every job, so dependencies are installed each time.
-		script = "{\n" + j.Install + "\n} || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
+		// In a shell of its own, as it may change to another folder.
+		script = "(\n" + j.Install + "\n) || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
 	}
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
@@ -783,14 +785,14 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			logText = logText[i:]
 		}
 	}
-	if err := keepPassed(filepath.Join(work, j.Dir), j, passed); err != nil {
+	if err := before.keep(work, out, j); err != nil {
 		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + err.Error()
 	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
 	var maskErr error
-	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$PROBACI_OUT", out)}), work, out); maskErr == nil {
-		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$PROBACI_OUT", out)}), work, out)
+	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), work, out); maskErr == nil {
+		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.SARIF, out)}), work, out)
 	}
 	if maskErr == nil && work != e.work {
 		maskErr = e.keepResults(work, out)
@@ -999,7 +1001,10 @@ var installAt = regexp.MustCompile(`^cd (\.\.(?:/\.\.)*) && (.+)$`)
 func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, status string) {
 	// Members of a workspace that install from its root need that once.
 	if m := installAt.FindStringSubmatch(j.Install); m != nil && filepath.IsLocal(filepath.Join(j.Dir, m[1])) {
-		j.Dir, j.Install = strings.TrimPrefix(path.Join(j.Dir, m[1]), "."), m[2]
+		j.Dir, j.Install = path.Join(j.Dir, m[1]), m[2]
+		if j.Dir == "." {
+			j.Dir = ""
+		}
 	}
 	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
 	e.instMu.Lock()

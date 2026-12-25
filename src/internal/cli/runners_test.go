@@ -333,6 +333,11 @@ func TestOneRunnerFromTheCommandLine(t *testing.T) {
 	if out, code := pbc(t, dir, "runners", "remove", busy, "--force", "--yes"); code != 0 || ask(busy) != "at once" {
 		t.Errorf("%d %s %q", code, out, ask(busy))
 	}
+	testutil.Write(t, logs, map[string]string{"status.json": fmt.Sprintf(`{"time":%q,"started":%q,"pid":%d,"only":"slow","runners":[]}`, now, now, os.Getpid())})
+	if out, code := pbc(t, dir, "runners", "remove", idle, "--json"); code != 2 || !strings.Contains(out, "serves only the pool slow") {
+		t.Errorf("%d %s", code, out)
+	}
+	testutil.Write(t, logs, map[string]string{"status.json": fmt.Sprintf(`{"time":%q,"started":%q,"pid":%d,"runners":[{"name":%q,"pool":"fast","stage":"busy","started":%q}]}`, now, now, os.Getpid(), busy, now)})
 	out, code := pbc(t, dir, "runners", "show", gone, "--json")
 	if r := oneJSON(t, out); code != 0 || r["stage"] != "ended" || r["job"] != "build" || r["result"] != "Failed" || r["place"] != "acme/widgets" || len(r["events"].([]any)) != 1 {
 		t.Errorf("%d %s", code, out)

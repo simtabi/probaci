@@ -48,12 +48,18 @@ type Connection struct {
 func (c Connection) Place() string { return c.Repo + c.Org }
 
 // where is the place and its server, as a runner started for it remembers them.
-func (c Connection) where() string {
-	api := strings.TrimSuffix(strings.ToLower(c.API), "/")
-	if api == "https://api.github.com" {
+func (c Connection) where() string { return sameWhere(c.API + " " + c.Place()) }
+
+// sameWhere writes a server and a place in the one way they are compared in.
+func sameWhere(text string) string {
+	api, place, ok := strings.Cut(strings.ToLower(text), " ")
+	if !ok {
+		return api
+	}
+	if api = strings.TrimSuffix(api, "/"); api == "https://api.github.com" {
 		api = "" // the address that is used when none is set
 	}
-	return strings.ToLower(strings.TrimSpace(api + " " + c.Place()))
+	return strings.TrimSpace(api + " " + place)
 }
 
 // Pool is a number of equal runners for one connection.

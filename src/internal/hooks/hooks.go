@@ -307,7 +307,7 @@ func CheckPush(root string, refs io.Reader) error {
 		}
 	}
 	if pushed {
-		if err := gitx.Clean(root); err != nil {
+		if err := gitx.CleanForPush(root); err != nil {
 			return fmt.Errorf("the tests would not run on what is pushed: %w; commit or stash what is not committed and push again", err)
 		}
 	}

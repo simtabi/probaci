@@ -77,7 +77,7 @@ func TestPipInstallsTheGroupsThatHoldTheTools(t *testing.T) {
 		"an extra":       {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\ndocs = [\"sphinx\"]\ndev = [\n  \"uvicorn[standard]\", # a ] here\n  \"ruff>=0.5\",\n  \"pytest\",\n]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'"},
 		"a group":        {map[string]string{"pyproject.toml": project + "[dependency-groups]\ntest = [\"pytest>=8\"]\nlint = [\"ruff\", {include-group = \"test\"}]\n"}, "python3 -m venv .venv && .venv/bin/pip install 'pip>=25.1' && .venv/bin/pip install -e . --group test --group lint"},
 		"a plugin":       {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\nlint = [\"ruff\"]\ntest = [\"pytest-cov\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e '.[lint,test]'"},
-		"uv":             {map[string]string{"uv.lock": "", "pyproject.toml": project + "[project.optional-dependencies]\nlint = [\"ruff\"]\n[dependency-groups]\ndev = [\"mypy\"]\ntest = [\"pytest\"]\n"}, "uv sync --frozen --extra lint --group test"},
+		"uv":             {map[string]string{"uv.lock": "", "pyproject.toml": project + "[project.optional-dependencies]\nlint = [\"ruff\"]\n[dependency-groups]\ndev = [\"mypy\"]\ntest = [\"pytest\"]\n"}, "uv sync --frozen --extra lint --group dev --group test"},
 		"requirements":   {map[string]string{"requirements.txt": "x\n", "pyproject.toml": project + "[project.optional-dependencies]\ntest = ['pytest']\n"}, "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -e '.[test]'"},
 		"neither":        {map[string]string{"pyproject.toml": project + "[tool.ruff]\nselect = [\"E\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e ."},
 		"an unsafe name": {map[string]string{"pyproject.toml": project + "[project.optional-dependencies]\n\"a'b\" = [\"ruff\"]\n"}, "python3 -m venv .venv && .venv/bin/pip install -e ."},
@@ -101,6 +101,9 @@ func TestTestsWithoutPytestRunWithUnittest(t *testing.T) {
 		"unittest":         {map[string]string{"setup.py": "x", "tests/test_a.py": "import unittest\n"}, "python -m unittest discover -s tests"},
 		"a package":        {map[string]string{"setup.py": "x", "tests/__init__.py": "", "tests/test_a.py": "import unittest\n"}, "python -m unittest discover -s tests -t ."},
 		"pytest in a test": {map[string]string{"setup.py": "x", "tests/test_a.py": "import pytest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"async":            {map[string]string{"setup.py": "x", "tests/test_a.py": "from unittest import IsolatedAsyncioTestCase\n"}, "python -m unittest discover -s tests"},
+		"REST framework":   {map[string]string{"setup.py": "x", "tests/test_a.py": "from rest_framework.test import APITestCase\n"}, "python -m unittest discover -s tests"},
+		"a folder of them": {map[string]string{"setup.py": "x", "requirements/test.txt": "pytest\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"Pipfile":          {map[string]string{"setup.py": "x", "Pipfile": "[dev-packages]\npytest = \"*\"\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"setup.cfg":        {map[string]string{"setup.py": "x", "setup.cfg": "[tool:pytest]\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"in a folder":      {map[string]string{"setup.py": "x", "tests/test_b.py": "import unittest\n", "tests/unit/test_a.py": "import pytest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
@@ -254,8 +257,40 @@ func TestGradleFoldersAboveAModuleAndEmptySettings(t *testing.T) {
 		t.Errorf("a root that has no project: %v", got)
 	}
 	_, jobs := generated(t, map[string]string{"build.gradle": "x", "gradlew": ""})
-	if j := jobs["check"]; j.Install != "./gradlew --no-daemon testClasses" || j.Network != "registry" {
+	if j := jobs["check"]; j.Install != "./gradlew --no-daemon testClasses --continue || ./gradlew --no-daemon dependencies" || j.Network != "registry" {
 		t.Errorf("%+v", j)
+	}
+}
+
+func TestAndroidResolvesWithoutATaskItLacks(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"build.gradle": "plugins { id 'com.android.application' }\n", "gradlew": ""})
+	if j := jobs["check"]; j.Install != "./gradlew --no-daemon dependencies" {
+		t.Errorf("%q", j.Install)
+	}
+}
+
+func TestAGradleRootThatWorksOutItsModulesHasJobs(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"settings.gradle.kts": "listOf(\"a\", \"b\").forEach { include(\":$it\") }\n", "gradlew": "", "a/build.gradle.kts": "x"})
+	if j := jobs["check"]; !strings.HasPrefix(j.Run, "./gradlew ") {
+		t.Errorf("%+v", jobs)
+	}
+}
+
+func TestAPomInAnotherEncodingKeepsItsModules(t *testing.T) {
+	for name, pom := range map[string]string{
+		"ISO-8859-1": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<project><name>Caf\xe9</name><modules><module>core</module></modules></project>",
+		"an entity":  "<project><name>&copy; Acme</name><modules><module>core</module></modules></project>",
+	} {
+		if got := jobsIn(t, map[string]string{"pom.xml": pom, "core/pom.xml": "<project/>"}, "core"); len(got) != 0 {
+			t.Errorf("%s: the module has jobs beside its root's: %v", name, got)
+		}
+	}
+}
+
+func TestAModuleOfAProfileUsesTheWrapperAboveIt(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"pom.xml": "<project><profiles><profile><modules><module>it/a</module></modules></profile></profiles></project>", "mvnw": "", "it/a/pom.xml": "<project/>"})
+	if j := jobs["it/a:verify"]; !strings.HasPrefix(j.Run, "../../mvnw ") || !strings.HasPrefix(j.Install, "../../mvnw ") {
+		t.Errorf("%+v", jobs)
 	}
 }
 

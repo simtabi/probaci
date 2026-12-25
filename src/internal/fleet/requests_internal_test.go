@@ -130,6 +130,9 @@ func TestAPreviewStartsNothing(t *testing.T) {
 	if strings.Count(w.said("started"), "would start") != 2 || len(w.containers()) != 0 || len(w.runners) != 0 {
 		t.Errorf("%q %v %v", w.said("started"), w.containers(), w.runners)
 	}
+	if got := w.said("problem"); got != "" {
+		t.Errorf("a problem that is none: %s", got)
+	}
 	if got, err := Events(10); err != nil || len(got) != 0 {
 		t.Errorf("it was noted as done: %v %v", got, err)
 	}

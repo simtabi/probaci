@@ -80,10 +80,17 @@ const starts = `(?:^|[;{]|=>|\bdo\b|\bthen\b)\s*`
 // brace or bracket, or on a line of their own. A query's offset is a number or is called one.
 const pest = `^\s*(?:(?:it|test|describe|arch)\(.*|[}\])].*)?->`
 
+// offsets is what a query skips: a number, or a variable with such a word in its name.
+const offsets = `(?:[0-9]|\$(?:\w+->)*(?:(?:\w*_)?(?:offset|page|start)|\w*(?:Offset|Page|Start))(?:[A-Z_]\w*)?\s*[-+*)])`
+
+// options is where a test takes them, before its body: test('title', { skip: 'reason' }.
+const options = `^\s*(?:it|test|describe|suite)\(\s*(?:(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|[\w.$]+)\s*,\s*)?\{[^}]*\bskip:\s*`
+
 var skipForms = []form{
-	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*->skip\(\s*(?:[0-9]|\$(?:\w+->)*\w*(?i:offset|page|start)\w*\s*[*)])`)},
+	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*(?:[}\])].*)?->skip\(\s*` + offsets)},
 	{j("skip", ": true"), anyFile, regexp.MustCompile(`(?:^|[^A-Za-z0-9_.$])skip: true`), regexp.MustCompile(`\buse[A-Z]\w*\([^()]*(?:\([^()]*\)[^()]*)*skip: true`)}, // a React hook's own option
-	{j("skip", ": '"), scripts, regexp.MustCompile(`^\s*(?:it|test|describe|suite)\(.*[{,]\s*skip:\s*['"\x60]`), nil},                                                 // node:test takes the reason
+	{j("skip", ": '"), scripts, regexp.MustCompile(options + `['"\x60]`), nil},                                                                                        // node:test takes the reason
+	{j("skip", ": true"), scripts, regexp.MustCompile(options + `true`), nil},
 	{j("pending", "("), calls, regexp.MustCompile(starts + `pending\(`), nil},
 	{j("skip", " '"), ruby, regexp.MustCompile(starts + `(?:skip|pending|xit|xspecify|xdescribe|xcontext|xexample)(?:\s*\(?\s*['"]|\s+(?:if|unless)\b|\s*$)`), nil},
 	{j("skip", ": '"), ruby, regexp.MustCompile(`^\s*(?:it|specify|describe|context|example)\b.*,\s*(?:skip|pending):\s*['"]`), nil},

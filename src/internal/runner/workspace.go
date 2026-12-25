@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // workspace gives a job its own copy of the project, taken after its install, so
@@ -82,31 +84,74 @@ func (e *engine) markOldReports(jobs []config.Job) error {
 	return e.age(e.shared(), old)
 }
 
-// ageReports marks what the first attempt of j reported in work, so that a retry is
-// judged by its own reports. It returns those without a failure, for keepPassed.
-func (e *engine) ageReports(work string, j config.Job) ([]string, error) {
-	dir := filepath.Join(work, j.Dir)
-	var passed []string
-	for _, p := range report.ExpandReports(dir, []string{j.JUnit}) {
-		if r := report.Parse("", report.ParseInput{JUnit: []string{p}}, false); written(p) && len(r.Unread)+len(failedTests(r)) == 0 {
-			passed = append(passed, p)
-		}
-	}
-	return passed, e.age(work, report.ExpandReports(dir, []string{j.JUnit, j.SARIF}))
+// inOut is a report's pattern with the output folder in it.
+func inOut(pattern, out string) string { return strings.ReplaceAll(pattern, "$PROBACI_OUT", out) }
+
+// firstReports are the reports of a job's first attempt.
+type firstReports struct {
+	passed []passedReport
+	failed bool // one held a failure, or could not be read
 }
 
-// keepPassed lets reports of the first attempt count again when the retry wrote others
-// but not these: a build tool does not repeat the part that had passed.
-func keepPassed(dir string, j config.Job, passed []string) error {
-	if len(passed) == 0 || !slices.ContainsFunc(report.ExpandReports(dir, []string{j.JUnit}), written) {
+type passedReport struct {
+	path  string
+	data  []byte
+	tests []report.TestCase
+}
+
+// ageReports marks what the first attempt of j reported in work, so that a retry is
+// judged by its own reports, and returns what it reported, for keep.
+func (e *engine) ageReports(work, out string, j config.Job) (firstReports, error) {
+	dir := filepath.Join(work, j.Dir)
+	var first firstReports
+	for _, p := range report.ExpandReports(dir, []string{inOut(j.JUnit, out)}) {
+		if !inside(p, work, out) || !written(p) {
+			continue
+		}
+		r := junit(p)
+		if len(r.Unread)+len(failedTests(r)) > 0 {
+			first.failed = true
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return first, err
+		}
+		first.passed = append(first.passed, passedReport{p, b, r.Tests})
+	}
+	return first, e.age(work, report.ExpandReports(dir, []string{j.JUnit, j.SARIF}))
+}
+
+func junit(paths ...string) report.Parsed {
+	return report.Parse("", report.ParseInput{JUnit: paths}, false)
+}
+
+// keep lets a passed report of the first attempt count again when it holds a test that
+// the retry's reports do not name: a build tool does not repeat the part that had passed.
+// A retry that reports nothing has not repeated a failure either, so then it counts only
+// if there was none.
+func (first firstReports) keep(work, out string, j config.Job) error {
+	reports := slices.DeleteFunc(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), func(p string) bool {
+		return !inside(p, work, out) || !written(p) // a pipe would block
+	})
+	if len(reports) == 0 && first.failed {
 		return nil
 	}
-	now := time.Now()
-	for _, p := range passed {
-		if fi, err := os.Stat(p); err == nil && fi.ModTime().Equal(beforeRun) {
-			if err := os.Chtimes(p, now, now); err != nil {
-				return err
-			}
+	again := map[string]bool{}
+	for _, t := range junit(reports...).Tests {
+		again[t.Name] = true
+	}
+	for _, p := range first.passed {
+		missing := func(t report.TestCase) bool { return !again[t.Name] }
+		if written(p.path) || !slices.ContainsFunc(p.tests, missing) {
+			continue
+		}
+		root := work
+		if rel, err := filepath.Rel(out, p.path); err == nil && filepath.IsLocal(rel) {
+			root = out
+		}
+		if err := store.WriteIn(root, p.path, p.data, 0o644); err != nil {
+			return err
 		}
 	}
 	return nil

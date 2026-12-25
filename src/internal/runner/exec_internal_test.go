@@ -153,6 +153,43 @@ func TestARetryKeepsWhatHadPassed(t *testing.T) {
 	}
 }
 
+func TestWhatHadPassedCountsOnceAfterARetry(t *testing.T) {
+	const x, y, bad = `<testcase name="x"/>`, `<testcase name="y"/>`, `<testcase name="y"><failure message="no"/></testcase>`
+	for name, c := range map[string]struct {
+		junit, first, second, want string
+		tests                      int
+	}{
+		"another name each time":  {"reports/*.xml", "cp x.xml reports/x-0.xml; cp bad.xml reports/y.xml", "cp x.xml reports/x-2.xml; cp y.xml reports/y.xml", report.StatusFlaky, 2},
+		"the output folder":       {"$PROBACI_OUT/*.xml", "cp x.xml $PROBACI_OUT/x.xml; cp bad.xml $PROBACI_OUT/y.xml", "cp y.xml $PROBACI_OUT/y.xml", report.StatusFlaky, 2},
+		"nothing left to do":      {"reports/*.xml", "cp x.xml reports/x.xml", "true", report.StatusFlaky, 1},
+		"a failure not run again": {"reports/*.xml", "cp x.xml reports/x.xml; cp bad.xml reports/y.xml", "true", report.StatusFail, 0},
+	} {
+		suite := func(tests string) string { return "<testsuite>" + tests + "</testsuite>" }
+		r, err := runWith(t, nil, map[string]string{
+			"x.xml": suite(x), "y.xml": suite(y), "bad.xml": suite(bad), "reports/keep": "",
+			"t.sh":          "if test -e tried; then " + c.second + "; exit 0; fi\ntouch tried\n" + c.first + "\nexit 1\n",
+			config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], retries: 1, junit: '" + c.junit + "', run: sh t.sh}\n",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j := jobNamed(t, r, "t"); j.Status != c.want || c.want == report.StatusFlaky && len(j.Tests) != c.tests {
+			t.Errorf("%s: %s %s %+v", name, j.Status, j.Reason, j.Tests)
+		}
+	}
+}
+
+func TestAnInstallAboveAFolderWithADot(t *testing.T) {
+	r, err := runWith(t, nil, map[string]string{".ci/a/keep": "", config.FileName: head +
+		"jobs:\n  - {name: t, kind: test, tiers: [pre-commit], dir: .ci/a, install: 'cd .. && touch installed', run: test -e ../installed}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := jobNamed(t, r, "t"); j.Status != report.StatusPass {
+		t.Errorf("%s %s", j.Status, j.Reason)
+	}
+}
+
 func TestGoldensInSubfoldersAreCompared(t *testing.T) {
 	for out, want := range map[string]string{"right": report.StatusPass, "wrong": report.StatusFail} {
 		r, err := runWith(t, nil, map[string]string{

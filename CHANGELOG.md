@@ -8,16 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed and tightened after the third audit
 
-- **Hidden edits.** A filter, a file monitor or loose file-time settings in the repository's own git configuration could
-  make an edited file look unchanged, so an untested commit got a green status. probaci now compares files itself, and
-  an edit that such a filter hides counts as a `hidden-edit`. Git LFS and filters of your global configuration are not
-  affected. A repository that git cannot read is an error, no longer taken for a project without git.
+- **Hidden edits.** A filter, attributes, a file monitor or loose settings for file times and modes in the repository's
+  own git folder could make an edited file look unchanged, so an untested commit got a green status. probaci now compares
+  the files without that folder's settings, and an edit they hide counts as a `hidden-edit`. Git LFS, filters of your
+  global configuration that a committed `.gitattributes` names, and files that are the commit's own bytes are not
+  affected.
+  - Only the run state of the project itself is left out of the check for uncommitted changes. A file in another folder
+    named `.probaci/runs` counts, and so does one that was moved there.
+  - A repository that git cannot read is an error, no longer taken for a project without git.
 - **Signed approvals.** `require_signed_approvals` accepted whatever signing program the repository named. Now only your
   own git configuration says which program and keys count, and a key must be fully trusted.
 - probaci runs gosec on itself in the pre-push and full tiers, as its CI does.
 - **Runners.** Runners that wait for a job are removed when their repository becomes public.
   - `up` never removes a registration by number alone, so a connection that was changed to another place cannot cost
     someone else their runner. One place can be connected once.
+  - A job that GitHub's list leaves out keeps its time limit.
   - One incomplete list from GitHub no longer stops a running job, and a deleted run no longer ends a look. Runs with more
     than 100 jobs are read to the end.
   - An idle VM is renewed before its day is over, instead of ending in the middle of a job. A new or changed VM pool may
@@ -45,7 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - PostgreSQL, RabbitMQ and Elasticsearch are asked in a way that shows they are ready, and a service may take two
     minutes. The log says when a service of your own is not checked. Its generated password is no longer on a command line.
   - Expected model outputs in subfolders are compared too. They were passed over without a word.
-  - A retry is judged by its own reports, and by the passed ones of the first try that it did not write again. The end of a job no longer waits for a slow AI answer.
+  - A retry is judged by its own reports, and by the passed ones of the first try with tests that it did not run again. That holds for reports in `$PROBACI_OUT` too. The end of a job no longer waits for a slow AI answer.
   - What an eval writes to `$PROBACI_OUT` is masked, and so is a secret in a very long line, wherever it sits.
   - `**/` in `junit:` and `sarif:` means folders of any depth. It meant exactly one.
   - The `egress` check says when it could see nothing, and fails when a paid answer could not be recorded.
@@ -56,9 +61,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   install the formatter first.
 - **Detection** gives projects jobs that work:
   - The modules of a Maven or Gradle build and the members of a Cargo workspace are checked once, by the root, which
-    reads their test reports and has the services they need. Modules of a Maven profile keep their own jobs.
-  - Gradle's install downloads what every project is compiled with, and its `check` job may use the registries.
-  - pip installs the extras and dependency groups that hold pytest, Ruff and the like. Tests written for
+    reads their test reports and has the services they need. Modules of a Maven profile keep their own jobs, with the
+    Maven wrapper of the folder above.
+  - Gradle's install downloads what every project is compiled with (for Android, it resolves the root only), and its `check` job may use the registries.
+  - pip installs the extras and dependency groups that hold pytest, Ruff and the like, and a `requirements-test.txt` or
+    `requirements/test.txt` that names pytest. Tests written for
     `unittest`, in a project that names pytest nowhere, run with that.
   - A folder name with a space or an accent no longer makes a configuration that probaci refuses. The hadolint and shellcheck
     jobs of a file with a space in its name have new names.

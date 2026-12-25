@@ -115,6 +115,8 @@ func TestPipInstallsOnlyFilesThatExist(t *testing.T) {
 		"dev only": {[]string{"requirements-dev.txt"}, " -r requirements-dev.txt"},
 		"main":     {[]string{"requirements.txt"}, " -r requirements.txt"},
 		"both":     {[]string{"requirements.txt", "requirements-dev.txt"}, " -r requirements.txt -r requirements-dev.txt"},
+		"test":     {[]string{"requirements.txt", "requirements-test.txt"}, " -r requirements.txt -r requirements-test.txt"},
+		"a folder": {[]string{"requirements.txt", "requirements/test.txt"}, " -r requirements.txt -r requirements/test.txt"},
 	} {
 		files := map[string]string{}
 		for _, f := range tc.files {
