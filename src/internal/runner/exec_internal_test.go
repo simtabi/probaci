@@ -160,13 +160,14 @@ func TestWhatHadPassedCountsOnceAfterARetry(t *testing.T) {
 		tests                      int
 	}{
 		"another name each time":  {"reports/*.xml", "cp x.xml reports/x-0.xml; cp bad.xml reports/y.xml", "cp x.xml reports/x-2.xml; cp y.xml reports/y.xml", report.StatusFlaky, 2},
+		"in part":                 {"reports/*.xml", "cp xz.xml reports/a-0.xml; cp bad.xml reports/y.xml", "cp x.xml reports/a-2.xml; cp y.xml reports/y.xml", report.StatusFlaky, 3},
 		"the output folder":       {"$PROBACI_OUT/*.xml", "cp x.xml $PROBACI_OUT/x.xml; cp bad.xml $PROBACI_OUT/y.xml", "cp y.xml $PROBACI_OUT/y.xml", report.StatusFlaky, 2},
 		"nothing left to do":      {"reports/*.xml", "cp x.xml reports/x.xml", "true", report.StatusFlaky, 1},
 		"a failure not run again": {"reports/*.xml", "cp x.xml reports/x.xml; cp bad.xml reports/y.xml", "true", report.StatusFail, 0},
 	} {
 		suite := func(tests string) string { return "<testsuite>" + tests + "</testsuite>" }
 		r, err := runWith(t, nil, map[string]string{
-			"x.xml": suite(x), "y.xml": suite(y), "bad.xml": suite(bad), "reports/keep": "",
+			"x.xml": suite(x), "y.xml": suite(y), "xz.xml": suite(x + `<testcase name="z"/>`), "bad.xml": suite(bad), "reports/keep": "",
 			"t.sh":          "if test -e tried; then " + c.second + "; exit 0; fi\ntouch tried\n" + c.first + "\nexit 1\n",
 			config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], retries: 1, junit: '" + c.junit + "', run: sh t.sh}\n",
 		})
@@ -345,7 +346,7 @@ func TestAFirstReportIsNotWrittenThroughALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := firstReports{passed: []passedReport{{filepath.Join(out, "x.xml"), []byte("x"), []report.TestCase{{Name: "x"}}}}}
-	if err := first.keep(work, out, config.Job{JUnit: "$PROBACI_OUT/*.xml"}); err != nil {
+	if _, err := first.keep(work, out, config.Job{JUnit: "$PROBACI_OUT/*.xml"}); err != nil {
 		t.Error(err)
 	}
 	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 {

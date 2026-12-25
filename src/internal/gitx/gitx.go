@@ -319,6 +319,13 @@ func compareAfresh(dir string) ([]string, error) {
 			differs[f] = true // git takes anything up to the next $ for its own text
 		}
 	}
+	encoded, err := reencoded(dir, attributes, fresh)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range encoded {
+		differs[f] = true
+	}
 	var list []string
 	if head := HEAD(dir); head != "" && attributes != "" {
 		staged, err := fresh("", "", slices.Concat([]string{"diff-tree", "-r"}, afresh, []string{head, attributes, "--", "."})...)
@@ -351,6 +358,45 @@ func compareAfresh(dir string) ([]string, error) {
 	}
 	return list, nil
 }
+
+// reencoded lists the files with a working-tree-encoding that are not what git would
+// write. git compares their text, and in some encodings, such as UTF-7, other bytes are the
+// same text. UTF-16 and UTF-32 have one form for each text, but for the order of the bytes.
+func reencoded(dir, attributes string, git func(stdin, attributes string, args ...string) (string, error)) ([]string, error) {
+	files, err := git("", "", "ls-files", "-z", "--", ".")
+	if err != nil {
+		return nil, err
+	}
+	out, err := git(files, attributes, "check-attr", "-z", "--stdin", "working-tree-encoding")
+	if err != nil {
+		return nil, err
+	}
+	var list []string
+	f := strings.Split(out, "\x00") // a file, the attribute and its value
+	for i := 0; i+2 < len(f); i += 3 {
+		if slices.Contains([]string{"unspecified", "unset", "set", ""}, f[i+2]) || wideEncoding.MatchString(f[i+2]) {
+			continue
+		}
+		p := filepath.Join(dir, filepath.FromSlash(f[i]))
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		written, err := git("", attributes, "cat-file", "--filters", ":./"+f[i])
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimRight(string(b), "\n") != written {
+			list = append(list, f[i])
+		}
+	}
+	return list, nil
+}
+
+var wideEncoding = regexp.MustCompile(`(?i)^UTF-?(?:8|16|32)(?:[LB]E)?(?:-BOM)?$`)
 
 // gitIdent is what git itself writes for $Id$.
 var gitIdent = regexp.MustCompile(`\$Id: (?:[0-9a-f]{40}|[0-9a-f]{64}) \$`)

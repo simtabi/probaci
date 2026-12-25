@@ -267,6 +267,30 @@ func TestASubmoduleIsNoHiddenEdit(t *testing.T) {
 	}
 }
 
+// UTF-7 can write one text in several ways, and a shell reads them as different programs.
+func TestAnotherSpellingOfTheSameTextIsFound(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a.txt": "exit 0\n", ".gitattributes": "a.sh working-tree-encoding=UTF-7\n"})
+	testutil.Write(t, repo, map[string]string{"a.sh": "exit $((1+-0))\n"})
+	testutil.Git(t, repo, "add", ".")
+	testutil.Git(t, repo, "commit", "-qm", "encoded")
+	if err := os.Remove(filepath.Join(repo, "a.sh")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, repo, "checkout", "--", "a.sh") // as git writes it
+	if err := gitx.Clean(repo); err != nil {
+		t.Errorf("what git writes itself: %v", err)
+	}
+	testutil.Write(t, repo, map[string]string{"a.sh": "exit $((1+ACs-0))\n"})
+	testutil.Git(t, repo, "add", ".")
+	if out := testutil.Git(t, repo, "status", "--porcelain"); out != "" {
+		t.Fatalf("the fixture hides nothing: %q", out)
+	}
+	if got, err := gitx.Hidden(repo); err != nil || !slices.Equal(got, []string{"a.sh"}) {
+		t.Errorf("Hidden: %q %v", got, err)
+	}
+}
+
 func TestAPipeInPlaceOfAFileDoesNotBlock(t *testing.T) {
 	testutil.Isolate(t)
 	repo := testutil.Repo(t, map[string]string{"a.sh": "# $Id$\n", ".gitattributes": "*.sh ident\n"})

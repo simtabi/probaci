@@ -273,6 +273,40 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`),
 }
 
+// needed is, for each of patterns and then of keptAround, the texts of which a match holds
+// at least one. Looking for them is far quicker than the expression, and most output has none.
+var needed = [][]string{
+	{"sk-", "rk-", "pk-"},
+	{"ghp_", "gho_", "ghu_", "ghs_", "ghr_"},
+	{"github_pat_"},
+	{"AKIA", "ASIA"},
+	{"k_live_", "k_test_"},
+	{"xox"},
+	{"npm_"},
+	{"AIza"},
+	{"glpat-"},
+	{"eyJ"},
+	{"-----BEGIN "},
+	{"authorization:"},
+	{"bearer"},
+	{"://"},
+}
+
+// candidates are the shapes that s may hold: the indexes of patterns, and after them those
+// of keptAround.
+func candidates(s string) []int {
+	lower := strings.ToLower(s) // two of the shapes ignore the case
+	var out []int
+	for i, texts := range needed {
+		if slices.ContainsFunc(texts, func(t string) bool {
+			return strings.Contains(s, t) || i >= len(patterns) && strings.Contains(lower, t)
+		}) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // keptAround are shapes where only the middle is secret.
 var keptAround = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}()`),
@@ -379,11 +413,12 @@ func (m *Masker) Registered(s string) string {
 // String redacts s.
 func (m *Masker) String(s string) string {
 	s = m.Registered(s)
-	for _, p := range patterns {
-		s = p.ReplaceAllString(s, Mask)
-	}
-	for _, p := range keptAround {
-		s = p.ReplaceAllString(s, "${1}"+Mask+"${2}")
+	for _, i := range candidates(s) {
+		if i < len(patterns) {
+			s = patterns[i].ReplaceAllString(s, Mask)
+		} else {
+			s = keptAround[i-len(patterns)].ReplaceAllString(s, "${1}"+Mask+"${2}")
+		}
 	}
 	return s
 }
@@ -560,6 +595,7 @@ func (m *Masker) longest() int {
 func (m *Masker) cut(s string, at int) int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	shapes := candidates(s)
 	for moved := true; moved && at > 0; {
 		moved = false
 		across := func(from, to int) {
@@ -573,8 +609,8 @@ func (m *Masker) cut(s string, at int) int {
 				across(from+i, from+i+len(v))
 			}
 		}
-		for _, p := range slices.Concat(patterns, keptAround) {
-			for _, hit := range p.FindAllStringIndex(s, -1) {
+		for _, i := range shapes {
+			for _, hit := range slices.Concat(patterns, keptAround)[i].FindAllStringIndex(s, -1) {
 				across(hit[0], hit[1])
 			}
 		}

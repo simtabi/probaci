@@ -47,6 +47,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
   `max_usd` stopped nothing. Such a config is now invalid (exit 3).
   - A VM job's `install` runs in a shell of its own. **An `export` or `cd` in it no longer reaches `run`**; repeat it there.
+  - Masking long output is much faster. What is masked is the same.
+  - A test that a retry reports again under another file name counts once.
   - An install that takes too long ends the run with exit 6, and one that cannot reach the network with exit 4. Both gave
     exit 1. Two installs that start with the same word no longer share one log.
   - A `network: open` job cannot use the proxy to reach this computer's own services, unless `registry_allowlist` names

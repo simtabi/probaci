@@ -785,8 +785,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			logText = logText[i:]
 		}
 	}
-	if err := before.keep(work, out, j); err != nil {
-		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + err.Error()
+	twice, keepErr := before.keep(work, out, j)
+	if keepErr != nil {
+		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + keepErr.Error()
 	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
@@ -825,6 +826,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	failed := code != 0
 	p := report.Parse(j.Parser, in, failed)
+	p.Tests = without(p.Tests, twice)
 	for i := range p.Failures {
 		p.Failures[i].Message = e.masker.String(p.Failures[i].Message)
 		for k := range p.Failures[i].Log {

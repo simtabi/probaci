@@ -129,13 +129,14 @@ func junit(paths ...string) report.Parsed {
 // keep lets a passed report of the first attempt count again when it holds a test that
 // the retry's reports do not name: a build tool does not repeat the part that had passed.
 // A retry that reports nothing has not repeated a failure either, so then it counts only
-// if there was none.
-func (first firstReports) keep(work, out string, j config.Job) error {
+// if there was none. It returns the tests of such reports that the retry names too.
+func (first firstReports) keep(work, out string, j config.Job) ([]report.TestCase, error) {
+	var twice []report.TestCase
 	reports := slices.DeleteFunc(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), func(p string) bool {
 		return !inside(p, work, out) || !written(p) // a pipe would block
 	})
 	if len(reports) == 0 && first.failed {
-		return nil
+		return nil, nil
 	}
 	again := map[string]bool{}
 	for _, t := range junit(reports...).Tests {
@@ -154,10 +155,21 @@ func (first firstReports) keep(work, out string, j config.Job) error {
 			}
 		}
 		if err := store.WriteIn(root, p.path, p.data, 0o644); err != nil {
-			return err
+			return nil, err
+		}
+		twice = append(twice, slices.DeleteFunc(slices.Clone(p.tests), missing)...)
+	}
+	return twice, nil
+}
+
+// without is tests less one of each in twice, with that name and status.
+func without(tests, twice []report.TestCase) []report.TestCase {
+	for _, t := range twice {
+		if i := slices.IndexFunc(tests, func(o report.TestCase) bool { return o.Name == t.Name && o.Status == t.Status }); i >= 0 {
+			tests = slices.Delete(tests, i, i+1)
 		}
 	}
-	return nil
+	return tests
 }
 
 // age gives files in work the time that means no job of this run wrote them.
