@@ -332,3 +332,18 @@ func TestWorkEndsBeforeTheDiskIsFull(t *testing.T) {
 		t.Errorf("%v, left %q", err, w.vms())
 	}
 }
+
+// A build that may start must have what it takes before the watcher ends it.
+func TestAnImageStartsOnlyWithTheSpaceItMayUse(t *testing.T) {
+	if len(room) != 2 {
+		t.Fatalf("%d processors, not 2", len(room))
+	}
+	for processor, takes := range room {
+		if err := enough(processor, takes+spare); err != nil {
+			t.Errorf("%s: %v", processor, err)
+		}
+		if err := enough(processor, takes+spare-1); err == nil {
+			t.Errorf("%s may start although it would be stopped", processor)
+		}
+	}
+}

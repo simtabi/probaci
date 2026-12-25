@@ -233,8 +233,16 @@ func Room(processor string) error {
 	if err != nil {
 		return err
 	}
-	if left, ok := doctor.FreeBytes(home); ok && left < room[processor] {
-		return exitcode.New(exitcode.Environment, "an image for %s needs %d GB of free space while it is made, and there are %d GB", processor, room[processor]>>30, left>>30)
+	if left, ok := doctor.FreeBytes(home); ok {
+		return enough(processor, left)
+	}
+	return nil
+}
+
+// enough counts what has to stay free too: a build that starts with less stops itself.
+func enough(processor string, left uint64) error {
+	if need := room[processor] + spare; left < need {
+		return exitcode.New(exitcode.Environment, "an image for %s needs %d GB of free space while it is made, and there are %d GB", processor, need>>30, left>>30)
 	}
 	return nil
 }
