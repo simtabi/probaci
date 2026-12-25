@@ -149,6 +149,9 @@ func (first firstReports) keep(work, out string, j config.Job) error {
 		root := work
 		if rel, err := filepath.Rel(out, p.path); err == nil && filepath.IsLocal(rel) {
 			root = out
+			if fi, err := os.Lstat(out); err != nil || !fi.IsDir() {
+				continue // the retry put a link in its place, which may lead anywhere
+			}
 		}
 		if err := store.WriteIn(root, p.path, p.data, 0o644); err != nil {
 			return err

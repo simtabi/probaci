@@ -13,6 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the files without that folder's settings, and an edit they hide counts as a `hidden-edit`. Git LFS, filters of your
   global configuration that a committed `.gitattributes` names, and files that are the commit's own bytes are not
   affected.
+  - **`core.autocrlf` and `core.eol` count only from your global or system configuration.** If a clone sets one itself and
+    has files that end lines in that way, set it with `git config --global`.
   - Only the run state of the project itself is left out of the check for uncommitted changes. A file in another folder
     named `.probaci/runs` counts, and so does one that was moved there.
   - A repository that git cannot read is an error, no longer taken for a project without git.
@@ -22,7 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Runners.** Runners that wait for a job are removed when their repository becomes public.
   - `up` never removes a registration by number alone, so a connection that was changed to another place cannot cost
     someone else their runner. One place can be connected once.
-  - A job that GitHub's list leaves out keeps its time limit.
+  - A job that GitHub's list leaves out keeps its time limit. A runner that an earlier version started is stopped after
+    six looks at a list without it.
   - One incomplete list from GitHub no longer stops a running job, and a deleted run no longer ends a look. Runs with more
     than 100 jobs are read to the end.
   - An idle VM is renewed before its day is over, instead of ending in the middle of a job. A new or changed VM pool may
@@ -43,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The workflow from `remote workflow` also runs when a draft is marked ready, and reads files that `.gitattributes` marks as binary. **Generate it again to get both.**
 - **Jobs.** An `ai.eval` that is enabled needs both `price_per_mtok_in` and `price_per_mtok_out`, above 0; without them
   `max_usd` stopped nothing. Such a config is now invalid (exit 3).
+  - A VM job's `install` runs in a shell of its own. **An `export` or `cd` in it no longer reaches `run`**; repeat it there.
   - An install that takes too long ends the run with exit 6, and one that cannot reach the network with exit 4. Both gave
     exit 1. Two installs that start with the same word no longer share one log.
   - A `network: open` job cannot use the proxy to reach this computer's own services, unless `registry_allowlist` names
@@ -64,8 +68,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     reads their test reports and has the services they need. Modules of a Maven profile keep their own jobs, with the
     Maven wrapper of the folder above.
   - Gradle's install downloads what every project is compiled with (for Android, it resolves the root only), and its `check` job may use the registries.
-  - pip installs the extras and dependency groups that hold pytest, Ruff and the like, and a `requirements-test.txt` or
-    `requirements/test.txt` that names pytest. Tests written for
+  - pip installs the extras and dependency groups that hold pytest, Ruff and the like, and, where the two usual
+    requirements files do not name pytest, the first other one that does, such as `requirements-test.txt`. Tests written for
     `unittest`, in a project that names pytest nowhere, run with that.
   - A folder name with a space or an accent no longer makes a configuration that probaci refuses. The hadolint and shellcheck
     jobs of a file with a space in its name have new names.

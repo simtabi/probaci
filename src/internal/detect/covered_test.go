@@ -108,6 +108,7 @@ func TestTestsWithoutPytestRunWithUnittest(t *testing.T) {
 		"setup.cfg":        {map[string]string{"setup.py": "x", "setup.cfg": "[tool:pytest]\n", "tests/test_a.py": "import unittest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"in a folder":      {map[string]string{"setup.py": "x", "tests/test_b.py": "import unittest\n", "tests/unit/test_a.py": "import pytest\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"functions only":   {map[string]string{"setup.py": "x", "tests/test_a.py": "def test_a(): pass\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
+		"a data class":     {map[string]string{"setup.py": "x", "tests/test_a.py": "class ParseTestCase:\n    pass\ndef test_a(): pass\n"}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 		"a conftest":       {map[string]string{"setup.py": "x", "tests/conftest.py": ""}, `pytest --junitxml="$PROBACI_OUT/junit.xml"`},
 	} {
 		if _, jobs := generated(t, c.files); !strings.HasSuffix(jobs["test"].Run, c.want) {
@@ -120,6 +121,9 @@ func TestSmallGapsInDetection(t *testing.T) {
 	_, jobs := generated(t, map[string]string{"package.json": `{"devDependencies":{"@biomejs/biome":"2"}}`})
 	if j := jobs["lint"]; !strings.HasSuffix(j.Run, "biome lint .") {
 		t.Errorf("biome: %q", j.Run)
+	}
+	if got := jobsIn(t, map[string]string{"setup.py": "x", "requirements/requirements-test.txt": "pytest\n"}, "requirements"); len(got) != 0 {
+		t.Errorf("a folder of requirements files is a project: %v", got)
 	}
 	if got := jobsIn(t, map[string]string{"a.slnx": "<Solution/>", "src/a.csproj": "<Project/>"}, "src"); len(got) != 0 {
 		t.Errorf("a project under a .slnx: %v", got)

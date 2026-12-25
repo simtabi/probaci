@@ -522,7 +522,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			s.missing[m.name]++
 		}
 		enough := missingIdle
-		if !s.busy[m.name].IsZero() {
+		if !s.busy[m.name].IsZero() || m.place == "" { // GitHub is not asked about the latter
 			enough = missingBusy
 		}
 		if m.vm && r.Status == "online" { // it has read its registration

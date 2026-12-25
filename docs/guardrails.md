@@ -32,7 +32,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
-| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, or holds something else than its commit although git calls it unchanged, as a `filter`, `.git/info/attributes` or `core.fileMode` in the repository's own git folder can make it. probaci compares without any of those. Files a sparse checkout leaves out do not count, nor do files that are the commit's own bytes, Git LFS and filters of your global configuration that a committed `.gitattributes` names |
+| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, or holds something else than its commit although git calls it unchanged, as a `filter`, `.git/info/attributes`, `core.fileMode`, `core.autocrlf` or a changed index in the repository's own git folder can make it. probaci compares without any of those. Submodules, which no run copies, and files a sparse checkout leaves out do not count, nor do files that are the commit's own bytes, Git LFS and filters of your global configuration that a committed `.gitattributes` names |
 | `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
 
 ### What counts as weakening the config

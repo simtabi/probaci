@@ -429,14 +429,20 @@ func (pythonDetector) Name() string { return "python" }
 func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pyproject := t.Read(join(dir, "pyproject.toml"))
 	var files []string // that pip installs from
-	reqs := ""
+	reqs, usual := "", ""
+	pytest := false
 	for _, f := range pipFiles(t, dir) {
 		text := t.Read(join(dir, f))
-		if f == "requirements.txt" || f == "requirements-dev.txt" || has(text, "pytest") {
-			files, reqs = append(files, f), reqs+text
+		names := pytestLine.MatchString(text)
+		switch {
+		case f == "requirements.txt" || f == "requirements-dev.txt":
+			usual += text
+		case pytest || !names: // files for other versions of Python cannot be installed together
+			continue
 		}
+		files, reqs, pytest = append(files, f), reqs+text, pytest || names
 	}
-	if pyproject == "" && reqs == "" && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
+	if pyproject == "" && (reqs == "" || usual == "" && len(t.Glob(dir, "*.py")) == 0) && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
 		return nil, false
 	}
 	p := &Package{Languages: []string{"python"}, VersionFiles: map[string]string{}, Image: "python"}
@@ -554,8 +560,11 @@ func pipFiles(t Tree, dir string) []string {
 	return out
 }
 
+// pytestLine is where a requirements file names pytest itself, or a plugin of it.
+var pytestLine = regexp.MustCompile(`(?m)^\s*pytest\b`)
+
 // unittests is what a test file for Python's own unittest, or Django's, holds.
-var unittests = regexp.MustCompile(`TestCase\b|(?m)^import unittest\s*$`)
+var unittests = regexp.MustCompile(`(?m)^\s*class\s+\w+\([^)]*TestCase\b|^\s*from\s.*\bimport\b.*TestCase\b|^import unittest\s*$`)
 
 // usesPytest reports whether the project's tests are for pytest: it names pytest, in its
 // files or in its tests, or has tests that unittest would pass over.

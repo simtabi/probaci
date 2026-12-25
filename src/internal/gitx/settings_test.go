@@ -1,6 +1,9 @@
 package gitx_test
 
 import (
+	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -63,6 +66,11 @@ func TestEditsHiddenByTheProjectsGitSettingsAreFound(t *testing.T) {
 			if err := errors.Join(os.Remove(file), os.WriteFile(file, []byte("b.go"), 0o644)); err != nil {
 				t.Fatal(err)
 			}
+		},
+		"line endings": func(t *testing.T, repo, file string) {
+			testutil.Git(t, repo, "config", "core.autocrlf", "true")
+			testutil.Write(t, repo, map[string]string{"a.go": "package a\r\n"})
+			testutil.Git(t, repo, "add", "a.go")
 		},
 		"file monitor": func(t *testing.T, repo, file string) {
 			testutil.Write(t, repo, map[string]string{".git/monitor": "#!/bin/sh\nprintf 'now\\0'\n"})
@@ -207,6 +215,80 @@ func TestAFileThatIsTheCommitsBytesIsNoHiddenEdit(t *testing.T) {
 	testutil.Write(t, repo, map[string]string{"b.sln": "edited\n"})
 	if err := gitx.Clean(repo); err == nil {
 		t.Error("an edit reads as clean")
+	}
+}
+
+func TestAFolderThatTheIndexCallsTheCommitsIsLookedInto(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"sub/a.sh": "exit 1\n"})
+	testutil.Write(t, repo, map[string]string{"sub/a.sh": "exit 0\n"})
+	testutil.Git(t, repo, "add", ".")
+	edited := testutil.Git(t, repo, "write-tree") // git also notes the folders' ids in the index
+	index := filepath.Join(repo, ".git", "index")
+	b, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = b[:len(b)-sha1.Size]
+	for _, folder := range []string{":", ":sub"} {
+		var ids [2][]byte
+		for i, tree := range []string{edited, "HEAD"} {
+			if ids[i], err = hex.DecodeString(testutil.Git(t, repo, "rev-parse", tree+folder)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b = bytes.Replace(b, ids[0], ids[1], 1)
+	}
+	sum := sha1.Sum(b)
+	if err := os.WriteFile(index, append(b, sum[:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := testutil.Git(t, repo, "status", "--porcelain"); out != "" {
+		t.Fatalf("the fixture hides nothing: %q", out)
+	}
+	if got, err := gitx.Hidden(repo); err != nil || !slices.Equal(got, []string{"sub/a.sh"}) {
+		t.Errorf("Hidden: %q %v", got, err)
+	}
+	if !gitx.Dirty(repo) {
+		t.Error("a hidden edit reads as clean")
+	}
+}
+
+// No run copies a submodule, so one that the person told git to pass over hides nothing.
+func TestASubmoduleIsNoHiddenEdit(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a.go": "package a\n"})
+	testutil.Git(t, repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", testutil.Repo(t, map[string]string{"b.go": "package b\n"}), "m")
+	testutil.Git(t, repo, "commit", "-qm", "module")
+	testutil.Git(t, repo, "config", "submodule.m.ignore", "dirty")
+	testutil.Write(t, repo, map[string]string{"m/b.go": "package c\n"})
+	if err := gitx.Clean(repo); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAPipeInPlaceOfAFileDoesNotBlock(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a.sh": "# $Id$\n", ".gitattributes": "*.sh ident\n"})
+	file := filepath.Join(repo, "a.sh")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfifo", file).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := gitx.Hidden(repo)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still reading the pipe")
 	}
 }
 

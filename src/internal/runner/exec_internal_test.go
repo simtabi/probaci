@@ -338,3 +338,17 @@ func TestStoppingARelayDoesNotWaitForAnAnswer(t *testing.T) {
 		t.Error("stop waits for the answer")
 	}
 }
+
+func TestAFirstReportIsNotWrittenThroughALink(t *testing.T) {
+	work, out, outside := t.TempDir(), filepath.Join(t.TempDir(), "out"), t.TempDir()
+	if err := os.Symlink(outside, out); err != nil {
+		t.Fatal(err)
+	}
+	first := firstReports{passed: []passedReport{{filepath.Join(out, "x.xml"), []byte("x"), []report.TestCase{{Name: "x"}}}}}
+	if err := first.keep(work, out, config.Job{JUnit: "$PROBACI_OUT/*.xml"}); err != nil {
+		t.Error(err)
+	}
+	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 {
+		t.Errorf("written outside: %v %v", left, err)
+	}
+}

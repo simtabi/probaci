@@ -22,7 +22,7 @@ import (
 // project's own configuration, which whoever edits the project can write, could
 // otherwise have a program answer that nothing changed, or trust size and time alone.
 var honest = []string{"-c", "core.fsmonitor=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
-	"-c", "core.ignoreStat=false", "-c", "diff.autoRefreshIndex=true"}
+	"-c", "core.ignoreStat=false", "-c", "diff.autoRefreshIndex=true", "-c", "core.untrackedCache=false"}
 
 // personal names what the environment tells git about the person and the computer. The
 // other GIT_ variables, which git sets for a hook, are about one repository.
@@ -164,10 +164,10 @@ func clean(dir string, below bool) error {
 var runState = regexp.MustCompile(`^((?:.*/)?)\.probaci/(?:runs/|passing/|locks/|last$|hook-state$)`)
 
 // HiddenHelp says why git does not show an edit that Hidden lists, and the way out.
-const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or this repository's own git folder changes how it is read, by a filter (git config --local --get-regexp ^filter), by .git/info/attributes or by core.fileMode. If you need that filter, for git-crypt or nbstripout for example, set it with git config --global, where the project cannot change it, and name the files in a committed .gitattributes"
+const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or this repository's own git folder changes how it is read, by a filter (git config --local --get-regexp ^filter), by .git/info/attributes, by core.fileMode or by core.autocrlf. If you need that filter, for git-crypt or nbstripout for example, or that way of ending lines, set it with git config --global, where the project cannot change it, and name the files in a committed .gitattributes"
 
-// Hidden lists tracked files whose content differs from the index although git diff
-// does not say so, and those the index marks so that it would not. The repository's own
+// Hidden lists tracked files whose content differs from the index, or whose place in the
+// index differs from HEAD, although git diff does not say so, and those the index marks so that it would not. The repository's own
 // git folder, which whoever edits the project can write, can hide an edit in many ways: a
 // filter, attributes, file times recorded while one was set. A run copies what is on disk,
 // so such an edit would be tested without being in any commit. A sparse checkout marks the
@@ -185,15 +185,17 @@ func Hidden(dir string) ([]string, error) {
 		return nil, err
 	}
 	// Asked second, so that an edit made in between is not taken for a hidden one.
-	shown, err := Run(dir, diffNames...)
-	if err != nil {
-		return nil, err
+	known := map[string]bool{}
+	for _, args := range [][]string{diffNames, stagedNames} {
+		shown, err := Run(dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range nulList(shown) {
+			known[f] = true
+		}
 	}
 	sparse, _ := Run(dir, "config", "--bool", "core.sparseCheckout")
-	known := map[string]bool{}
-	for _, f := range nulList(shown) {
-		known[f] = true
-	}
 	var hidden []string
 	for _, l := range nulList(tags) {
 		if len(l) < 3 || l[0] != 'S' && (l[0] < 'a' || l[0] > 'z') {
@@ -218,10 +220,16 @@ func Hidden(dir string) ([]string, error) {
 
 var diffNames = []string{"diff", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z", "--", "."}
 
-// compareAfresh lists the files below dir that differ from the index, by a git folder
-// that holds nothing but that index. Attributes come from the index as well.
+var stagedNames = []string{"diff", "--cached", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z", "--", "."}
+
+// afresh are the options of the same comparisons in compareAfresh. No run copies a
+// submodule, so what git says of one is of no account.
+var afresh = []string{"--ignore-submodules=all", "--no-renames", "--relative", "--name-only", "-z"}
+
+// compareAfresh lists the files below dir that differ from the index, or in it from HEAD,
+// by a git folder that holds nothing but that index. Attributes come from the index too.
 func compareAfresh(dir string) ([]string, error) {
-	out, err := Run(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects", "--git-path", "lfs", "--show-object-format")
+	out, err := Run(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects", "--git-common-dir", "--show-object-format")
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +237,7 @@ func compareAfresh(dir string) ([]string, error) {
 	if len(at) != 5 {
 		return nil, errors.New("the path of the repository has a line break in it, which probaci cannot read")
 	}
-	top, gitDir, objects, lfs, format := at[0], at[1], at[2], at[3], at[4]
+	top, gitDir, objects, lfs, format := at[0], at[1], at[2], filepath.Join(at[3], "lfs"), at[4]
 	entries, err := Run(dir, "ls-files", "--stage", "--full-name", "-z", "--", ":/")
 	if err != nil {
 		return nil, err
@@ -270,12 +278,23 @@ func compareAfresh(dir string) ([]string, error) {
 		}
 		return run(dir, stdin, e, args...)
 	}
-	if _, err := fresh(entries, "", "update-index", "-z", "--index-info"); err != nil {
+	load := func() error { // without file times
+		_, err := fresh(entries, "", "update-index", "-z", "--index-info")
+		return err
+	}
+	if err := load(); err != nil {
 		return nil, err
 	}
 	// Fails in the middle of a merge, when the tree is not clean anyway.
 	attributes, _ := fresh("", "", "write-tree", "--missing-ok")
-	out, err = fresh("", attributes, diffNames...)
+	// Compares by the id of what is on disk, which "git diff" does not in every case.
+	compare := func(attributes string, set ...string) (string, error) {
+		if _, err := fresh("", attributes, append(slices.Clone(set), "update-index", "-q", "--refresh")...); err != nil {
+			return "", err
+		}
+		return fresh("", attributes, slices.Concat(set, []string{"diff-files"}, afresh, []string{"--", "."})...)
+	}
+	out, err = compare(attributes)
 	if err != nil {
 		if strings.Contains(err.Error(), "filter '") {
 			err = fmt.Errorf("%w; the program of that filter has to be on the PATH of probaci", err)
@@ -291,13 +310,25 @@ func compareAfresh(dir string) ([]string, error) {
 		differs[f] = true
 	}
 	for _, f := range nulList(ident) {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			continue // git lists it, and reading a pipe would block
+		}
+		b, err := os.ReadFile(p)
 		if err == nil && bytes.Contains(gitIdent.ReplaceAll(b, nil), []byte("$Id:")) {
 			differs[f] = true // git takes anything up to the next $ for its own text
 		}
 	}
+	var list []string
+	if head := HEAD(dir); head != "" && attributes != "" {
+		staged, err := fresh("", "", slices.Concat([]string{"diff-tree", "-r"}, afresh, []string{head, attributes, "--", "."})...)
+		if err != nil {
+			return nil, err
+		}
+		list = nulList(staged)
+	}
 	if len(differs) == 0 {
-		return nil, nil
+		return list, nil
 	}
 	// A file that is the commit's byte for byte is no edit, although git would write it
 	// in another way today, as after a line was added to .gitattributes.
@@ -306,13 +337,15 @@ func compareAfresh(dir string) ([]string, error) {
 		return nil, err
 	}
 	env = append(env, "GIT_ATTR_NOSYSTEM=1")
-	out, err = fresh("", none, append([]string{"-c", "core.autocrlf=false", "-c", "core.attributesFile=" + os.DevNull}, diffNames...)...)
+	if err := load(); err != nil {
+		return nil, err
+	}
+	out, err = compare(none, "-c", "core.autocrlf=false", "-c", "core.attributesFile="+os.DevNull)
 	if err != nil {
 		return nil, err
 	}
-	var list []string
 	for _, f := range nulList(out) {
-		if differs[f] {
+		if differs[f] && !slices.Contains(list, f) {
 			list = append(list, f)
 		}
 	}
@@ -323,7 +356,7 @@ func compareAfresh(dir string) ([]string, error) {
 var gitIdent = regexp.MustCompile(`\$Id: (?:[0-9a-f]{40}|[0-9a-f]{64}) \$`)
 
 // keptSettings are the settings that compareAfresh goes by, beside those of the person:
-// how lines end, what the file system can do, and the programs that "git lfs install
+// what the file system can do, and the programs that "git lfs install
 // --local" writes, which are known to compare honestly. A filter of the person's own, such
 // as git-crypt, may read the repository, so it is run with the real git folder.
 func keptSettings(dir, gitDir, lfs string) ([]setting, error) {
@@ -342,7 +375,7 @@ func keptSettings(dir, gitDir, lfs string) ([]setting, error) {
 	for _, s := range all { // the last one of a key counts, here as in git
 		filter := strings.HasPrefix(s.key, "filter.") && (strings.HasSuffix(s.key, ".clean") || strings.HasSuffix(s.key, ".process"))
 		switch {
-		case slices.Contains([]string{"core.autocrlf", "core.eol", "core.ignorecase", "core.precomposeunicode"}, s.key):
+		case slices.Contains([]string{"core.autocrlf", "core.eol"}, s.key) && !s.projects(), s.key == "core.ignorecase", s.key == "core.precomposeunicode":
 			keep = append(keep, s)
 		case s.key == "filter.lfs.clean" && s.value == "git-lfs clean -- %f", s.key == "filter.lfs.process" && s.value == "git-lfs filter-process":
 			keep = append(keep, s)

@@ -515,3 +515,18 @@ func TestASupervisorIsFoundDuringItsFirstDownload(t *testing.T) {
 		t.Error("it is said to run")
 	}
 }
+
+// GitHub cannot be asked about it, as its number may be another's, so it may be at work.
+func TestARunnerWithoutAPlaceIsGivenTheTimeOfABusyOne(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	s := w.opened()
+	name := "probaci-fast-" + s.id + "-aaaaaa"
+	w.ok(os.WriteFile(filepath.Join(w.dir, "c", name), []byte("fast|widgets|21|1800000000||30m"), 0o600))
+	w.set(name, "running", 0)
+	w.now = w.now.Add(time.Hour)
+	for look := 1; look <= missingBusy; look++ {
+		if w.step(s, false); (w.read("stopped") != "") != (look == missingBusy) {
+			t.Fatalf("look %d of %d: stopped %q", look, missingBusy, w.read("stopped"))
+		}
+	}
+}

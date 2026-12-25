@@ -115,8 +115,9 @@ func TestPipInstallsOnlyFilesThatExist(t *testing.T) {
 		"dev only": {[]string{"requirements-dev.txt"}, " -r requirements-dev.txt"},
 		"main":     {[]string{"requirements.txt"}, " -r requirements.txt"},
 		"both":     {[]string{"requirements.txt", "requirements-dev.txt"}, " -r requirements.txt -r requirements-dev.txt"},
-		"test":     {[]string{"requirements.txt", "requirements-test.txt"}, " -r requirements.txt -r requirements-test.txt"},
-		"a folder": {[]string{"requirements.txt", "requirements/test.txt"}, " -r requirements.txt -r requirements/test.txt"},
+		"test":     {[]string{"pyproject.toml", "requirements-min.txt", "requirements-test.txt"}, " -r requirements-min.txt"},
+		"a folder": {[]string{"pyproject.toml", "requirements/test.txt"}, " -r requirements/test.txt"},
+		"enough":   {[]string{"requirements.txt", "requirements-min.txt"}, " -r requirements.txt"},
 	} {
 		files := map[string]string{}
 		for _, f := range tc.files {
@@ -126,6 +127,10 @@ func TestPipInstallsOnlyFilesThatExist(t *testing.T) {
 		if !strings.HasSuffix(p.Install, "pip install"+tc.want) {
 			t.Errorf("%s: install is %q, want it to end in %q", name, p.Install, tc.want)
 		}
+	}
+	_, p := project(t, "python", map[string]string{"requirements.txt": "flask\n", "requirements-docs.txt": "pluggy==1 # via pytest\n", "requirements-test.txt": "pytest-cov\n"})
+	if !strings.HasSuffix(p.Install, " -r requirements.txt -r requirements-test.txt") {
+		t.Errorf("a comment that names pytest: %q", p.Install)
 	}
 }
 

@@ -81,10 +81,10 @@ const starts = `(?:^|[;{]|=>|\bdo\b|\bthen\b)\s*`
 const pest = `^\s*(?:(?:it|test|describe|arch)\(.*|[}\])].*)?->`
 
 // offsets is what a query skips: a number, or a variable with such a word in its name.
-const offsets = `(?:[0-9]|\$(?:\w+->)*(?:(?:\w*_)?(?:offset|page|start)|\w*(?:Offset|Page|Start))(?:[A-Z_]\w*)?\s*[-+*)])`
+const offsets = `(?:[0-9]|\$(?:\w+->)*(?:(?:\w*_)?(?:offset|page[a-z]*|start)|\w*(?:Offset|Page|Start))(?:[A-Z_]\w*)?\s*[-+*)])`
 
 // options is where a test takes them, before its body: test('title', { skip: 'reason' }.
-const options = `^\s*(?:it|test|describe|suite)\(\s*(?:(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|[\w.$]+)\s*,\s*)?\{[^}]*\bskip:\s*`
+const options = `^\s*(?:it|test|describe|suite)\(\s*(?:(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|[\w.$]+)\s*,\s*)?\{(?:[^{}]|\{[^{}]*\})*\bskip:\s*`
 
 var skipForms = []form{
 	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*(?:[}\])].*)?->skip\(\s*` + offsets)},
