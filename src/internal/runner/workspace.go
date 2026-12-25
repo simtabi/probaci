@@ -90,7 +90,8 @@ func inOut(pattern, out string) string { return strings.ReplaceAll(pattern, "$PR
 // firstReports are the reports of a job's first attempt.
 type firstReports struct {
 	passed []passedReport
-	failed bool // one held a failure, or could not be read
+	failed bool           // one held a failure, or could not be read
+	counts map[string]int // of each test's name, in all of them
 }
 
 type passedReport struct {
@@ -103,12 +104,15 @@ type passedReport struct {
 // judged by its own reports, and returns what it reported, for keep.
 func (e *engine) ageReports(work, out string, j config.Job) (firstReports, error) {
 	dir := filepath.Join(work, j.Dir)
-	var first firstReports
+	first := firstReports{counts: map[string]int{}}
 	for _, p := range report.ExpandReports(dir, []string{inOut(j.JUnit, out)}) {
 		if !inside(p, work, out) || !written(p) {
 			continue
 		}
 		r := junit(p)
+		for _, t := range r.Tests {
+			first.counts[t.Name]++
+		}
 		if len(r.Unread)+len(failedTests(r)) > 0 {
 			first.failed = true
 			continue
@@ -127,9 +131,10 @@ func junit(paths ...string) report.Parsed {
 }
 
 // keep lets a passed report of the first attempt count again when it holds a test that
-// the retry's reports do not name: a build tool does not repeat the part that had passed.
+// the retry's reports name less often: a build tool does not repeat the part that had
+// passed, and the reports of several packages can name the same test.
 // A retry that reports nothing has not repeated a failure either, so then it counts only
-// if there was none. It returns the tests of such reports that the retry names too.
+// if there was none. It returns the tests that now count more often than in either attempt.
 func (first firstReports) keep(work, out string, j config.Job) ([]report.TestCase, error) {
 	var twice []report.TestCase
 	reports := slices.DeleteFunc(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), func(p string) bool {
@@ -138,12 +143,13 @@ func (first firstReports) keep(work, out string, j config.Job) ([]report.TestCas
 	if len(reports) == 0 && first.failed {
 		return nil, nil
 	}
-	again := map[string]bool{}
+	again, now := map[string]int{}, map[string]int{}
 	for _, t := range junit(reports...).Tests {
-		again[t.Name] = true
+		again[t.Name]++
+		now[t.Name]++
 	}
 	for _, p := range first.passed {
-		missing := func(t report.TestCase) bool { return !again[t.Name] }
+		missing := func(t report.TestCase) bool { return again[t.Name] < first.counts[t.Name] }
 		if written(p.path) || !slices.ContainsFunc(p.tests, missing) {
 			continue
 		}
@@ -157,7 +163,11 @@ func (first firstReports) keep(work, out string, j config.Job) ([]report.TestCas
 		if err := store.WriteIn(root, p.path, p.data, 0o644); err != nil {
 			return nil, err
 		}
-		twice = append(twice, slices.DeleteFunc(slices.Clone(p.tests), missing)...)
+		for _, t := range p.tests {
+			if now[t.Name]++; now[t.Name] > max(first.counts[t.Name], again[t.Name]) {
+				twice = append(twice, t)
+			}
+		}
 	}
 	return twice, nil
 }

@@ -161,13 +161,14 @@ func TestWhatHadPassedCountsOnceAfterARetry(t *testing.T) {
 	}{
 		"another name each time":  {"reports/*.xml", "cp x.xml reports/x-0.xml; cp bad.xml reports/y.xml", "cp x.xml reports/x-2.xml; cp y.xml reports/y.xml", report.StatusFlaky, 2},
 		"in part":                 {"reports/*.xml", "cp xz.xml reports/a-0.xml; cp bad.xml reports/y.xml", "cp x.xml reports/a-2.xml; cp y.xml reports/y.xml", report.StatusFlaky, 3},
+		"a name in each package":  {"reports/*.xml", "cp xz.xml reports/a.xml; cp x.xml reports/b.xml; cp xbad.xml reports/c.xml", "cp xy.xml reports/c.xml", report.StatusFlaky, 5},
 		"the output folder":       {"$PROBACI_OUT/*.xml", "cp x.xml $PROBACI_OUT/x.xml; cp bad.xml $PROBACI_OUT/y.xml", "cp y.xml $PROBACI_OUT/y.xml", report.StatusFlaky, 2},
 		"nothing left to do":      {"reports/*.xml", "cp x.xml reports/x.xml", "true", report.StatusFlaky, 1},
 		"a failure not run again": {"reports/*.xml", "cp x.xml reports/x.xml; cp bad.xml reports/y.xml", "true", report.StatusFail, 0},
 	} {
 		suite := func(tests string) string { return "<testsuite>" + tests + "</testsuite>" }
 		r, err := runWith(t, nil, map[string]string{
-			"x.xml": suite(x), "y.xml": suite(y), "xz.xml": suite(x + `<testcase name="z"/>`), "bad.xml": suite(bad), "reports/keep": "",
+			"x.xml": suite(x), "y.xml": suite(y), "xz.xml": suite(x + `<testcase name="z"/>`), "bad.xml": suite(bad), "xy.xml": suite(x + y), "xbad.xml": suite(x + bad), "reports/keep": "",
 			"t.sh":          "if test -e tried; then " + c.second + "; exit 0; fi\ntouch tried\n" + c.first + "\nexit 1\n",
 			config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], retries: 1, junit: '" + c.junit + "', run: sh t.sh}\n",
 		})

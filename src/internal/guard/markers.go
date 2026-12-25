@@ -80,11 +80,19 @@ const starts = `(?:^|[;{]|=>|\bdo\b|\bthen\b)\s*`
 // brace or bracket, or on a line of their own. A query's offset is a number or is called one.
 const pest = `^\s*(?:(?:it|test|describe|arch)\(.*|[}\])].*)?->`
 
-// offsets is what a query skips: a number, or a variable with such a word in its name.
-const offsets = `(?:[0-9]|\$(?:\w+->)*(?:(?:\w*_)?(?:offset|page[a-z]*|start)|\w*(?:Offset|Page|Start))(?:[A-Z_]\w*)?\s*[-+*)])`
+// offsets is what a query skips: a number, a variable with such a word in its name, or a
+// sum with a variable that has "page" in its name.
+const offsets = `(?:[0-9]|\$(?:\w+->)*(?:(?:\w*_)?(?:pages|pagesize)|(?:(?:\w*_)?(?:offset|page|start)|\w*(?:Offset|Page|Start))(?:[A-Z_]\w*)?)\s*[-+*)]|\$(?:\w+->)*\w*page\w*\s*(?:[+*]|-[^>]))`
 
-// options is where a test takes them, before its body: test('title', { skip: 'reason' }.
-const options = `^\s*(?:it|test|describe|suite)\(\s*(?:(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60|[\w.$]+)\s*,\s*)?\{(?:[^{}]|\{[^{}]*\})*\bskip:\s*`
+const (
+	// quoted is a string of JavaScript.
+	quoted = `'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60[^\x60]*\x60`
+	// before is what can stand in the braces ahead of an option, with one level of braces.
+	// The second form knows a brace in a string, the first an apostrophe that starts none.
+	before = `(?:(?:[^{}]|\{[^{}]*\})*|(?:` + quoted + `|[^{}'"\x60]|\{(?:` + quoted + `|[^{}'"\x60])*\})*)`
+	// options is where a test takes them, before its body: test('title', { skip: 'reason' }.
+	options = `^\s*(?:it|test|describe|suite)\(\s*(?:(?:` + quoted + `|[\w.$]+)\s*,\s*)?\{` + before + `\bskip:\s*`
+)
 
 var skipForms = []form{
 	{j("->", "skip("), php, regexp.MustCompile(pest + `skip\(`), regexp.MustCompile(`^\s*(?:[}\])].*)?->skip\(\s*` + offsets)},

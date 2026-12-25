@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   affected.
   - **`core.autocrlf` and `core.eol` count only from your global or system configuration.** If a clone sets one itself and
     has files that end lines in that way, set it with `git config --global`.
+  - **A file whose lines end in CRLF, or partly so, where neither the commit nor git would have that, counts as a
+    `hidden-edit`**, although `* text=auto` makes git call it unchanged. Delete it and run `git checkout -- FILE`.
   - Only the run state of the project itself is left out of the check for uncommitted changes. A file in another folder
     named `.probaci/runs` counts, and so does one that was moved there.
   - A repository that git cannot read is an error, no longer taken for a project without git.
@@ -71,7 +73,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     Maven wrapper of the folder above.
   - Gradle's install downloads what every project is compiled with (for Android, it resolves the root only), and its `check` job may use the registries.
   - pip installs the extras and dependency groups that hold pytest, Ruff and the like, and, where the two usual
-    requirements files do not name pytest, the first other one that does, such as `requirements-test.txt`. Tests written for
+    requirements files and `pyproject.toml` do not name pytest, one other that does, such as `requirements-test.txt`. Tests written for
     `unittest`, in a project that names pytest nowhere, run with that.
   - A folder name with a space or an accent no longer makes a configuration that probaci refuses. The hadolint and shellcheck
     jobs of a file with a space in its name have new names.

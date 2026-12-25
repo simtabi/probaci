@@ -291,6 +291,66 @@ func TestAnotherSpellingOfTheSameTextIsFound(t *testing.T) {
 	}
 }
 
+// With "text=auto" git calls a script with other line endings unchanged, and a shell that
+// refuses "set -e\\r" goes on after a failure.
+func TestOtherLineEndingsAreFound(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{
+		"t.sh": "set -e\nfalse\necho ok\n", "m.sh": "false\ntrue\n", "w.bat": "a\nb\n", "one.txt": "a\n",
+		".gitattributes": "* text=auto\n*.bat eol=crlf\n",
+	})
+	testutil.Write(t, repo, map[string]string{"w.bat": "a\r\nb\r\n"})
+	testutil.Git(t, repo, "add", ".")
+	if err := gitx.Clean(repo); err != nil {
+		t.Errorf("what git writes itself: %v", err)
+	}
+	testutil.Write(t, repo, map[string]string{"t.sh": "set -e\r\nfalse\r\necho ok\r\n", "m.sh": "false\r\ntrue\n", "one.txt": "a\r\n"})
+	testutil.Git(t, repo, "add", ".")
+	if out := testutil.Git(t, repo, "status", "--porcelain"); out != "" {
+		t.Fatalf("the fixture hides nothing: %q", out)
+	}
+	got, err := gitx.Hidden(repo)
+	slices.Sort(got)
+	if err != nil || !slices.Equal(got, []string{"m.sh", "one.txt", "t.sh"}) {
+		t.Errorf("Hidden: %q %v", got, err)
+	}
+}
+
+// git takes a file as an editor saved it, and so does probaci.
+func TestAnEncodedFileFromAnEditorIsNoHiddenEdit(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{".gitattributes": "*.u text eol=crlf working-tree-encoding=cp1252 ident\n"})
+	testutil.Write(t, repo, map[string]string{"a.u": "caf\xe9 $Id$\nb\n"})
+	testutil.Git(t, repo, "add", ".")
+	testutil.Git(t, repo, "commit", "-qm", "encoded")
+	if out := testutil.Git(t, repo, "status", "--porcelain"); out != "" {
+		t.Fatalf("git sees a change: %q", out)
+	}
+	if err := gitx.Clean(repo); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHiddenAnswersInTheMiddleOfAMerge(t *testing.T) {
+	testutil.Isolate(t)
+	repo := testutil.Repo(t, map[string]string{"a.u": "a\n", "sub/b.txt": "b\n", ".gitattributes": "*.u working-tree-encoding=cp1252\n"})
+	testutil.Git(t, repo, "checkout", "-qb", "other")
+	testutil.Write(t, repo, map[string]string{"a.u": "theirs\n"})
+	testutil.Git(t, repo, "commit", "-qam", "theirs")
+	testutil.Git(t, repo, "checkout", "-q", "-")
+	testutil.Write(t, repo, map[string]string{"a.u": "ours\n"})
+	testutil.Git(t, repo, "commit", "-qam", "ours")
+	cmd := exec.Command("git", "-C", repo, "merge", "other")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("no conflict: %s", out)
+	}
+	for _, dir := range []string{repo, filepath.Join(repo, "sub")} {
+		if got, err := gitx.Hidden(dir); err != nil || len(got) != 0 {
+			t.Errorf("Hidden: %q %v", got, err)
+		}
+	}
+}
+
 func TestAPipeInPlaceOfAFileDoesNotBlock(t *testing.T) {
 	testutil.Isolate(t)
 	repo := testutil.Repo(t, map[string]string{"a.sh": "# $Id$\n", ".gitattributes": "*.sh ident\n"})

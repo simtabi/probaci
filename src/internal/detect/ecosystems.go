@@ -430,7 +430,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	pyproject := t.Read(join(dir, "pyproject.toml"))
 	var files []string // that pip installs from
 	reqs, usual := "", ""
-	pytest := false
+	pytest := namesPytest(pyproject)
 	for _, f := range pipFiles(t, dir) {
 		text := t.Read(join(dir, f))
 		names := pytestLine.MatchString(text)
@@ -442,7 +442,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		}
 		files, reqs, pytest = append(files, f), reqs+text, pytest || names
 	}
-	if pyproject == "" && (reqs == "" || usual == "" && len(t.Glob(dir, "*.py")) == 0) && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
+	if pyproject == "" && (reqs == "" || usual == "" && len(t.below(dir, "*.py")) == 0) && !t.Exists(join(dir, "setup.py")) && !t.Exists(join(dir, "Pipfile")) {
 		return nil, false
 	}
 	p := &Package{Languages: []string{"python"}, VersionFiles: map[string]string{}, Image: "python"}
@@ -542,7 +542,8 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	return p, true
 }
 
-// pipFiles lists the requirements files of a project, the two usual names first. A name
+// pipFiles lists the requirements files of a project: the two usual names, then those with
+// "test" in their name. A name
 // that a shell would not read as one word is left out.
 func pipFiles(t Tree, dir string) []string {
 	var out []string
@@ -551,7 +552,11 @@ func pipFiles(t Tree, dir string) []string {
 			out = append(out, name)
 		}
 	}
-	for _, f := range append(t.Glob(dir, "requirements*.txt"), t.Glob(join(dir, "requirements"), "*.txt")...) {
+	others := append(t.Glob(dir, "requirements*.txt"), t.Glob(join(dir, "requirements"), "*.txt")...)
+	sort.SliceStable(others, func(i, j int) bool {
+		return has(path.Base(others[i]), "test") && !has(path.Base(others[j]), "test")
+	})
+	for _, f := range others {
 		name := below(dir, f)
 		if !contains(out, name) && groupName.MatchString(path.Base(name)) {
 			out = append(out, name)
@@ -595,19 +600,30 @@ var toolName = regexp.MustCompile(`(?i)^(?:ruff|black|flake8|mypy|pyright|pytest
 // toolGroups lists the extras and the dependency groups of a pyproject.toml that hold a
 // tool the checks run. pip installs neither unless it is asked to.
 func toolGroups(pyproject string) (extras, groups []string) {
-	names := func(table string) []string {
-		var out []string
-		for _, key := range tomlKeys(pyproject, table) {
-			for _, dep := range key.values {
-				if name := regexp.MustCompile(`^[A-Za-z0-9._-]+`).FindString(strings.TrimSpace(dep)); groupName.MatchString(key.name) && toolName.MatchString(name) {
-					out = append(out, key.name)
-					break
-				}
+	return keysWith(pyproject, "project.optional-dependencies", toolName), keysWith(pyproject, "dependency-groups", toolName)
+}
+
+// pytestName is pytest or a plugin of it.
+var pytestName = regexp.MustCompile(`(?i)^pytest(?:[-_].+)?$`)
+
+// namesPytest reports whether what pip installs for a pyproject.toml holds pytest.
+func namesPytest(pyproject string) bool {
+	return len(keysWith(pyproject, "project.optional-dependencies", pytestName)) > 0 || len(keysWith(pyproject, "dependency-groups", pytestName)) > 0 ||
+		contains(keysWith(pyproject, "project", pytestName), "dependencies")
+}
+
+// keysWith lists the keys of a table whose lists hold a package that tool matches.
+func keysWith(pyproject, table string, tool *regexp.Regexp) []string {
+	var out []string
+	for _, key := range tomlKeys(pyproject, table) {
+		for _, dep := range key.values {
+			if name := regexp.MustCompile(`^[A-Za-z0-9._-]+`).FindString(strings.TrimSpace(dep)); groupName.MatchString(key.name) && tool.MatchString(name) {
+				out = append(out, key.name)
+				break
 			}
 		}
-		return out
 	}
-	return names("project.optional-dependencies"), names("dependency-groups")
+	return out
 }
 
 // venvAudit checks the packages installed in the project's virtualenv; pip-audit

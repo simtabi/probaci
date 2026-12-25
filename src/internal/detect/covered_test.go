@@ -125,6 +125,9 @@ func TestSmallGapsInDetection(t *testing.T) {
 	if got := jobsIn(t, map[string]string{"setup.py": "x", "requirements/requirements-test.txt": "pytest\n"}, "requirements"); len(got) != 0 {
 		t.Errorf("a folder of requirements files is a project: %v", got)
 	}
+	if got := jobsIn(t, map[string]string{"requirements/test.txt": "pytest\nflask\n", "app/main.py": "", "tests/test_a.py": "def test_a(): pass\n"}, ""); len(got) == 0 {
+		t.Error("a project whose Python files are all in folders has no jobs")
+	}
 	if got := jobsIn(t, map[string]string{"a.slnx": "<Solution/>", "src/a.csproj": "<Project/>"}, "src"); len(got) != 0 {
 		t.Errorf("a project under a .slnx: %v", got)
 	}

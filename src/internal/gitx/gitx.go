@@ -164,7 +164,7 @@ func clean(dir string, below bool) error {
 var runState = regexp.MustCompile(`^((?:.*/)?)\.probaci/(?:runs/|passing/|locks/|last$|hook-state$)`)
 
 // HiddenHelp says why git does not show an edit that Hidden lists, and the way out.
-const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or this repository's own git folder changes how it is read, by a filter (git config --local --get-regexp ^filter), by .git/info/attributes, by core.fileMode or by core.autocrlf. If you need that filter, for git-crypt or nbstripout for example, or that way of ending lines, set it with git config --global, where the project cannot change it, and name the files in a committed .gitattributes"
+const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or this repository's own git folder changes how it is read, by a filter (git config --local --get-regexp ^filter), by .git/info/attributes, by core.fileMode or by core.autocrlf, or the file has other line endings, or other bytes for the same text, than git would write (keep a copy, delete it, then git checkout -- FILE). If you need that filter, for git-crypt or nbstripout for example, or that way of ending lines, set it with git config --global, where the project cannot change it, and name the files in a committed .gitattributes"
 
 // Hidden lists tracked files whose content differs from the index, or whose place in the
 // index differs from HEAD, although git diff does not say so, and those the index marks so that it would not. The repository's own
@@ -289,7 +289,7 @@ func compareAfresh(dir string) ([]string, error) {
 	attributes, _ := fresh("", "", "write-tree", "--missing-ok")
 	// Compares by the id of what is on disk, which "git diff" does not in every case.
 	compare := func(attributes string, set ...string) (string, error) {
-		if _, err := fresh("", attributes, append(slices.Clone(set), "update-index", "-q", "--refresh")...); err != nil {
+		if _, err := fresh("", attributes, append(slices.Clone(set), "update-index", "-q", "--unmerged", "--refresh")...); err != nil {
 			return "", err
 		}
 		return fresh("", attributes, slices.Concat(set, []string{"diff-files"}, afresh, []string{"--", "."})...)
@@ -319,12 +319,14 @@ func compareAfresh(dir string) ([]string, error) {
 			differs[f] = true // git takes anything up to the next $ for its own text
 		}
 	}
-	encoded, err := reencoded(dir, attributes, fresh)
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range encoded {
-		differs[f] = true
+	for _, look := range []func(string, string, gitRun) ([]string, error){reencoded, otherEndings} {
+		found, err := look(dir, attributes, fresh)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			differs[f] = true
+		}
 	}
 	var list []string
 	if head := HEAD(dir); head != "" && attributes != "" {
@@ -359,10 +361,52 @@ func compareAfresh(dir string) ([]string, error) {
 	return list, nil
 }
 
+// gitRun runs git in the git folder of compareAfresh.
+type gitRun func(stdin, attributes string, args ...string) (string, error)
+
+// otherEndings lists the files that git calls unchanged although their lines end in CRLF
+// where the commit has LF and git would not write CRLF, or only some of them do. A shell
+// reads such a script as another program. Files with a filter are left to that filter.
+func otherEndings(dir, attributes string, git gitRun) ([]string, error) {
+	out, err := git("", attributes, "ls-files", "--eol", "-z", "--", ".", ":(exclude,attr:filter)")
+	if err != nil {
+		return nil, err
+	}
+	var list []string
+	writes := map[string]bool{} // whether git writes CRLF, by the attributes of a file
+	for _, l := range nulList(out) {
+		info, f, _ := strings.Cut(l, "\t")
+		at := strings.Fields(info) // i/lf w/crlf attr/text=auto eol=crlf
+		if len(at) < 3 || at[0] != "i/lf" || at[2] == "attr/-text" {
+			continue
+		}
+		switch at[1] {
+		case "w/mixed":
+			list = append(list, f)
+		case "w/crlf":
+			attr := strings.Join(at[2:], " ")
+			crlf, known := writes[attr]
+			if !known {
+				written, err := git("", attributes, "cat-file", "--filters", ":./"+f)
+				if err != nil {
+					return nil, err
+				}
+				crlf = strings.Contains(written+"\n", "\r\n")
+				writes[attr] = crlf
+			}
+			if !crlf {
+				list = append(list, f)
+			}
+		}
+	}
+	return list, nil
+}
+
 // reencoded lists the files with a working-tree-encoding that are not what git would
 // write. git compares their text, and in some encodings, such as UTF-7, other bytes are the
 // same text. UTF-16 and UTF-32 have one form for each text, but for the order of the bytes.
-func reencoded(dir, attributes string, git func(stdin, attributes string, args ...string) (string, error)) ([]string, error) {
+// How lines end, and whether $Id$ is written out, is looked at elsewhere.
+func reencoded(dir, attributes string, git gitRun) ([]string, error) {
 	files, err := git("", "", "ls-files", "-z", "--", ".")
 	if err != nil {
 		return nil, err
@@ -386,10 +430,13 @@ func reencoded(dir, attributes string, git func(stdin, attributes string, args .
 			return nil, err
 		}
 		written, err := git("", attributes, "cat-file", "--filters", ":./"+f[i])
+		if err != nil && attributes == "" { // no such file at stage 0, in the middle of a merge
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimRight(string(b), "\n") != written {
+		if plain(string(b)) != plain(written) {
 			list = append(list, f[i])
 		}
 	}
@@ -397,6 +444,12 @@ func reencoded(dir, attributes string, git func(stdin, attributes string, args .
 }
 
 var wideEncoding = regexp.MustCompile(`(?i)^UTF-?(?:8|16|32)(?:[LB]E)?(?:-BOM)?$`)
+
+// plain is s with $Id$ and the ends of its lines as in a commit, and none at its own end.
+func plain(s string) string {
+	s = strings.ReplaceAll(gitIdent.ReplaceAllLiteralString(s, "$Id$"), "\r\n", "\n")
+	return strings.TrimRight(s, "\r\n")
+}
 
 // gitIdent is what git itself writes for $Id$.
 var gitIdent = regexp.MustCompile(`\$Id: (?:[0-9a-f]{40}|[0-9a-f]{64}) \$`)
