@@ -16,7 +16,7 @@ Or let a script do that. Download `install.sh` from `src/scripts/` in this repos
 bash install.sh              # the latest release; bash install.sh v0.2.0 for that one
 ```
 
-It downloads the binary for this machine, checks it against `checksums.txt` and installs nothing without a match. It goes to `~/.local/bin`, or to `PROBACI_INSTALL_DIR`, and never asks for root. `install.ps1` does the same on Windows and adds the folder to your `PATH`; it has not been run on a Windows machine yet. While the repository is private, both need the GitHub CLI, signed in.
+It downloads the binary for this machine, checks it against `checksums.txt` and installs nothing without a match. It goes to `~/.local/bin`, or to `PROBACI_INSTALL_DIR`, and never asks for root. `install.ps1` does the same on Windows and adds the folder to your `PATH`. Jobs without a container need [Git for Windows](https://gitforwindows.org), which brings the shell they run in. While the repository is private, both need the GitHub CLI, signed in.
 
 A binary you downloaded or built can also copy itself: `./probaci install`. `probaci uninstall` removes it.
 

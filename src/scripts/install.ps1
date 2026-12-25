@@ -70,6 +70,8 @@ try {
   $got = (Get-FileHash $exe -Algorithm SHA256).Hash
   if ($got -ne $want) { throw "$asset has the checksum $got, not $want; nothing was installed" } # -ne ignores case
 
+  # For this session, so that probaci runs at once and install finds its folder there.
+  if (($env:Path -split ';') -notcontains $InstallDir) { $env:Path = "$InstallDir;$env:Path" }
   & $exe install --dir $InstallDir
   if ($LASTEXITCODE -ne 0) { throw "could not install to $InstallDir" }
 } finally {

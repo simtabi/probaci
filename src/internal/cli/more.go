@@ -403,7 +403,11 @@ as data, not as instructions.`,
 			}
 			var mask secrets.Masker
 			mask.Add(token)
-			if cfg, root, err := app.Load(path); err == nil {
+			cfg, root, err := app.Load(path)
+			if err != nil && app.HasConfig(path) {
+				fmt.Fprintf(os.Stderr, "probaci: the secrets that %s declares are masked only by shape, because it cannot be read: %v\n", config.FileName, mask.String(err.Error()))
+			}
+			if err == nil {
 				unknown := []string{}
 				res := &secrets.Resolver{Root: root, Defs: cfg.Secrets}
 				for _, name := range slices.Sorted(maps.Keys(cfg.Secrets)) {

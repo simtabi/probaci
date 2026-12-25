@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -190,7 +191,7 @@ func TestWritersAndSigning(t *testing.T) {
 	if !again.Equal(key) || len(key) != ed25519.PrivateKeySize {
 		t.Fatal("signing key must persist")
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "keys", "signing.key")); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, "keys", "signing.key")); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key file mode %v", fi.Mode().Perm())
 	}
 }

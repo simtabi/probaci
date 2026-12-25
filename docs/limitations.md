@@ -20,7 +20,7 @@ What probaci cannot do yet, and what it would take.
 | `--changed-only` uses package directories and workspace dependencies, not Turborepo/Nx task graphs | read `turbo run --dry=json` / `nx show projects --affected` when present |
 | gVisor, Kata, a named AppArmor profile, `tmp_noexec`, `socket: true` and the `socket` image are covered by tests of the arguments given to the runtime. None has started a container yet | running each on a Linux host that has it |
 | The jobs that `init` writes for Maven, Gradle, .NET, Cargo, Poetry, Bundler, Mix and Dart follow the documentation of those tools. No run with the tools themselves was made | a run on a real project of each |
-| `install.ps1`, the Windows VM script and the vendor programs of `probaci vendor` were never run here; the tests use stand-ins for the programs | a Windows machine, and an account with each vendor |
+| The Windows VM script and the vendor programs of `probaci vendor` were never run here; the tests use stand-ins for the programs. `install.sh` and `install.ps1` were run on Linux and Windows 11 (ARM) with a stand-in for the download, because there is no release yet | a VM provider, an account with each vendor, and the first release |
 | Test-level `--only-failed` re-runs whole jobs, not single tests | per-framework filters (`go test -run`, `pytest --lf`, `vitest --changed`) |
 | Guardrails are text and diff heuristics: a determined agent could weaken a test in ways no marker shows (an assertion turned into a no-op) | mutation testing on changed code, or assertion counting per framework |
 | Guardrails do not follow the scripts a job calls: weakening `check.sh` is not reported when the job still runs `./check.sh` | hashing the files a command names, or listing them under `guardrails.protected` with a rule for edits |
@@ -38,7 +38,7 @@ What probaci cannot do yet, and what it would take.
 | `status post` and the remote workflow are GitHub-only; `remote logs` reads GitHub and GitLab, but not the child pipelines a GitLab pipeline starts | GitLab commit statuses and Bitbucket build statuses behind the same interface |
 | The tools image is built on each machine (`make tools-image`) from a probaci checkout, never pulled, so a machine with only the release binary must clone the repository once to get it, and the image is not digest-pinned | building it from the binary's embedded sources on first use |
 | Service images (`postgres:17-trixie`, ...) are tag-pinned, not digest-pinned | resolve and record their digests like the build images |
-| Windows host: the host runner needs Git Bash's `sh`; disk-space checks are skipped | a PowerShell job shell and `GetDiskFreeSpaceEx` |
+| Windows host: jobs without a container run in the shell of Git for Windows; disk-space checks are skipped; the file system keeps no executable bit, so a change of it is not seen; tried on Windows 11 (ARM) without a container runtime. CI does not run there, and some tests fail there because their stand-ins are Unix scripts, mostly in `internal/runner` | a PowerShell job shell and `GetDiskFreeSpaceEx` |
 | Git submodules are not part of a run; it says so when a project has them | copying each submodule at its recorded commit |
 | The `eval` job runs on this machine with live credentials; it runs in a copy without what other jobs added and refuses to start when one changed the project, but its own script is trusted | running the eval in a container behind the same capped server |
 | macOS and iOS builds need a macOS VM or host; there is no container option | none beyond Apple's licence terms |

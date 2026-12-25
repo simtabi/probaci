@@ -18,6 +18,36 @@ import (
 	"time"
 )
 
+// Shell is the program that runs shell commands on this machine: sh, and on Windows the
+// one that comes with Git, whose installer leaves it off the PATH. The bash of a PATH
+// there can be the one that starts a Linux system beside Windows, so it is not used.
+func Shell() (string, error) {
+	if runtime.GOOS != "windows" {
+		return exec.LookPath("sh")
+	}
+	programs, _ := exec.Command("git", "--exec-path").Output()
+	if sh := shellOfGit(strings.TrimSpace(string(programs))); sh != "" {
+		return sh, nil
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		return sh, nil
+	}
+	return "", errors.New("no sh found; install Git for Windows, which brings one")
+}
+
+// shellOfGit finds the shell of the Git for Windows whose own programs are in the folder
+// programs, such as C:/Program Files/Git/mingw64/libexec/git-core.
+func shellOfGit(programs string) string {
+	if programs == "" {
+		return ""
+	}
+	sh := filepath.Join(filepath.FromSlash(programs), "..", "..", "..", "bin", "sh.exe")
+	if fi, err := os.Stat(sh); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return sh
+}
+
 // honest are settings under which git compares files with the index itself. The
 // project's own configuration, which whoever edits the project can write, could
 // otherwise have a program answer that nothing changed, or trust size and time alone.

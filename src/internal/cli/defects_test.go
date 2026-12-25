@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -21,6 +22,7 @@ func TestCleanUsesTheConfiguredRuntime(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho "+name+" >>\"$CALLS\"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		testutil.Write(t, bin, map[string]string{name + ".bat": "@echo " + name + ">>\"%CALLS%\"\r\n"}) // for Windows
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("CALLS", calls)
@@ -144,5 +146,37 @@ func TestRemoteLogsMaskTheRestOfADotenvFile(t *testing.T) {
 	out, code := pbc(t, dir, "remote", "logs", "--api-url", srv.URL)
 	if code != 0 && code != 1 || !strings.Contains(out, "declared ***") || strings.Contains(out, other) || strings.Contains(out, declared) {
 		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// A configuration that cannot be read names no secret to mask, and that is said.
+func TestRemoteLogsSayWhenTheConfigurationCannotNameSecrets(t *testing.T) {
+	testutil.RequireListen(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"total_count":0,"workflow_runs":[]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("GH_ENTERPRISE_TOKEN", testutil.Hex(t, 12))
+	name, _, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	for config, want := range map[string]bool{
+		"version: 1\nsecrets: {A_TOKEN: {from: env, key: X}}\n":                                                      true,
+		"version: 1\nsecrets: {A_TOKEN: {from: env}}\njobs: [{name: a, kind: custom, tiers: [full], run: 'true'}]\n": false,
+		"": false, // no configuration declares nothing
+	} {
+		files := map[string]string{"a.txt": "a\n"}
+		if config != "" {
+			files[".probaci.yml"] = config
+		}
+		dir := testutil.Repo(t, files)
+		testutil.Git(t, dir, "remote", "add", "origin", "https://"+name+"/acme/app.git")
+		cmd := exec.Command(bin, "remote", "logs", "--api-url", srv.URL)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if got := strings.Contains(string(out), "masked only by shape, because it cannot be read"); got != want {
+			t.Errorf("%q: said %v, want %v\n%s", config, got, want, out)
+		}
 	}
 }

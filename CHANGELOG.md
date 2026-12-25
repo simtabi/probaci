@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed by a test on Windows and against a GitLab server
+
+- **Jobs run on Windows with nothing but Git for Windows installed.** probaci finds the shell that comes with Git, which
+  its installer leaves off the PATH. Before, a job without a container ended with "host runner needs sh on PATH". A job
+  also sees the `Path` of Windows, and the folders where programs there keep their caches and settings. `probaci doctor`
+  checks for the shell, and no longer proposes Homebrew on Windows.
+- **`probaci remote logs` says so when it cannot read `.probaci.yml`.** The secrets that file declares are then masked
+  only by their shape. Before, nothing said that.
+- **On Windows, what a job leaves running in the background ends with the job.** Before, only a job that ran out of time
+  took its processes with it. A job there also runs in `sh`, as on other systems, no longer in `bash`.
+- On Windows, `probaci uninstall` can remove the copy that is running, and `--purge` the log of the day. `probaci clean`
+  no longer takes a run that ended for one that still goes on.
+- `install.ps1` no longer reports that its folder is missing from the PATH just before it adds it.
+
 ### Fixed and tightened after the third audit
 
 - **Hidden edits.** A filter, attributes, a file monitor or loose settings for file times and modes in the repository's

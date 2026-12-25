@@ -53,7 +53,9 @@ func Execute() int {
 	root := newRoot(g)
 	var log io.Closer = io.NopCloser(nil)
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
-		log = diag.Open(diag.Dir(), g.verbose, time.Now())
+		if c.CommandPath() != "probaci uninstall" { // which may remove the log, and Windows keeps a file that is open
+			log = diag.Open(diag.Dir(), g.verbose, time.Now())
+		}
 		diag.Log().Info("command", "name", c.CommandPath(), "flags", flagNames(c), "folder", here(), "version", version.Version)
 		if c.HasParent() && c.Parent().Name() == "config" && c.Name() != "show" {
 			return nil // some of these repair a settings file that cannot be read

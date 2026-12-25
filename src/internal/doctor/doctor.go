@@ -47,9 +47,10 @@ var Probe = func(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// LookPath and GOOS are replaced in tests.
+// LookPath, Shell and GOOS are replaced in tests.
 var (
 	LookPath = exec.LookPath
+	Shell    = gitx.Shell
 	GOOS     = runtime.GOOS
 )
 
@@ -59,7 +60,12 @@ var FreeBytes = freeBytes
 // Run checks everything relevant to root and its config (cfg may be nil).
 func Run(root string, cfg *config.Config, cfgErr error) Report {
 	var cs []Check
-	add := func(c Check) { cs = append(cs, c) }
+	add := func(c Check) {
+		if GOOS == "windows" { // which has no Homebrew
+			c.Fix = strings.ReplaceAll(c.Fix, "brew install ", "install ")
+		}
+		cs = append(cs, c)
+	}
 
 	if _, err := LookPath("git"); err != nil {
 		add(Check{Name: "git", Status: "fail", Fix: "install git"})
@@ -133,6 +139,18 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 				}
 			}
 		}
+	}
+
+	if GOOS == "windows" {
+		c := Check{Name: "shell", Status: "ok"}
+		var err error
+		if c.Detail, err = Shell(); err != nil {
+			c.Status, c.Detail, c.Fix = "warn", "jobs that run without a container need sh", "install Git for Windows, which brings one"
+			if isolation == "host" {
+				c.Status = "fail"
+			}
+		}
+		add(c)
 	}
 
 	if free, ok := FreeBytes(root); ok {

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -103,6 +104,16 @@ func TestInstallAndUninstall(t *testing.T) {
 		if _, err := os.Stat(f); (err == nil) != kept {
 			t.Errorf("%s: kept %v, want %v", f, err == nil, kept)
 		}
+	}
+	// A copy removes itself too, which Windows makes hard for a program that runs.
+	if out, code := pbc(t, dir, "install", "--dir", to, "--json"); code != 0 {
+		t.Fatalf("install: exit %d %s", code, out)
+	}
+	if out, err := exec.Command(filepath.Join(to, name), "uninstall", "--dir", to).CombinedOutput(); err != nil {
+		t.Errorf("a copy that removes itself: %v %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(to, name)); err == nil {
+		t.Error("the copy is still there")
 	}
 	if err := os.Symlink(key, filepath.Join(to, name)); err == nil {
 		if err := os.WriteFile(settings, nil, 0o600); err != nil {
