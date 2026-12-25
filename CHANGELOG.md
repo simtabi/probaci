@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     someone else their runner. One place can be connected once.
   - A job that GitHub's list leaves out keeps its time limit. A runner that an earlier version started is stopped after
     six looks at a list without it.
+  - A change to the runner settings during a look counts at once; it could wait 30 seconds or more.
   - One incomplete list from GitHub no longer stops a running job, and a deleted run no longer ends a look. Runs with more
     than 100 jobs are read to the end.
   - An idle VM is renewed before its day is over, instead of ending in the middle of a job. A new or changed VM pool may

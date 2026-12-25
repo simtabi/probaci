@@ -327,6 +327,20 @@ func TestAJobsLongLineDoesNotStopTheEvents(t *testing.T) {
 	}
 }
 
+// An edit made during a look waited for the one after the next.
+func TestAnEditDuringALookIsReadAtOnce(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	s := w.supervisor()
+	read := settingsTime()
+	time.Sleep(20 * time.Millisecond)
+	w.edit("max: 1", "max: 2")
+	started := time.Now()
+	s.rest(context.Background(), 5*time.Second, read)
+	if took := time.Since(started); took > 4*time.Second {
+		t.Errorf("the next look waits %s", took)
+	}
+}
+
 func TestADownloadIsCutOffByCtrlC(t *testing.T) {
 	w := newWorld(t, "min: 0, max: 1")
 	s := w.supervisor()
