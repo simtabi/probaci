@@ -4,6 +4,7 @@ package runner
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"unsafe"
@@ -17,8 +18,8 @@ func startInGroup(cmd *exec.Cmd) (kill func(), err error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	group, err := groupOf(uint32(cmd.Process.Pid)) // #nosec G115 -- a process ID of Windows is 32 bits
-	if err != nil {                                // taskkill finds what cmd spawned only while cmd runs
+	group, err := groupOf(cmd.Process)
+	if err != nil { // taskkill finds what cmd spawned only while cmd runs
 		return func() { _ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run() }, nil
 	}
 	return func() {
@@ -27,19 +28,18 @@ func startInGroup(cmd *exec.Cmd) (kill func(), err error) {
 	}, nil
 }
 
-func groupOf(pid uint32) (windows.Handle, error) {
+func groupOf(p *os.Process) (windows.Handle, error) {
 	group, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, err
 	}
 	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(group, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))) // #nosec G103 -- the call takes a pointer
+	_, err = windows.SetInformationJobObject(group, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
 	if err == nil {
-		var process windows.Handle
-		if process, err = windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid); err == nil {
-			err = errors.Join(windows.AssignProcessToJobObject(group, process), windows.CloseHandle(process))
-		}
+		var assigned error
+		err = p.WithHandle(func(process uintptr) { assigned = windows.AssignProcessToJobObject(group, windows.Handle(process)) })
+		err = errors.Join(err, assigned)
 	}
 	if err != nil {
 		_ = windows.CloseHandle(group)

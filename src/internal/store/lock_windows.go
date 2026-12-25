@@ -4,6 +4,7 @@ package store
 
 import (
 	"errors"
+	"math"
 	"os"
 	"syscall"
 )
@@ -31,10 +32,10 @@ func openLocked(path string) (*os.File, error) {
 // it knows of an ended process for as long as another program has it open, so finding one
 // is not enough.
 func Alive(pid int) bool {
-	if pid <= 0 {
+	if pid <= 0 || pid > math.MaxInt32 {
 		return false
 	}
-	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid)) // #nosec G115 -- checked above
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return errors.Is(err, syscall.ERROR_ACCESS_DENIED) // another person's
 	}
