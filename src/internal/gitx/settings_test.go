@@ -481,7 +481,7 @@ func TestASignatureIsJudgedByThePersonsOwnSettings(t *testing.T) {
 		"gitconfig": "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tallowedSignersFile = " + filepath.ToSlash(filepath.Join(dir, "allowed")) + "\n",
 		"fake": `#!/bin/sh
 case "$*" in
-*--verify*) printf '[GNUPG:] %s\n' NEWSIG 'GOODSIG 0000000000000000 Someone' 'VALIDSIG 0' 'TRUST_ULTIMATE 0 pgp' ;;
+*--verify*) cat > /dev/null; printf '[GNUPG:] %s\n' NEWSIG 'GOODSIG 0000000000000000 Someone' 'VALIDSIG 0' 'TRUST_ULTIMATE 0 pgp' ;;
 *) cat > /dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; printf '%s\n' '-----BEGIN PGP SIGNATURE-----' '' 'eA==' '-----END PGP SIGNATURE-----' ;;
 esac
 `,
