@@ -116,20 +116,40 @@ This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and ma
 
 ### Jobs in a VM
 
-This needs a Mac with VMPal and its `vmpal` command. Make one Ubuntu VM, and let probaci install GitHub's runner, git, Docker and build tools in it:
+This needs a Mac with VMPal and its `vmpal` command. Make an image once, and a pool that uses it:
 
 ```bash
-vmpal create download:ubuntu --name probaci-base --cpus 4 --memory 8 --terminal-only --wait
-vmpal stop probaci-base
-probaci runners vm prepare
-probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g
+probaci runners image build
+probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-`vm prepare --show` prints what it would run in the VM, and changes nothing. Run `vm prepare` again after an update of probaci, because GitHub refuses runners that are months old.
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it, and puts into it:
 
+| What | Which |
+|---|---|
+| runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines and Woodpecker; `--only github,gitlab` takes fewer |
+| for every job | Docker with buildx and compose, git, build tools, Python, and `sudo` |
+| checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint |
+| with `--languages` | Go, Node.js, PHP with Composer, pip |
+
+Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
+
+> probaci can hand jobs to GitHub's runner so far. The others are in the image, ready for when it can use them too.
+
+| To | Command |
+|---|---|
+| see the images, what is in them and who uses them | `probaci runners image list`, `probaci runners image show <name>` |
+| find out whether they are up to date | `probaci runners image check`, or `probaci runners doctor` |
+| renew one after an update of probaci | `probaci runners image refresh <name>` |
+| move one to VMPal's Trash | `probaci runners image remove <name>` |
+
+`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
+
+- **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
+- **It needs space** while it is made: 15 GB for arm64 and 21 GB for x64. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
-- **Another VM** is named with `--vm NAME`. It needs GitHub's runner in `~/actions-runner`, as `vm prepare` and [ci-vm](https://github.com/simtabi/ci-vm) put it there.
-- **Ubuntu's automatic updates are turned off in it**, because they would hold the package lock while a job installs something. Run `vm prepare` now and then for the updates of what it installs.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **Ubuntu's automatic updates are turned off in it**, because they would hold the package lock while a job installs something.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
 
@@ -145,7 +165,7 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 
 ## In the browser
 
-[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
 
 The pages change nothing unless you allow it:
 
@@ -153,7 +173,7 @@ The pages change nothing unless you allow it:
 probaci serve --manage-runners
 ```
 
-Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, and remove one runner, after its job or at once. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
+Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, remove one runner, after its job or at once, and make, refresh and remove images. Work on an image ends when `probaci serve` does, and then leaves nothing half made. Everything else stays in the terminal: connections and tokens, container images, a VM that probaci has not readied, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
 
 ## Check your workflows
 
@@ -176,7 +196,7 @@ probaci knows the usual forms of the condition and reports any other, even one t
 
 ## Where it is kept
 
-In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. Events and the logs of ended runners are in `runners/`, beside probaci's own logs, as are the files of runners in VMs and `status.json`, what `up` last saw, with secrets it recognises replaced by `***`.
+In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. What is in each image is written down in `images/` beside it. Events and the logs of ended runners are in `runners/`, beside probaci's own logs, as are the files of runners in VMs and `status.json`, what `up` last saw, with secrets it recognises replaced by `***`.
 
 ---
 

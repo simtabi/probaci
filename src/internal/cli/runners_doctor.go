@@ -81,9 +81,27 @@ func upstreamChecks(u fleet.Upstream, err error, now time.Time, ours bool) []doc
 		version.Status, version.Detail = "fail", "the checksum differs from the released one of "+strings.Join(u.Wrong, ", ")
 	}
 	if version.Status != "ok" {
-		version.Fix = "update probaci, then run probaci runners vm prepare again for VMs; " + again + " shows more"
+		version.Fix = "update probaci, then run probaci runners image refresh for each image; " + again + " shows more"
 	}
 	return []doctor.Check{clock, version}
+}
+
+// imageDoctor says what is known of a VM that can be cloned.
+func imageDoctor(name string, images []fleet.ImageState) doctor.Check {
+	c := doctor.Check{Name: "VM " + name, Status: "ok"}
+	at := slices.IndexFunc(images, func(i fleet.ImageState) bool { return i.Name == name })
+	switch {
+	case at < 0:
+		c.Status, c.Detail, c.Fix = "warn", "it can be cloned, but probaci has no note of what is in it", fmt.Sprintf("probaci runners vm prepare %q", name)
+	case len(images[at].Newer) > 0:
+		c.Status, c.Detail, c.Fix = "warn", "it can be cloned; this probaci has other versions: "+strings.Join(images[at].Newer, "; "), fmt.Sprintf("probaci runners image refresh %q", name)
+		if !images[at].Made {
+			c.Fix = fmt.Sprintf("probaci runners vm prepare %q", name)
+		}
+	default:
+		c.Detail = "it can be cloned, and holds the runners " + versions(images[at].Of("runner"))
+	}
+	return c
 }
 
 func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
@@ -103,6 +121,10 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 		}
 	}
 	vmpal, _ := exec.LookPath("vmpal")
+	images, err := fleet.States(ctx, "")
+	if err != nil {
+		add("images", "fail", err.Error(), "remove that file, then run probaci runners vm prepare for its VM")
+	}
 	checked := map[string]bool{}
 	for _, p := range setup.Pools {
 		if p.Backend != "vm" || checked[p.Base()] {
@@ -110,10 +132,10 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 		}
 		checked[p.Base()] = true
 		if err := fleet.CheckBase(ctx, vmpal, p.Base()); err != nil {
-			add("VM "+p.Base(), "fail", err.Error(), "probaci runners vm prepare --help")
+			add("VM "+p.Base(), "fail", err.Error(), "probaci runners image --help")
 			continue
 		}
-		add("VM "+p.Base(), "ok", "shut down, so it can be cloned; whether it was prepared shows only when a job runs", "")
+		out = append(out, imageDoctor(p.Base(), images))
 	}
 	if len(setup.Pools) > 0 {
 		if home, err := os.UserHomeDir(); err == nil {

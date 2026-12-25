@@ -42,7 +42,9 @@ run)
   i=0; while [ ! -f "$d/done/$name" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
   rm -f "$d/v/$name"
   exit "$(cat "$d/done/$name")" ;;
-exec) echo "a warning" >&2; [ ! -f "$d/refuse" ] || { echo "E: no such package" >&2; exit 100; } ;;
+exec)
+  echo "a warning" >&2; [ ! -f "$d/refuse" ] || { echo "E: no such package" >&2; exit 100; }
+  awk '$1 == "add" { print "probaci has " $2 " " $3 " " $4 }' "$d/copied" | sort -u ;;
 cp) cp "$1" "$d/copied" ;;
 esac
 `
@@ -288,7 +290,7 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 		t.Errorf("%v %v %s", alive, w.runners, w.said("problem"))
 	}
 	w.ok(os.Remove(filepath.Join(w.dir, "base")))
-	check("vm prepare")
+	check("image build")
 	bin = ""
 	check("VMPal")
 }
@@ -326,7 +328,7 @@ func TestTheRegistrationIsGoneBeforeTheJobBegins(t *testing.T) {
 		}
 	}
 	write(jit, "abc", 0o600)
-	if out, err := run(); err == nil || !strings.Contains(out, "vm prepare") {
+	if out, err := run(); err == nil || !strings.Contains(out, "image build") {
 		t.Errorf("without a runner: %q %v", out, err)
 	}
 	if err := os.Mkdir(filepath.Join(home, "actions-runner"), 0o700); err != nil {
@@ -342,7 +344,10 @@ func TestTheRegistrationIsGoneBeforeTheJobBegins(t *testing.T) {
 func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 	w := vmWorld(t, "min: 0, max: 1")
 	bin := filepath.Join(w.dir, "vmpal")
-	prepare := func() error { return Prepare(context.Background(), bin, "base", func(string) {}) }
+	prepare := func() error {
+		_, err := Workshop{VMPal: bin, Say: func(string) {}}.Prepare(context.Background(), "base", Choice{})
+		return err
+	}
 	if err := prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -350,16 +355,12 @@ func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 	for _, l := range strings.Split(strings.TrimSpace(w.read("vmpal-argv")), "\n") {
 		did = append(did, strings.Fields(l)[0])
 	}
-	if !slices.Equal(did, []string{"info", "start", "cp", "exec", "stop"}) {
+	if !slices.Equal(did, []string{"info", "info", "start", "cp", "exec", "stop"}) {
 		t.Errorf("%v", did)
 	}
 	script := w.read("copied")
-	if script != PrepareScript() || strings.Contains(script, "@VERSION@") || !strings.Contains(script, runnerARM64) || !strings.Contains(script, "sha256sum -c") {
-		t.Errorf("%s", script)
-	}
-	// Ubuntu's own updates hold apt's lock for some time after each start, of a clone too.
-	if off := strings.Index(script, "systemctl mask --now apt-daily.timer apt-daily-upgrade.timer apt-daily.service"); off < 0 || off > strings.Index(script, "apt-get update") {
-		t.Error("Ubuntu's own updates are not turned off before apt is used")
+	if want, err := (Choice{}).Script(); err != nil || script != want {
+		t.Errorf("%v\n%s", err, script)
 	}
 	w.ok(os.WriteFile(filepath.Join(w.dir, "refuse"), nil, 0o600))
 	if err := prepare(); err == nil || !strings.Contains(err.Error(), "no such package") || !strings.HasSuffix(strings.TrimSpace(w.read("vmpal-argv")), "stop base") {

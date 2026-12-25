@@ -1,0 +1,43 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><h1 class="page-title">Runners</h1></div>{{if and $.Manage .VMPal}}<div class="col-auto"><a class="btn btn-primary" href="#new">{{icon "plus"}}New image</a></div>{{end}}</div>{{template "runnertabs" "images"}}</div></div>
+<div class="page-body"><div class="container-xl">
+<div class="visually-hidden" role="status" id="runners-said"></div>
+{{if .Bad}}{{template "alert" dict "Title" "The image was not made" "Text" .Bad}}{{end}}
+<div id="runners" data-events="/runners/events" data-summary="{{.Summary}}">
+{{if .Err}}{{template "alert" dict "Title" "Your images cannot be read" "Text" .Err}}{{end}}
+{{$working := .Work.Running}}
+<div class="row row-deck row-cards mb-3">
+  {{with .Work}}{{if or $working .Error}}<div class="col-12"><section class="card" aria-label="Work on an image">
+    <div class="card-header"><div><h2 class="card-title">{{plain .Image}}</h2><p class="card-subtitle">{{.Doing}}, since {{stamp .Started}}</p></div><div class="card-actions">{{if $working}}{{template "label" dict "Class" "status-blue" "Text" "working"}}{{else}}{{template "label" dict "Class" "status-red" "Text" "failed"}}{{end}}</div></div>
+    <div class="card-body">{{if $working}}<div class="progress progress-sm mb-3"><div class="progress-bar progress-bar-indeterminate"></div></div>{{end}}
+    <ul class="steps steps-vertical mb-0">{{range $i, $step := .Steps}}<li class="step-item{{if and $working (eq (add $i 1) (len $.Data.Work.Steps))}} active{{end}}">{{plain $step}}</li>{{end}}</ul>
+    {{if .Error}}<p class="text-break mt-3 mb-0">{{plain .Error}}</p>{{end}}</div>
+  </section></div>{{end}}{{end}}
+  {{range .Rows}}<div class="col-md-6"><section class="card" aria-label="Image {{.Name}}">
+    <div class="card-header"><div><h2 class="card-title text-break">{{.Name}}</h2><p class="card-subtitle">{{.System}} {{.Processor}}, built {{stamp .Built}}</p></div><div class="card-actions">{{template "label" dict "Class" .Class "Text" .Label}}</div></div>
+    <div class="card-body">
+      {{if .Why}}<p class="text-break">{{plain .Why}}</p>{{end}}
+      <h3 class="subheader">Runners</h3><div class="badges-list">{{range .Of "runner"}}<span class="badge">{{.ID}} {{.Version}}</span>{{end}}</div>
+      <h3 class="subheader mt-3">Tools</h3><div class="badges-list">{{range .Of "language"}}<span class="badge badge-outline">{{.ID}} {{.Version}}</span>{{end}}{{range .Of "tool"}}<span class="badge badge-outline">{{.ID}} {{.Version}}</span>{{end}}{{range .Of "package"}}<span class="badge badge-outline">{{.ID}}</span>{{end}}</div>
+      <h3 class="subheader mt-3">Pools</h3><div>{{range .Pools}}<a class="me-2" href="/runners/pools/{{.}}">{{.}}</a>{{else}}<span class="text-secondary">none</span>{{end}}</div>
+    </div>
+    <div class="card-footer d-flex align-items-center gap-2">{{if not .Made}}<span class="text-secondary">A VM of yours. <code class="text-break">probaci runners vm prepare {{printf "%q" .Name}}</code> renews it.</span>{{else if not $.Manage}}<code class="text-break">probaci runners image refresh {{printf "%q" .Name}}</code>{{else if not $working}}
+      <form method="post" action="/runners/images/{{.Name}}/refresh" data-confirm="A new image is made beside this one, which takes some minutes. Then it takes this one's place." data-confirm-title="Refresh this image?" data-confirm-button="Refresh"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-sm">Refresh<span class="visually-hidden"> {{.Name}}</span></button></form>
+      {{if not .Pools}}<form class="ms-auto" method="post" action="/runners/images/{{.Name}}/remove" data-confirm="It moves to VMPal's Trash, from which you can bring it back." data-confirm-title="Remove this image?" data-confirm-button="Remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="btn btn-sm btn-outline-danger">Remove<span class="visually-hidden"> {{.Name}}</span></button></form>{{end}}{{else}}<span class="text-secondary">Wait until the work above is done.</span>{{end}}</div>
+  </section></div>
+  {{else}}{{if not .Err}}<div class="col-12"><section class="card" aria-label="Images"><div class="empty"><div class="empty-icon">{{icon "device-desktop"}}</div><p class="empty-title">No image yet</p><p class="empty-subtitle text-secondary">An image is a VM with every runner, Docker and tools in it. Each job gets a clone, where all of it is ready as soon as it has started.</p>{{if not .VMPal}}<p class="text-secondary">This needs a Mac with VMPal and its <code>vmpal</code> command. Containers need no image.</p>{{else if not $.Manage}}<div class="empty-action"><code>probaci runners image build</code></div>{{end}}</div></section></div>{{end}}{{end}}
+</div>
+</div>
+{{if and $.Manage .VMPal}}<form class="card" id="new" method="post" action="/runners/images" aria-labelledby="new-title">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="card-header"><h2 class="card-title" id="new-title">New image</h2></div>
+  <div class="card-body"><div class="row g-3">
+    <div class="col-md-6"><label class="form-label" for="name">Name</label><input class="form-control" id="name" name="name" value="{{.Form.name}}" required maxlength="63" autocomplete="off" aria-describedby="name-hint"><p class="form-hint" id="name-hint">Pools that name no image use <code>probaci-base</code>.</p></div>
+    <div class="col-md-6"><label class="form-label" for="processor">Ubuntu for</label><select class="form-select" id="processor" name="processor" aria-describedby="processor-hint"><option value="arm64"{{if ne .Form.processor "x64"}} selected{{end}}>arm64</option><option value="x64"{{if eq .Form.processor "x64"}} selected{{end}}>x64</option></select><p class="form-hint" id="processor-hint">On Apple silicon x64 is emulated, so its jobs are slower.</p></div>
+    <div class="col-12"><fieldset><legend class="form-label">Runners</legend><div class="row g-2">{{range .Runners}}{{$field := printf "with-%s" .ID}}<div class="col-6 col-md-4 col-lg-3"><label class="form-check"><input class="form-check-input" type="checkbox" name="{{$field}}" value="on"{{if index $.Data.Form $field}} checked{{end}}><span class="form-check-label">{{.Name}} <span class="text-secondary">{{.Version}}</span></span></label></div>{{end}}</div></fieldset></div>
+    <div class="col-12"><label class="form-check"><input class="form-check-input" type="checkbox" name="languages" value="on"{{if .Form.languages}} checked{{end}}><span class="form-check-label">Also Go, Node.js, PHP with Composer, and pip</span></label></div>
+  </div></div>
+  <div class="card-footer d-flex align-items-center"><span class="text-secondary me-3">It takes some minutes, and goes on as long as <code>probaci serve</code> runs.</span><button type="submit" class="btn btn-primary ms-auto text-nowrap flex-shrink-0">Make image</button></div>
+</form>{{end}}
+</div></div>
+{{end}}{{end}}

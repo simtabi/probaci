@@ -28,7 +28,7 @@ The pages are built with [Tabler](https://tabler.io) and are inside the `probaci
 | `--allow-remote` | accepts an `--addr` that other machines can reach; see below |
 | `--allow-host <name>` | with `--allow-remote`, another name the server is reached by, such as a proxy's; repeat for more |
 | `--read-only` | has no way to start, cancel or stop anything |
-| `--manage-runners` | lets the pages pause, resume, resize and add pools of your own runners; not with `--read-only` or `--allow-remote` |
+| `--manage-runners` | lets the pages pause, resume, resize and add pools of your own runners, and make, refresh and remove their VM images; not with `--read-only` or `--allow-remote` |
 | `--json` | prints `url`, `address`, `port`, `projects`, `read_only` and `health_token` as one JSON document, then serves |
 
 ## Who can use it

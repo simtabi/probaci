@@ -349,7 +349,66 @@ func TestOneRunnerFromTheCommandLine(t *testing.T) {
 	if out, code = pbc(t, dir, "runners", "logs", gone, "--follow"); code != 0 || !strings.Contains(out, "Running job: build") {
 		t.Errorf("%d %s", code, out)
 	}
-	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 3 {
+	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 33 { // the container image, and 16 items for two processors
 		t.Errorf("%d %s", code, out)
 	}
+}
+
+func TestImagesFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", "/usr/bin:/bin") // no VMPal
+	out, code := pbc(t, dir, "runners", "image", "list", "--json")
+	if got := oneJSON(t, out); code != 0 || len(got["images"].([]any)) != 0 || got["working"] != false {
+		t.Errorf("%d %s", code, out)
+	}
+	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"lab.json": `{"name":"lab","vm":"ID-1","system":"ubuntu","processor":"x64","made":true,"only":["gitlab"],"languages":false,"parts":[{"kind":"runner","id":"gitlab","version":"1.0.0"}],"built":"2026-12-25T10:00:00Z","by":"dev"}`})
+	if out, code = pbc(t, dir, "runners", "image", "list"); code != 0 || !strings.Contains(out, "lab") || !strings.Contains(out, "not asked") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "image", "show", "lab"); code != 0 || !strings.Contains(out, "gitlab 1.0.0") || !strings.Contains(out, "GitLab 1.0.0, now ") {
+		t.Errorf("%d %s", code, out)
+	}
+	for want, args := range map[string][]string{
+		"knows no image":   {"show", "other"},
+		"needs an answer":  {"remove", "lab"},
+		"no runner":        {"build", "one", "--only", "jenkins"},
+		"cannot make":      {"build", "one", "--processor", "riscv"},
+		"cannot be the na": {"build", "../one"},
+	} {
+		if out, code = pbc(t, dir, append([]string{"--json", "runners", "image"}, args...)...); code != 2 || !strings.Contains(out, want) {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	for _, args := range [][]string{{"check"}, {"refresh", "lab"}, {"remove", "lab", "--yes"}} {
+		if out, code = pbc(t, dir, append([]string{"--json", "runners", "image"}, args...)...); code != 4 || !strings.Contains(out, "VMPal") {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if out, code = pbc(t, dir, "runners", "vm", "prepare", "--show", "--only", "gitlab"); code != 0 || strings.Contains(out, "add runner github") || !strings.Contains(out, "add runner gitlab") {
+		t.Errorf("%d", code)
+	}
+}
+
+func TestDoctorSaysWhatIsInAnImage(t *testing.T) {
+	testutil.Isolate(t)
+	dir, bin := t.TempDir(), t.TempDir()
+	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: fast, on: widgets, backend: vm, vm: my lab, labels: [self-hosted], min: 0, max: 1, cpus: 1, memory: 1g, timeout: 30m}\n"})
+	if err := os.WriteFile(filepath.Join(bin, "vmpal"), []byte("#!/bin/sh\necho '{\"id\":\"ID-1\",\"guest\":\"linux\",\"state\":\"stopped\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	says := func(want ...string) {
+		t.Helper()
+		out, _ := pbc(t, dir, "runners", "doctor")
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q is missing: %s", w, out)
+			}
+		}
+	}
+	says("no note of what is in it", `probaci runners vm prepare "my lab"`)
+	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"my lab.json": `{"name":"my lab","vm":"ID-1","made":true,"only":["github"],"parts":[{"kind":"runner","id":"github","version":"1.0.0"}]}`})
+	says("GitHub Actions 1.0.0, now ", `probaci runners image refresh "my lab"`)
 }

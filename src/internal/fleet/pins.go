@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -23,11 +24,14 @@ type Pin struct {
 // Pins lists what runners are made from.
 func Pins() []Pin {
 	image, sum, _ := strings.Cut(Image, "@sha256:")
-	return []Pin{
-		{image, runnerVersion, sum, "pools of containers"},
-		{"actions-runner-linux-arm64-" + runnerVersion + ".tar.gz", runnerVersion, runnerARM64, "VMs, by probaci runners vm prepare"},
-		{"actions-runner-linux-x64-" + runnerVersion + ".tar.gz", runnerVersion, runnerX64, "VMs, by probaci runners vm prepare"},
+	pins := []Pin{{image, runnerVersion, sum, "pools of containers"}}
+	for _, it := range linux {
+		for _, arch := range Processors {
+			f := it.Files[arch]
+			pins = append(pins, Pin{path.Base(f.URL), it.Version, f.SHA256, it.Name + " in images for " + arch})
+		}
 	}
+	return pins
 }
 
 // Upstream is what GitHub says of its runner now.
@@ -82,15 +86,16 @@ func Newest(ctx context.Context) (Upstream, error) {
 			continue
 		}
 		ours = r.Published
-		for _, p := range Pins()[1:] { // the image is not among them
+		for _, f := range linux[0].Files {
+			name := path.Base(f.URL)
 			i := slices.IndexFunc(r.Assets, func(a struct {
 				Name   string `json:"name"`
 				Digest string `json:"digest"`
 			}) bool {
-				return a.Name == p.Name
+				return a.Name == name
 			})
-			if i < 0 || r.Assets[i].Digest != "" && r.Assets[i].Digest != "sha256:"+p.SHA256 {
-				u.Wrong = append(u.Wrong, p.Name)
+			if i < 0 || r.Assets[i].Digest != "" && r.Assets[i].Digest != "sha256:"+f.SHA256 {
+				u.Wrong = append(u.Wrong, name)
 			}
 		}
 	}

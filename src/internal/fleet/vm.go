@@ -16,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	_ "embed"
-
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/store"
 )
@@ -35,26 +33,12 @@ import (
 // BaseVM is the VM that is cloned for a pool that names no other.
 const BaseVM = "probaci-base"
 
-// The runner that Prepare installs, from the notes of its release.
-const (
-	runnerVersion = "2.339.1"
-	runnerARM64   = "e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0"
-	runnerX64     = "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
-)
-
-//go:embed prepare.sh
-var prepareScript string
-
-// PrepareScript is what Prepare runs as root in the base VM.
-func PrepareScript() string {
-	return strings.NewReplacer("@VERSION@", runnerVersion, "@ARM64@", runnerARM64, "@X64@", runnerX64).Replace(prepareScript)
-}
-
 // inClone starts the runner in the clone. The registration is in a file, which goes
 // before the job begins, and never in an argument.
-const inClone = `j="$HOME/probaci-jit"; r="$HOME/actions-runner"
+const inClone = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/github
+[ -x "$r/run.sh" ] || r="$HOME/actions-runner" # where ci-vm and the first probaci put it
 ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat "$j")"; rm -f "$j"; export ACTIONS_RUNNER_INPUT_JITCONFIG
-[ -x "$r/run.sh" ] || { echo "the VM has no runner in it; run: probaci runners vm prepare" >&2; exit 78; }
+[ -x "$r/run.sh" ] || { echo "the VM has no runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
 cd "$r" && exec ./run.sh`
 
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
@@ -102,6 +86,9 @@ func vmpal(ctx context.Context, bin string, limit time.Duration, args ...string)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, args...).Output()
 	if err != nil {
+		if why := (*exitcode.Error)(nil); errors.As(context.Cause(ctx), &why) {
+			return "", why
+		}
 		var said *exec.ExitError
 		if errors.As(err, &said) && len(said.Stderr) > 0 {
 			err = errors.New(lastLine(string(said.Stderr)))
@@ -113,54 +100,36 @@ func vmpal(ctx context.Context, bin string, limit time.Duration, args ...string)
 
 // CheckBase reports why jobs cannot run in clones of a VM.
 func CheckBase(ctx context.Context, bin, name string) error {
-	out, err := vmpal(ctx, bin, time.Minute, "info", name, "--json")
+	vm, err := checkBase(ctx, bin, name)
 	if err != nil {
-		return fmt.Errorf("%w; probaci runners vm prepare --help says how to make a VM to clone", err)
+		return err
 	}
-	var vm struct{ Guest, State string }
-	if err := json.Unmarshal([]byte(out), &vm); err != nil {
-		return exitcode.New(exitcode.Environment, "vmpal describes %s in a form probaci does not know", name)
+	i, known, err := FindImage(name)
+	if err != nil {
+		return err
 	}
-	switch {
-	case vm.Guest != "linux":
-		return exitcode.New(exitcode.Environment, "%s is a %s VM; probaci can use Linux ones", name, clean(vm.Guest))
-	case vm.State != "stopped":
-		return exitcode.New(exitcode.Environment, "%s is %s, and only a VM that is shut down can be cloned; vmpal stop %q shuts it down", name, clean(vm.State), name)
+	if known && i.VM == vm.ID && !i.Has("github") {
+		return exitcode.New(exitcode.Environment, "GitHub's runner is not in the image %s", name)
 	}
 	return nil
 }
 
-// Prepare installs GitHub's runner, git and Docker in a base VM. It starts the VM, which
-// has to be shut down, and shuts it down again.
-func Prepare(ctx context.Context, bin, name string, say func(string)) (err error) {
-	if err := CheckBase(ctx, bin, name); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp("", "probaci-prepare-")
+func checkBase(ctx context.Context, bin, name string) (vmInfo, error) {
+	var vm vmInfo
+	out, err := vmpal(ctx, bin, time.Minute, "info", name, "--json")
 	if err != nil {
-		return err
+		return vm, fmt.Errorf("%w; probaci runners image build %q makes an image", err, name)
 	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(PrepareScript())
-	if err := errors.Join(err, f.Close()); err != nil {
-		return err
+	if err := json.Unmarshal([]byte(out), &vm); err != nil {
+		return vm, exitcode.New(exitcode.Environment, "vmpal describes %s in a form probaci does not know", name)
 	}
-	say("starting " + name)
-	defer func() {
-		say("shutting " + name + " down")
-		// Not ctx: after Ctrl-C too, the VM is left as it was found.
-		_, stopped := vmpal(context.WithoutCancel(ctx), bin, 6*time.Minute, "stop", name)
-		err = errors.Join(err, stopped)
-	}()
-	if _, err := vmpal(ctx, bin, 15*time.Minute, "start", name, "--background", "--wait"); err != nil {
-		return err
+	switch {
+	case vm.Guest != "linux":
+		return vm, exitcode.New(exitcode.Environment, "%s is a %s VM; probaci can use Linux ones", name, clean(vm.Guest))
+	case vm.State != "stopped":
+		return vm, exitcode.New(exitcode.Environment, "%s is %s, and only a VM that is shut down can be cloned; vmpal stop %q shuts it down", name, clean(vm.State), name)
 	}
-	if _, err := vmpal(ctx, bin, 5*time.Minute, "cp", f.Name(), name+":/tmp/probaci-prepare.sh"); err != nil {
-		return err
-	}
-	say("installing GitHub's runner " + runnerVersion + ", git and Docker in it; this takes some minutes")
-	_, err = vmpal(ctx, bin, time.Hour, "exec", name, "--admin", "--timeout", "1h", "--", "/bin/bash", "/tmp/probaci-prepare.sh")
-	return err
+	return vm, nil
 }
 
 func vmPath(name, kind string) (string, error) {
@@ -244,16 +213,12 @@ var haltWait = time.Minute
 
 // removeVM deletes the clone if one is left, and the files.
 func (s *Supervisor) removeVM(ctx context.Context, m machine) error {
-	out, err := vmpal(ctx, s.VMPal, time.Minute, "list", "--json")
+	there, err := vmList(ctx, s.VMPal)
 	if err != nil {
 		return err
 	}
-	var there struct{ VMs []struct{ Name string } }
-	if err := json.Unmarshal([]byte(out), &there); err != nil {
-		return exitcode.New(exitcode.Environment, "vmpal lists its VMs in a form probaci does not know")
-	}
 	// Only a VM with exactly the name this program gave it.
-	if slices.ContainsFunc(there.VMs, func(v struct{ Name string }) bool { return v.Name == m.name }) {
+	if slices.ContainsFunc(there, func(v vmInfo) bool { return v.Name == m.name }) {
 		if _, err := vmpal(ctx, s.VMPal, 5*time.Minute, "delete", m.name, "--force", "--permanently"); err != nil {
 			return err
 		}
