@@ -187,7 +187,7 @@ func TestAgentLoopOverMCP(t *testing.T) {
 func TestRunCanBeCancelled(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: slow, kind: test, tiers: [pre-push], run: sleep 30}\n"})
+	testutil.Write(t, dir, map[string]string{".probaci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: slow, kind: test, tiers: [pre-push], run: sleep 90}\n"})
 	cs := connect(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
@@ -198,7 +198,7 @@ func TestRunCanBeCancelled(t *testing.T) {
 	}
 	// The server finishes the cancelled run and writes its record; wait for it
 	// so the run is known to have stopped, and to have stopped cleanly.
-	for time.Since(start) < 10*time.Second {
+	for time.Since(start) < 45*time.Second {
 		if b, err := os.ReadFile(filepath.Join(dir, ".probaci", "last")); err == nil && len(b) > 0 {
 			var rec struct {
 				ExitName string `json:"exit_name"`

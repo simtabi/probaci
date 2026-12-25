@@ -14,7 +14,7 @@ import (
 // A step or a schedule of a workflow is a list item with a slash or a star in it, and
 // excludes nothing. What does exclude something is still reported there.
 func TestTheStepsOfAWorkflowAreNoExclusions(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	const jobs = "version: 1\njobs:\n  - {name: t, kind: test, tiers: [pre-push], run: go test ./...}\n"
 	dir := testutil.Repo(t, map[string]string{config.FileName: jobs, "a.go": "package a\n"})
 	steps := `on:

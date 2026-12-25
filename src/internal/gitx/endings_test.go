@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/simtabi/probaci/src/internal/gitx"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -90,10 +89,12 @@ func TestManyEncodedFilesAreComparedAtOnce(t *testing.T) {
 		files[fmt.Sprintf("f%d.txt", i)] = "caf\xe9\n"
 	}
 	repo := testutil.Repo(t, files)
-	started := time.Now()
+	trace := filepath.Join(t.TempDir(), "trace")
+	global(t, "[trace2]\n\teventTarget = \""+filepath.ToSlash(trace)+"\"\n") // git writes a line for each program it starts as
 	wantHidden(t, repo)
-	if took := time.Since(started); took > 5*time.Second {
-		t.Errorf("took %s", took)
+	b, err := os.ReadFile(trace)
+	if n := strings.Count(string(b), `"event":"start"`); err != nil || n < 3 || n > 60 {
+		t.Errorf("git was started %d times for 600 files: %v", n, err)
 	}
 }
 

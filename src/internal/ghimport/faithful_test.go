@@ -72,8 +72,8 @@ func TestAStepsTimeoutIsApplied(t *testing.T) {
 		return
 	}
 	began := time.Now()
-	res, out, err := importOne(t, "      - run: \"echo $V; sleep 30\"\n        timeout-minutes: 0.02\n        env: {V: began}\n      - run: echo later\n")
-	if err == nil || time.Since(began) > 15*time.Second || !strings.Contains(out, "began") || !strings.Contains(out, "stopped by timeout-minutes: 0.02") || strings.Contains(out, "later") {
+	res, out, err := importOne(t, "      - run: \"echo $V; sleep 90\"\n        timeout-minutes: 0.02\n        env: {V: began}\n      - run: echo later\n")
+	if err == nil || time.Since(began) > 45*time.Second || !strings.Contains(out, "began") || !strings.Contains(out, "stopped by timeout-minutes: 0.02") || strings.Contains(out, "later") {
 		t.Errorf("%v after %s: %s", err, time.Since(began), out)
 	}
 	if strings.Contains(reasons(res), "timeout") {

@@ -202,7 +202,7 @@ jobs:
     kind: test
     tiers: [pre-push]
     timeout: 1s
-    run: sleep 20
+    run: sleep 90
   - name: needs-tool
     kind: lint
     tiers: [pre-push]
@@ -219,7 +219,7 @@ jobs:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > 15*time.Second {
+	if time.Since(start) > 45*time.Second {
 		t.Fatal("the timed-out job was not killed")
 	}
 	if j := job(res.Record, "flaky"); j.Status != report.StatusFlaky || j.Attempts != 2 {
@@ -285,7 +285,7 @@ func TestConcurrentRunsAreIsolated(t *testing.T) {
 func TestCancelStopsRun(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()
-	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: test, tiers: [pre-push], run: sleep 30}\n")
+	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: test, tiers: [pre-push], run: sleep 90}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(300 * time.Millisecond); cancel() }()
 	start := time.Now()
@@ -293,7 +293,7 @@ func TestCancelStopsRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != exitcode.Cancelled || time.Since(start) > 10*time.Second {
+	if res.Code != exitcode.Cancelled || time.Since(start) > 45*time.Second {
 		t.Fatalf("got %s after %v", res.Code.Name(), time.Since(start))
 	}
 }

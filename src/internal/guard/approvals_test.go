@@ -31,7 +31,7 @@ func unapproved(t *testing.T, dir, base string) []report.Violation {
 
 // The person's commit is what counts, so the content must come from that commit.
 func TestApprovalsAreReadFromTheCommit(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n", approvalsFile: "approvals: []\n"})
 	testutil.Write(t, dir, map[string]string{"a_test.go": "package a\n// " + skipCall + "\n"})
 	testutil.Git(t, dir, "update-index", "--skip-worktree", approvalsFile)
@@ -47,7 +47,7 @@ func TestApprovalsAreReadFromTheCommit(t *testing.T) {
 
 // The documented entry names a path, which must not read as a new exclusion.
 func TestApprovingInABranchIsNotItselfAViolation(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "src/legacy/importer_test.go": "package a\n"})
 	base := testutil.Git(t, dir, "rev-parse", "HEAD")
 	testutil.Git(t, dir, "switch", "-q", "-c", "feat")
@@ -75,7 +75,7 @@ func TestApprovingInABranchIsNotItselfAViolation(t *testing.T) {
 }
 
 func TestAnAgentCannotCommitAnApprovalInAPersonsName(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	cfg := layoutCfg + "guardrails: {agent_identities: [agent@example.test]}\n"
 	dir := testutil.Repo(t, map[string]string{config.FileName: cfg, "a_test.go": "package a\n"})
 	base := testutil.Git(t, dir, "rev-parse", "HEAD")
@@ -100,7 +100,7 @@ func TestDiffRulesSeeContentGitWouldHide(t *testing.T) {
 		"plus plus line":    {"", "++x // " + marker},
 	} {
 		t.Run(name, func(t *testing.T) {
-			testutil.Isolate(t)
+			t.Parallel()
 			dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n"})
 			if err := os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755); err != nil {
 				t.Fatal(err)
@@ -112,7 +112,7 @@ func TestDiffRulesSeeContentGitWouldHide(t *testing.T) {
 		})
 	}
 	t.Run("large new file", func(t *testing.T) {
-		testutil.Isolate(t)
+		t.Parallel()
 		dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg})
 		testutil.Write(t, dir, map[string]string{"a_test.go": strings.Repeat("// filler\n", 250_000) + "// " + marker + "\n"})
 		if n := check(t, dir); n[guard.RuleSkipAdded] != 1 {
@@ -123,7 +123,7 @@ func TestDiffRulesSeeContentGitWouldHide(t *testing.T) {
 
 // git replace can stand one commit in for another, base included.
 func TestReplacedCommitsAreIgnored(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n"})
 	base := testutil.Git(t, dir, "rev-parse", "HEAD")
 	testutil.Write(t, dir, map[string]string{"a_test.go": "package a\n// " + skipCall + "\n"})
@@ -152,7 +152,7 @@ func TestGlobsAndSchemaAreSafeInParallel(t *testing.T) {
 
 // Nobody has to list the agents that say who they are.
 func TestAKnownAgentCannotApprove(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for _, who := range [][2]string{{"Claude", "noreply@anthropic.com"}, {"copilot-swe-agent[bot]", "1+Copilot@users.noreply.github.com"}, {"Cursor Agent", "cursoragent@cursor.com"}, {"Dana", "dana@example.test"}} {
 		dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n"})
 		base := testutil.Git(t, dir, "rev-parse", "HEAD")

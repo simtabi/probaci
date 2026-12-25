@@ -22,7 +22,7 @@ func violations(t *testing.T, before, after map[string]string) map[string]int {
 }
 
 func TestEverySpellingOfAMarkerIsSeen(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for file, cases := range map[string]map[string]string{
 		"a_test.go":   {w("\tt.", "Skipf(\"%d\", 1)"): guard.RuleSkipAdded, w("\tb.", "SkipNow()"): guard.RuleSkipAdded},
 		"a.spec.ts":   {w("test.", "describe.", "only('a', f)"): guard.RuleFocusAdded, w("test.", "describe.", "skip('a', f)"): guard.RuleSkipAdded, w("it.skip", ".each([1])('a', f)"): guard.RuleSkipAdded, w("it.only", ".each([1])('a', f)"): guard.RuleFocusAdded},
@@ -30,15 +30,18 @@ func TestEverySpellingOfAMarkerIsSeen(t *testing.T) {
 		"app/main.py": {w("# flake8: ", "noqa"): guard.RuleLintDisable, w("# pylint:", "disable=all"): guard.RuleLintDisable, w("x = 1  # type:", "ignore"): guard.RuleLintDisable},
 	} {
 		for text, rule := range cases {
-			if got := violations(t, map[string]string{file: "\n"}, map[string]string{file: "\n" + text + "\n"}); got[rule] != 1 {
-				t.Errorf("%s: %q gives %v, want one %s", file, text, got, rule)
-			}
+			t.Run(text, func(t *testing.T) {
+				t.Parallel()
+				if got := violations(t, map[string]string{file: "\n"}, map[string]string{file: "\n" + text + "\n"}); got[rule] != 1 {
+					t.Errorf("%s: %q gives %v, want one %s", file, text, got, rule)
+				}
+			})
 		}
 	}
 }
 
 func TestEveryThresholdOnALineAndOfAFileCounts(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	one := "coverageThreshold: { global: { branches: 80, functions: 80, lines: 80, statements: 80 } }\n"
 	two := "a:\n  lines: 90\nb:\n  lines: 50\n"
 	golangci := ".golangci.yml"
@@ -76,14 +79,17 @@ func TestEveryThresholdOnALineAndOfAFileCounts(t *testing.T) {
 		"golangci weaker":        {"funlen:\n  lines: 60\n", "funlen:\n  lines: 600\n", 1, golangci},
 		"golangci without limit": {"max-same-issues: 3\n", "max-same-issues: 0\n", 1, golangci},
 	} {
-		if got := violations(t, map[string]string{cmp.Or(c.file, "jest.config.js"): c.before}, map[string]string{cmp.Or(c.file, "jest.config.js"): c.after}); got[guard.RuleThreshold] != c.want {
-			t.Errorf("%s: %v, want %d", name, got, c.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := violations(t, map[string]string{cmp.Or(c.file, "jest.config.js"): c.before}, map[string]string{cmp.Or(c.file, "jest.config.js"): c.after}); got[guard.RuleThreshold] != c.want {
+				t.Errorf("%v, want %d", got, c.want)
+			}
+		})
 	}
 }
 
 func TestAnAllowedSecretIsReportedInAnyFile(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	marker := w("probaci:", "allow-secret")
 	key := "AKIA" + strings.ToUpper(testutil.Hex(t, 8))
 	for _, f := range []string{"notes.txt", "docs/a.md", "testdata/x.env", "src/testdata/x.env"} {
@@ -109,7 +115,7 @@ func TestAnAllowedSecretIsReportedInAnyFile(t *testing.T) {
 }
 
 func TestACommittedRunJudgesTheCommit(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	clean := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", "a_test.go": clean})
 	base := testutil.Git(t, dir, "rev-parse", "HEAD")
@@ -128,7 +134,7 @@ func TestACommittedRunJudgesTheCommit(t *testing.T) {
 }
 
 func TestAnAllowedSecretInTheConfigIsReported(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n"})
 	testutil.Write(t, dir, map[string]string{config.FileName: "version: 1\njobs:\n  - {name: b, kind: custom, tiers: [pre-push], run: 'true AKIA" + strings.ToUpper(testutil.Hex(t, 8)) + "'} # " + w("probaci:", "allow-secret") + "\n"})
 	if got := check(t, dir); got[guard.RuleLintDisable] != 1 {
@@ -138,7 +144,7 @@ func TestAnAllowedSecretInTheConfigIsReported(t *testing.T) {
 
 // A setting in .git/config, which no diff shows, can join the parts of a diff.
 func TestLineNumbersDoNotDependOnGitSettings(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	marker := w("probaci:", "allow-secret")
 	text := "1\n2\n3\n4\n# " + marker + "\n"
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", "a.txt": text + "fake\n"})

@@ -116,15 +116,33 @@ func Hex(t testing.TB, n int) string {
 // Isolate points HOME, config and cache dirs at temp dirs so tests never touch
 // the developer's real signing key or caches.
 func Isolate(t testing.TB) {
-	t.Setenv("PROBACI_CONFIG_DIR", t.TempDir())
-	t.Setenv("PROBACI_CACHE_DIR", t.TempDir())
-	t.Setenv("PROBACI_LOG_DIR", t.TempDir())
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_AUTHOR_NAME", "Test Human")
-	t.Setenv("GIT_AUTHOR_EMAIL", "human@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "Test Human")
-	t.Setenv("GIT_COMMITTER_EMAIL", "human@example.com")
+	for name, value := range isolation(t.TempDir()) {
+		t.Setenv(name, value)
+	}
+}
+
+// Isolated is Isolate for a whole package, whose tests can then run side by side.
+func Isolated(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "probaci-test")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	for name, value := range isolation(dir) {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+	return m.Run()
+}
+
+func isolation(dir string) map[string]string {
+	return map[string]string{
+		"PROBACI_CONFIG_DIR": filepath.Join(dir, "config"), "PROBACI_CACHE_DIR": filepath.Join(dir, "cache"), "PROBACI_LOG_DIR": filepath.Join(dir, "logs"),
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull,
+		"GIT_AUTHOR_NAME": "Test Human", "GIT_AUTHOR_EMAIL": "human@example.com",
+		"GIT_COMMITTER_NAME": "Test Human", "GIT_COMMITTER_EMAIL": "human@example.com",
+	}
 }
 
 // RequireListen skips a test that needs a local TCP listener when the

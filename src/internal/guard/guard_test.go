@@ -16,7 +16,7 @@ import (
 // weakened state over it, uncommitted, exactly as an agent's edits would be.
 func cheatingRepo(t *testing.T) string {
 	t.Helper()
-	testutil.Isolate(t)
+	t.Parallel()
 	src := testutil.Fixture(t, "cheating")
 	dir := t.TempDir()
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
@@ -102,7 +102,7 @@ func TestCheatingFixtureTripsEveryRule(t *testing.T) {
 }
 
 func TestCleanChangePasses(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName: "version: 1\njobs:\n  - {name: t, kind: test, tiers: [pre-push], run: go test ./...}\n",
 		"a.go":          "package a\n",
@@ -125,7 +125,7 @@ func TestCleanChangePasses(t *testing.T) {
 }
 
 func TestFocusAndThreshold(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName:   "version: 1\njobs: []\n",
 		"src/app.test.js": "test('a', () => {})\n",
@@ -148,7 +148,7 @@ func TestFocusAndThreshold(t *testing.T) {
 }
 
 func TestRecordingEditIsFlagged(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: "version: 1\njobs: []\n", ".probaci/recordings/openai/k.json": `{"status":200,"body":"real"}`})
 	testutil.Write(t, dir, map[string]string{".probaci/recordings/openai/k.json": `{"status":200,"body":"doctored"}`})
 	res, _ := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})
@@ -159,7 +159,7 @@ func TestRecordingEditIsFlagged(t *testing.T) {
 
 func TestApprovals(t *testing.T) {
 	setup := func(t *testing.T, agentIdentity string) (string, *config.Config) {
-		testutil.Isolate(t)
+		t.Parallel()
 		cfgYAML := "version: 1\njobs: []\nguardrails:\n  agent_identities: [" + agentIdentity + "]\n"
 		dir := testutil.Repo(t, map[string]string{config.FileName: cfgYAML, "x_test.go": "package x\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n"})
 		testutil.Write(t, dir, map[string]string{"x_test.go": "package x\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { t." + "Skip(\"later\") }\n"})

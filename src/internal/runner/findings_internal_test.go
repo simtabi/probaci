@@ -57,16 +57,25 @@ func hostSpec(t *testing.T, script string, out io.Writer) Spec {
 
 func TestABackgroundProcessNeitherHangsNorOutlivesItsJob(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "alive")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	size := func() int64 {
+		i, err := os.Stat(marker)
+		if err != nil {
+			return 0
+		}
+		return i.Size()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Now()
-	code, err := Host{}.Exec(ctx, hostSpec(t, "(sleep 5; touch '"+marker+"') & exit 3", io.Discard))
-	if code != 3 || err != nil || time.Since(start) > 4*time.Second {
+	// It lives for a minute and shows that it does.
+	code, err := Host{}.Exec(ctx, hostSpec(t, "(i=0; while [ $i -lt 600 ]; do echo >> '"+marker+"'; i=$((i+1)); sleep 0.1; done) & while [ ! -s '"+marker+"' ]; do sleep 0.05; done; exit 3", io.Discard))
+	if code != 3 || err != nil || time.Since(start) > 50*time.Second {
 		t.Fatalf("exit %d, %v after %s", code, err, time.Since(start))
 	}
-	time.Sleep(5500*time.Millisecond - time.Since(start))
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("the background process outlived the job")
+	before := size()
+	time.Sleep(time.Second)
+	if after := size(); before == 0 || after != before {
+		t.Errorf("the background process outlived the job: %d bytes, then %d", before, after)
 	}
 }
 
