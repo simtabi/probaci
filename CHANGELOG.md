@@ -13,7 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checksum its makers published, and each runner is started once before the image counts as ready. Images are for arm64 or
   x64. probaci hands jobs to GitHub's runner so far.
 - **`image list`, `show`, `check`, `refresh` and `remove`** look after them. `refresh` makes the new one beside the old one,
-  so jobs go on, and a failure changes nothing. `remove` uses the Trash, and only for images that probaci made.
+  so jobs go on, and a failure changes nothing. Work on an image stops, and tidies up, before the disk is full. `remove` uses the Trash, and only for images that probaci made.
 - **Images have a page of their own**, with what is in each, the pools that use it and how work on one goes. With
   `probaci serve --manage-runners` it makes, refreshes and removes them, and a new pool can choose one.
 - `runners vm prepare` puts the same into a VM of your own. It installs all runners now, not only GitHub's; `--only github`

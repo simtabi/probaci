@@ -86,6 +86,9 @@ func vmpal(ctx context.Context, bin string, limit time.Duration, args ...string)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, args...).Output()
 	if err != nil {
+		if why := (*exitcode.Error)(nil); errors.As(context.Cause(ctx), &why) {
+			return "", why
+		}
 		var said *exec.ExitError
 		if errors.As(err, &said) && len(said.Stderr) > 0 {
 			err = errors.New(lastLine(string(said.Stderr)))

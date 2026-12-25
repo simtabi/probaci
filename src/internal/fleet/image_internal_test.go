@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/doctor"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -293,5 +294,41 @@ func TestOneImageAtATime(t *testing.T) {
 	}
 	if work, _ := LastWork(); strings.Contains(work.Error, "\x1b") {
 		t.Errorf("%q", work.Error)
+	}
+}
+
+func TestWorkEndsBeforeTheDiskIsFull(t *testing.T) {
+	was := lookEvery
+	t.Cleanup(func() { lookEvery = was })
+	lookEvery = 5 * time.Millisecond
+	fill := func(w *shopWorld) { // it hangs as a VM does whose disk is full, and the space is gone then
+		w.put("vmpal", strings.Replace(imageVMPal, "\nexec)\n", "\nexec) touch \"$d/full\"; exec sleep 60 ;;\nnever)\n", 1))
+		doctor.FreeBytes = func(string) (uint64, bool) {
+			if _, err := os.Stat(filepath.Join(w.dir, "full")); err == nil {
+				return 1 << 30, true
+			}
+			return 100 << 30, true
+		}
+	}
+	w := newShop(t)
+	fill(w)
+	began := time.Now()
+	_, err := w.shop.Build(context.Background(), "one", "ubuntu", "arm64", Choice{})
+	if err == nil || !strings.Contains(err.Error(), "less than 3 GB of free space") || time.Since(began) > 30*time.Second || w.vms() != "" {
+		t.Errorf("%v after %s, left %q", err, time.Since(began), w.vms())
+	}
+	argv, _ := os.ReadFile(filepath.Join(w.dir, "argv"))
+	if strings.Count(string(argv), "stop one") != 1 { // the one after it was made
+		t.Errorf("a VM that hangs is asked to shut down: %s", argv)
+	}
+
+	w = newShop(t)
+	w.build("base", Choice{})
+	fill(w)
+	if _, err := w.shop.Refresh(context.Background(), "base"); err == nil || !strings.Contains(err.Error(), "free space") || w.vms() != "base=ID-1=stopped" {
+		t.Errorf("%v, left %q", err, w.vms())
+	}
+	if _, err := w.shop.Prepare(context.Background(), "base", Choice{}); err == nil || !strings.Contains(err.Error(), "free space") || w.vms() != "base=ID-1=stopped" {
+		t.Errorf("%v, left %q", err, w.vms())
 	}
 }

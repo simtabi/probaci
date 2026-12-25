@@ -239,6 +239,39 @@ func Room(processor string) error {
 	return nil
 }
 
+// While it works, this much has to stay free. Without any, the VM's disk fails and it
+// hangs, and so does everything else on this computer that writes.
+const spare = 3 << 30
+
+var lookEvery = 2 * time.Second // shorter in tests
+
+// watchRoom ends the context when other programs, or the VM itself, take the space.
+func watchRoom(ctx context.Context) (context.Context, func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	home, err := os.UserHomeDir()
+	if err != nil { // Room has said so
+		return ctx, func() { end(nil) }
+	}
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		tick := time.NewTicker(lookEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if left, ok := doctor.FreeBytes(home); ok && left < spare {
+					end(exitcode.New(exitcode.Environment, "stopped, because this computer has less than %d GB of free space left", spare>>30))
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() { end(nil); <-over }
+}
+
 // Build makes a new VM, puts the choice into it and shuts it down. Nothing is left of
 // one that fails.
 func (w Workshop) Build(ctx context.Context, name, system, processor string, c Choice) (made VMImage, err error) {
@@ -260,6 +293,8 @@ func (w Workshop) build(ctx context.Context, name, system, processor string, c C
 	if slices.ContainsFunc(there, func(v vmInfo) bool { return strings.EqualFold(v.Name, name) }) {
 		return made, exitcode.New(exitcode.Usage, "there is a VM called %s already; probaci runners image refresh renews an image, and probaci runners vm prepare readies a VM of yours", name)
 	}
+	ctx, done := watchRoom(ctx)
+	defer done()
 	say("making the VM " + name + " with " + system + " for " + processor + "; the first time, its system is downloaded")
 	defer func() {
 		if err != nil {
@@ -310,8 +345,11 @@ func (w Workshop) Prepare(ctx context.Context, name string, c Choice) (i VMImage
 		if err := forget(name); err != nil { // until it is done, nothing is known of it
 			return err
 		}
+		ctx, done := watchRoom(ctx)
+		defer done()
 		if i, err = w.fill(ctx, name, c, say); err != nil {
-			return err
+			// Not ctx: after Ctrl-C too, the VM is left as it was found.
+			return errors.Join(err, w.shut(context.WithoutCancel(ctx), name, say))
 		}
 		if before.VM == i.VM {
 			i.System, i.Made = before.System, before.Made
@@ -329,7 +367,14 @@ func (i VMImage) keep() error {
 	return store.WriteJSON(file, i)
 }
 
-// fill starts a VM, installs the choice, and shuts it down again.
+func (w Workshop) shut(ctx context.Context, name string, say func(string)) error {
+	say("shutting " + name + " down")
+	_, err := vmpal(ctx, w.VMPal, 6*time.Minute, "stop", name)
+	return err
+}
+
+// fill starts a VM, installs the choice, and shuts it down again. After an error it may
+// still run: a VM that is thrown away then need not shut down first.
 func (w Workshop) fill(ctx context.Context, name string, c Choice, say func(string)) (i VMImage, err error) {
 	vm, err := checkBase(ctx, w.VMPal, name)
 	if err != nil {
@@ -372,12 +417,6 @@ func (w Workshop) install(ctx context.Context, name string, c Choice, say func(s
 		return "", err
 	}
 	say("starting " + name)
-	defer func() {
-		say("shutting " + name + " down")
-		// Not ctx: after Ctrl-C too, the VM is left as it was found.
-		_, stopped := vmpal(context.WithoutCancel(ctx), w.VMPal, 6*time.Minute, "stop", name)
-		err = errors.Join(err, stopped)
-	}()
 	if _, err := vmpal(ctx, w.VMPal, 15*time.Minute, "start", name, "--background", "--wait"); err != nil {
 		return "", err
 	}
@@ -391,7 +430,11 @@ func (w Workshop) install(ctx context.Context, name string, c Choice, say func(s
 		}
 	}
 	say("installing " + strings.Join(names, ", ") + ", Docker and the tools in it, and starting each once; this takes some minutes")
-	return vmpal(ctx, w.VMPal, 2*time.Hour, "exec", name, "--admin", "--timeout", "2h", "--", "/bin/bash", "/tmp/probaci-prepare.sh")
+	said, err = vmpal(ctx, w.VMPal, 2*time.Hour, "exec", name, "--admin", "--timeout", "2h", "--", "/bin/bash", "/tmp/probaci-prepare.sh")
+	if err != nil {
+		return "", err
+	}
+	return said, w.shut(ctx, name, say)
 }
 
 // own finds an image that probaci made and that is still the same VM.

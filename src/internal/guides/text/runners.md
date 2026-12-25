@@ -146,7 +146,7 @@ Each download is checked against the checksum its makers published, and each run
 `refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
-- **It needs space** while it is made: 12 GB for arm64 and 18 GB for x64. `image build` checks that first.
+- **It needs space** while it is made: 12 GB for arm64 and 18 GB for x64. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
 - **Ubuntu's automatic updates are turned off in it**, because they would hold the package lock while a job installs something.
