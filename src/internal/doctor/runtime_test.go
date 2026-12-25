@@ -35,6 +35,9 @@ func runtimeCheck(t *testing.T, r config.Runner, onPath, up []string) (doctor.Ch
 	doctor.Probe = func(name string, args ...string) (string, error) {
 		asked = append(asked, name)
 		format := args[len(args)-1]
+		if in(up, name) && args[0] == "info" { // on Linux doctor warns about a rootful one
+			return map[bool]string{true: "true", false: `["name=rootless"]`}[name == "podman"], nil
+		}
 		// podman and nerdctl have no Server.Platform, so the template fails there.
 		if !in(up, name) || name != "docker" && strings.Contains(format, "Platform") {
 			return "cannot connect", errors.New("exit 1")

@@ -245,6 +245,7 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	}
 	s.say("up", "", "", fmt.Sprintf("serving %d pool(s); press Ctrl-C to stop", len(pools)))
 	for ctx.Err() == nil {
+		read := settingsTime()
 		// Not ctx: a signal must not cut a registration off half way.
 		alive, err := s.step(context.WithoutCancel(ctx), false)
 		if err != nil {
@@ -261,7 +262,7 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 		if s.Once && s.once != "" {
 			wait = drainPoll
 		}
-		s.rest(ctx, wait)
+		s.rest(ctx, wait, read)
 	}
 	s.say("stopped", "", "", "taking no more jobs; press Ctrl-C again to leave running jobs to the next probaci runners up")
 	s.seen.Draining = true
@@ -317,19 +318,21 @@ func (s *Supervisor) Clean(ctx context.Context) (left int, err error) {
 }
 
 // rest waits for d, or until someone changes the pools or asks for something.
-func (s *Supervisor) rest(ctx context.Context, d time.Duration) {
-	file, _ := File()
-	changed := func() time.Time {
-		fi, err := os.Stat(file)
-		if err != nil {
-			return time.Time{}
-		}
-		return fi.ModTime()
-	}
-	before, requests := changed(), asked()
-	for end := time.Now().Add(d); ctx.Err() == nil && time.Now().Before(end) && changed().Equal(before) && maps.Equal(asked(), requests); {
+func (s *Supervisor) rest(ctx context.Context, d time.Duration, read time.Time) {
+	requests := asked()
+	for end := time.Now().Add(d); ctx.Err() == nil && time.Now().Before(end) && settingsTime().Equal(read) && maps.Equal(asked(), requests); {
 		pause(ctx, time.Second)
 	}
+}
+
+// settingsTime is when the settings were last written.
+func settingsTime() time.Time {
+	file, _ := File()
+	fi, err := os.Stat(file)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 func verb(dry bool, why string) string {

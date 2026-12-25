@@ -24,28 +24,45 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		return 0, err
 	}
 	if gitx.IsRepo(root) {
-		if staged {
-			return stagedSnapshot(root, dest)
-		}
-		files, err := gitx.Files(root)
+		copied, err := repoSnapshot(root, dest, staged)
 		if err != nil {
-			return 0, err
+			return copied, err
 		}
-		n := 0
-		for _, f := range files {
-			if strings.HasPrefix(f, ".probaci/") && !strings.HasPrefix(f, ".probaci/recordings/") && f != ".probaci/approvals.yml" {
-				continue
-			}
-			ok, err := copyFile(filepath.Join(root, filepath.FromSlash(f)), filepath.Join(dest, filepath.FromSlash(f)))
-			if err != nil {
-				return n, err
-			}
-			if ok {
-				n++
-			}
+		n, err := gitx.WriteLeftOut(root, dest)
+		if n > 0 {
+			fmt.Fprintf(os.Stderr, "probaci: %d file(s) that the sparse checkout leaves out are part of this run, as the index has them\n", n)
 		}
-		return n, nil
+		return copied + n, err
 	}
+	return treeSnapshot(root, dest)
+}
+
+func repoSnapshot(root, dest string, staged bool) (int, error) {
+	if staged {
+		return stagedSnapshot(root, dest)
+	}
+	files, err := gitx.Files(root)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, f := range files {
+		if strings.HasPrefix(f, ".probaci/") && !strings.HasPrefix(f, ".probaci/recordings/") && f != ".probaci/approvals.yml" {
+			continue
+		}
+		ok, err := copyFile(filepath.Join(root, filepath.FromSlash(f)), filepath.Join(dest, filepath.FromSlash(f)))
+		if err != nil {
+			return n, err
+		}
+		if ok {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// treeSnapshot copies a project that is in no git repository.
+func treeSnapshot(root, dest string) (int, error) {
 	n := 0
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {

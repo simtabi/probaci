@@ -543,8 +543,7 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 }
 
 // pipFiles lists the requirements files of a project: the two usual names, then those with
-// "test" in their name. A name
-// that a shell would not read as one word is left out.
+// the word "test" in their name. A name that a shell would not read as one word is left out.
 func pipFiles(t Tree, dir string) []string {
 	var out []string
 	for _, name := range []string{"requirements.txt", "requirements-dev.txt"} {
@@ -554,7 +553,7 @@ func pipFiles(t Tree, dir string) []string {
 	}
 	others := append(t.Glob(dir, "requirements*.txt"), t.Glob(join(dir, "requirements"), "*.txt")...)
 	sort.SliceStable(others, func(i, j int) bool {
-		return has(path.Base(others[i]), "test") && !has(path.Base(others[j]), "test")
+		return testName.MatchString(path.Base(others[i])) && !testName.MatchString(path.Base(others[j]))
 	})
 	for _, f := range others {
 		name := below(dir, f)
@@ -564,6 +563,9 @@ func pipFiles(t Tree, dir string) []string {
 	}
 	return out
 }
+
+// testName is a file name with the word "test" in it, which "latest" is not.
+var testName = regexp.MustCompile(`(?i)(?:^|[^a-z])tests?(?:[^a-z]|$)`)
 
 // pytestLine is where a requirements file names pytest itself, or a plugin of it.
 var pytestLine = regexp.MustCompile(`(?m)^\s*pytest\b`)

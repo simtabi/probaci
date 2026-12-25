@@ -106,7 +106,8 @@ func (w *world) until(what string, is func() bool) {
 	w.t.Helper()
 	for end := time.Now().Add(15 * time.Second); !is(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
-			w.t.Fatalf("it never happened: %s", what)
+			said, _ := Events(20)
+			w.t.Fatalf("it never happened: %s; said: %v", what, said)
 		}
 	}
 }

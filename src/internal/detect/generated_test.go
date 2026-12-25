@@ -117,6 +117,7 @@ func TestPipInstallsOnlyFilesThatExist(t *testing.T) {
 		"both":     {[]string{"requirements.txt", "requirements-dev.txt"}, " -r requirements.txt -r requirements-dev.txt"},
 		"test":     {[]string{"pyproject.toml", "requirements-min.txt", "requirements-test.txt"}, " -r requirements-test.txt"},
 		"a folder": {[]string{"pyproject.toml", "requirements/test.txt"}, " -r requirements/test.txt"},
+		"latest":   {[]string{"pyproject.toml", "requirements-latest.txt", "requirements-test.txt"}, " -r requirements-test.txt"},
 		"enough":   {[]string{"requirements.txt", "requirements-min.txt"}, " -r requirements.txt"},
 	} {
 		files := map[string]string{}
