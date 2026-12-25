@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/status"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -154,6 +154,23 @@ func TestWorkflowQuotesConfigValues(t *testing.T) {
 	for _, quick := range []string{"go test -short ./...", "echo a: b # not a comment", "- x", "make a\n\nif true; then\n  make b\nfi", "'quoted' start"} {
 		if got := namedStep(t, steps(t, "c", quick), "Quick test").Run; strings.TrimSpace(got) != quick {
 			t.Errorf("quick test %q came back as %q", quick, got)
+		}
+	}
+}
+
+// An attribute in the pull request makes git print "Binary files differ" for a test.
+func TestWorkflowReadsFilesMarkedBinary(t *testing.T) {
+	dir := pullRequest(t, map[string]string{"a.test.js": "it('a')\n"})
+	commit(t, dir, map[string]string{"a.test.js": "it.sk" + "ip('a')\n", ".gitattributes": "*.test.js -diff\n"})
+	if out, ok := runStep(t, dir, "Guardrail re-check"); ok {
+		t.Errorf("the skip is not seen: %s", out)
+	}
+}
+
+func TestAWorkflowWithoutQuickTestsClaimsNone(t *testing.T) {
+	for _, s := range steps(t, "c", " ") {
+		if strings.Contains(s.Name, "Quick") || strings.Contains(s.Run, "quick_test") {
+			t.Errorf("%+v", s)
 		}
 	}
 }

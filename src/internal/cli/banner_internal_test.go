@@ -22,7 +22,7 @@ func TestTheBannerIsForAPersonWhoWantsIt(t *testing.T) {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if s := banner(true); strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) || !strings.Contains(s, "l o c a l") {
+	if s := banner(true); strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) || !strings.Contains(s, "p r o b a c i") {
 		t.Errorf("%q", s)
 	}
 }

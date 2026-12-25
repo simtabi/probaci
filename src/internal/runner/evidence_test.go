@@ -104,3 +104,36 @@ func TestAPersonCanApproveADroppedTest(t *testing.T) {
 		t.Errorf("approved: %s %+v", res.Code.Name(), res.Record.Guardrails)
 	}
 }
+
+// A run that was cut off says so. That its tests did not all run is no news, and no sign
+// that somebody weakened them.
+func TestARunOutOfTimeIsNoViolation(t *testing.T) {
+	needGo(t)
+	testutil.Isolate(t)
+	conf := func(budget, before string) string {
+		return "version: 1\nproject: demo\nrunner: {isolation: host}\ntiers: {pre-commit: {budget: " + budget + "}}\njobs:\n  - {name: unit, kind: test, tiers: [pre-commit], parser: go-test, run: '" + before + "go test -json ./...'}\n  - {name: parts, kind: sbom, tiers: [pre-commit], builtin: sbom}\n"
+	}
+	dir := testutil.Repo(t, map[string]string{
+		config.FileName: conf("5m", ""), "go.mod": "module a\n\ngo 1.27.0\n",
+		"a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+	})
+	if res := run(t, dir, "pre-commit", nil); res.Code != exitcode.Pass || res.Record.TestCount != 1 {
+		t.Fatalf("base run: %s, %d tests", res.Code.Name(), res.Record.TestCount)
+	}
+	// syft that does nothing but fail when it is stopped, as the real one does.
+	bin := t.TempDir()
+	testutil.Write(t, bin, map[string]string{"syft": "#!/bin/sh\nexec sleep 30\n"})
+	if err := os.Chmod(filepath.Join(bin, "syft"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	testutil.Write(t, dir, map[string]string{config.FileName: conf("2s", "sleep 30; ")})
+	testutil.Git(t, dir, "commit", "-qam", "slower")
+	res := run(t, dir, "pre-commit", nil)
+	if res.Code != exitcode.Timeout || len(res.Record.Guardrails) != 0 {
+		t.Errorf("%s, %+v", res.Code.Name(), res.Record.Guardrails)
+	}
+	if j := job(res.Record, "parts"); j.Status != report.StatusCancelled {
+		t.Errorf("%s: %s", j.Status, j.Reason)
+	}
+}

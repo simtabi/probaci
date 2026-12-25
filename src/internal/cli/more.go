@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -87,6 +88,9 @@ permission to write commit statuses on the repository.`,
 			}
 			rec, err := app.LastRecord(root, runID)
 			if err != nil {
+				if ifConfigured {
+					return notPosted(err.Error())
+				}
 				return exitcode.New(exitcode.Usage, "%v", err)
 			}
 			p, err := status.Prepare(root, rec, cfg.Remote.StatusContext, apiURL)
@@ -107,6 +111,9 @@ permission to write commit statuses on the repository.`,
 				}
 				code, err := status.Client{BaseURL: apiURL, Token: tok}.Send(c.Context(), p.Repo, p.SHA, p.Payload)
 				p.HTTPStatus = code
+				if ifConfigured && errors.Is(err, status.ErrNotPushed) {
+					return notPosted(err.Error())
+				}
 				if err != nil {
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
@@ -169,7 +176,7 @@ func cmdVerify(g *globals) *cobra.Command {
 }
 
 func cmdVM(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "vm", Short: "Build, start, reset, stop and list CI virtual machines"}
+	c := &cobra.Command{Use: "vm", Short: "Build, start, reset, stop and list CI virtual machines", Example: "  probaci vm list\n  probaci vm start windows"}
 	var path string
 	load := func() (*config.Config, error) {
 		cfg, _, err := app.Load(path)
@@ -313,7 +320,7 @@ func templatesDir() string {
 }
 
 func cmdRemote(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "remote", Short: "Failed GitHub logs, trimmed workflow, branch protection and hosted-CI cost estimate"}
+	c := &cobra.Command{Use: "remote", Short: "Failed GitHub logs, trimmed workflow, branch protection and hosted-CI cost estimate", Example: "  probaci remote logs\n  probaci remote workflow > .github/workflows/probaci-verify.yml"}
 	var path string
 	wf := &cobra.Command{
 		Use: "workflow", Short: "Print the trimmed remote workflow (status check, secret scan, guardrail re-check, quick tests)",
@@ -321,8 +328,14 @@ func cmdRemote(g *globals) *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			cfg, _, err := app.Load(path)
+			if err != nil && app.HasConfig(path) {
+				return err
+			}
 			if err != nil {
 				cfg = &config.Config{Remote: config.Remote{StatusContext: "probaci/pre-push"}}
+			}
+			if strings.TrimSpace(cfg.Remote.QuickTest) == "" {
+				fmt.Fprintln(os.Stderr, "probaci: the workflow runs no lint or tests of its own; set remote.quick_test in .probaci.yml to a fast command, such as npm run lint && npm test")
 			}
 			return printer(g).Emit(map[string]string{"workflow": remoteWorkflow(cfg)}, func(w io.Writer) { fmt.Fprint(w, remoteWorkflow(cfg)) })
 		},

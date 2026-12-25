@@ -19,7 +19,11 @@ Records are signed with an ed25519 key kept in the user's config directory (`~/L
 
 ## Bypasses are visible
 
-The pre-push git hook (`probaci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `probaci hooks install` again; `doctor` says when that is so. `git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
+The pre-push git hook (`probaci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status if GitHub already has the commit. git runs the hook before it sends a new commit, so for one of those the hook asks you to run `probaci status post` once the push is through. The status goes to the repository that `origin` pushes to. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `probaci hooks install` again; `doctor` says when that is so.
+
+A hook checks one project. For a project in a subfolder, name it: `probaci hooks install app`. A second project in the same repository is refused. Where [husky](https://typicode.github.io/husky/) runs the hooks, probaci changes nothing and prints the lines to add. Where sange guards the repository and can run probaci, no hook is written, because every check would run twice; `--manager git` writes them anyway.
+
+`git push --no-verify` skips the hook, so no status is posted, and the trimmed workflow fails the pull request for the missing status.
 
 ## The trimmed remote workflow
 
@@ -32,7 +36,7 @@ One Linux job, 10-minute timeout, first-party actions only, cancelled when super
 1. the `probaci/pre-push` status exists and is `success` for the PR head;
 2. a secret scan of the changed files;
 3. a guardrail re-check: skip, focus and suppression markers added in the diff, and a warning when `.probaci.yml` changed;
-4. `remote.quick_test`, a fast test subset.
+4. `remote.quick_test`, a fast lint and test subset, if you set one.
 
 ## Branch protection
 
@@ -51,9 +55,11 @@ The ruleset requires a pull request with one approval (zero for a solo maintaine
 - The printed address signs in one browser, once. The session ends after 12 hours or with the server.
 - A page elsewhere cannot use it: requests need this server's own host name, a same-site cookie, this server's origin and a token from the page.
 - The browser sends a project number, a tier, job names that are in the config and two switches. It cannot send a command, a path or a setting.
-- With `--manage-runners` it can also pause, resume and resize a pool of [your own runners](runners.md), up to the limit set in the terminal, and add a pool of containers or VMs with a name, labels and numbers. A form with any other field is refused, and so is the flag together with `--allow-remote`.
+- With `--manage-runners` it can also pause, resume and resize a pool of [your own runners](runners.md), up to the limit set in the terminal, add a pool of containers or VMs with a name, labels and numbers, and remove one runner, after its job or at once. A form with any other field is refused, and so is the flag together with `--allow-remote`.
 - Records and logs are shown masked, as plain text. A log is opened only inside its own run's folder, because a repository could ship a forged record.
 - `--read-only` leaves out the routes that start or stop anything.
+
+- A browser sends the session cookie to every server on the same host name, whatever its port. A page you open from another server on `127.0.0.1`, such as a development server or a container's published port, therefore gets the cookie, and with it that server could read these pages and start the project's runs. It could not send a command. Do not open a server you do not trust in the same browser while `probaci serve` runs, or use a private window for one of them.
 
 Other programs running as you can read the address from the terminal or the process, as they can read your files.
 

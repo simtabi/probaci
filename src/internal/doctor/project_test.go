@@ -167,3 +167,14 @@ func TestDoctorSaysWhatHasNoEffectAndWhatIsNotVerified(t *testing.T) {
 		t.Errorf("there are no approvals: %+v", c)
 	}
 }
+
+func TestDoctorSaysThatAServicesPortHasNoEffect(t *testing.T) {
+	cfg := &config.Config{Services: map[string]config.Service{"db": {Image: "postgres:17", Port: 5433}, "cache": {Image: "redis:8"}}}
+	got := byName(doctor.Run(t.TempDir(), cfg, nil))
+	if c := got["service-port:db"]; c.Status != "warn" || !strings.Contains(c.Detail, "no effect") {
+		t.Errorf("%+v", c)
+	}
+	if c, ok := got["service-port:cache"]; ok {
+		t.Errorf("nothing to warn about: %+v", c)
+	}
+}

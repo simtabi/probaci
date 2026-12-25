@@ -20,7 +20,7 @@ claude mcp add probaci -- probaci mcp
 | Tool | Input | Output |
 |---|---|---|
 | `detect` | `path` | the `detect --json` document |
-| `run` | `path`, `tier`, `jobs`, `changed_only`, `only_failed`, `staged`, `max_report_bytes` | the compact report |
+| `run` | `path`, `tier`, `jobs`, `changed_only`, `only_failed`, `staged`, `committed`, `max_report_bytes` | the compact report |
 | `failures` | `path`, `run_id`, `max_report_bytes` | the compact report of a past run |
 | `explain` | `path`, `topic` | what, why, fix, never |
 | `status` | `path` | configuration and last run |

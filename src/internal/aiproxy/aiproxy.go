@@ -72,6 +72,7 @@ type Stats struct {
 	Recorded  int      `json:"recorded"`
 	Forwarded int      `json:"forwarded"`
 	Missing   []string `json:"missing,omitempty"`
+	Unsaved   []string `json:"unsaved,omitempty"` // answers that could not be recorded, and why
 	Refused   int      `json:"refused"`
 	SpendUSD  float64  `json:"spend_usd"`
 	CapHit    string   `json:"cap_hit,omitempty"`
@@ -135,6 +136,7 @@ func (s *Server) Stats() Stats {
 	defer s.mu.Unlock()
 	st := s.stats
 	st.Missing = append([]string(nil), s.stats.Missing...)
+	st.Unsaved = append([]string(nil), s.stats.Unsaved...)
 	return st
 }
 
@@ -331,14 +333,18 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, url string, bod
 		if !json.Valid(c.Request) {
 			c.Request = nil
 		}
-		if err := os.MkdirAll(filepath.Dir(save.file), 0o755); err == nil {
-			b, _ := json.MarshalIndent(c, "", "  ")
-			if os.WriteFile(save.file, b, 0o644) == nil {
-				s.mu.Lock()
-				s.stats.Recorded++
-				s.mu.Unlock()
-			}
+		b, _ := json.MarshalIndent(c, "", "  ")
+		err := os.MkdirAll(filepath.Dir(save.file), 0o755)
+		if err == nil {
+			err = os.WriteFile(save.file, b, 0o644)
 		}
+		s.mu.Lock()
+		if err == nil {
+			s.stats.Recorded++
+		} else {
+			s.stats.Unsaved = append(s.stats.Unsaved, save.Provider+" "+r.Method+" "+save.Path+": "+err.Error())
+		}
+		s.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)

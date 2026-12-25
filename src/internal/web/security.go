@@ -66,6 +66,17 @@ func (g *gate) check(id string, now time.Time) (string, bool) {
 	return g.csrf, true
 }
 
+// signedIn reports whether the session of a request that is still being answered is
+// live. A stream asks again and again, as it can outlast its session.
+func (s *Server) signedIn(r *http.Request) bool {
+	c, err := r.Cookie(s.cookie)
+	if err != nil {
+		return false
+	}
+	_, ok := s.gate.check(c.Value, s.now())
+	return ok
+}
+
 type ctxKey struct{}
 
 // csrfOf is the form token of the signed-in request, or "".

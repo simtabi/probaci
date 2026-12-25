@@ -65,7 +65,7 @@ func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop f
 	go func() {
 		defer close(answered)
 		first := true
-		_ = relay.Answer(outR, inW, s.Replay, func() {
+		_ = relay.Answer(rctx, outR, inW, s.Replay, func() {
 			if first {
 				first = false
 				close(ready)

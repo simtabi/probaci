@@ -4,10 +4,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/report"
+	"github.com/simtabi/probaci/src/internal/store"
 )
 
 // workspace gives a job its own copy of the project, taken after its install, so
@@ -71,15 +74,124 @@ func (e *engine) markOldReports(jobs []config.Job) error {
 		old = append(old, filepath.Join(e.shared(), c.Report))
 	}
 	if g := e.cfg.AI.Goldens; g != nil {
-		files, _ := filepath.Glob(filepath.Join(e.shared(), g.Outputs, "*"))
-		old = append(old, files...)
+		_ = filepath.WalkDir(filepath.Join(e.shared(), g.Outputs), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				old = append(old, p)
+			}
+			return nil
+		})
 	}
-	for _, p := range old {
-		if !inside(p, e.shared()) {
+	return e.age(e.shared(), old)
+}
+
+// inOut is a report's pattern with the output folder in it.
+func inOut(pattern, out string) string { return strings.ReplaceAll(pattern, "$PROBACI_OUT", out) }
+
+// firstReports are the reports of a job's first attempt.
+type firstReports struct {
+	passed []passedReport
+	failed bool           // one held a failure, or could not be read
+	counts map[string]int // of each test's name, in all of them
+}
+
+type passedReport struct {
+	path  string
+	data  []byte
+	tests []report.TestCase
+}
+
+// ageReports marks what the first attempt of j reported in work, so that a retry is
+// judged by its own reports, and returns what it reported, for keep.
+func (e *engine) ageReports(work, out string, j config.Job) (firstReports, error) {
+	dir := filepath.Join(work, j.Dir)
+	first := firstReports{counts: map[string]int{}}
+	for _, p := range report.ExpandReports(dir, []string{inOut(j.JUnit, out)}) {
+		if !inside(p, work, out) || !written(p) {
 			continue
 		}
-		if fi, err := os.Stat(p); err == nil && e.shared() == e.opt.Root {
+		r := junit(p)
+		for _, t := range r.Tests {
+			first.counts[t.Name]++
+		}
+		if len(r.Unread)+len(failedTests(r)) > 0 {
+			first.failed = true
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return first, err
+		}
+		first.passed = append(first.passed, passedReport{p, b, r.Tests})
+	}
+	return first, e.age(work, report.ExpandReports(dir, []string{j.JUnit, j.SARIF}))
+}
+
+func junit(paths ...string) report.Parsed {
+	return report.Parse("", report.ParseInput{JUnit: paths}, false)
+}
+
+// keep lets a passed report of the first attempt count again when it holds a test that
+// the retry's reports name less often: a build tool does not repeat the part that had
+// passed, and the reports of several packages can name the same test.
+// A retry that reports nothing has not repeated a failure either, so then it counts only
+// if there was none. It returns the tests that now count more often than in either attempt.
+func (first firstReports) keep(work, out string, j config.Job) ([]report.TestCase, error) {
+	var twice []report.TestCase
+	reports := slices.DeleteFunc(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), func(p string) bool {
+		return !inside(p, work, out) || !written(p) // a pipe would block
+	})
+	if len(reports) == 0 && first.failed {
+		return nil, nil
+	}
+	again, now := map[string]int{}, map[string]int{}
+	for _, t := range junit(reports...).Tests {
+		again[t.Name]++
+		now[t.Name]++
+	}
+	for _, p := range first.passed {
+		missing := func(t report.TestCase) bool { return again[t.Name] < first.counts[t.Name] }
+		if written(p.path) || !slices.ContainsFunc(p.tests, missing) {
+			continue
+		}
+		root := work
+		if rel, err := filepath.Rel(out, p.path); err == nil && filepath.IsLocal(rel) {
+			root = out
+			if fi, err := os.Lstat(out); err != nil || !fi.IsDir() {
+				continue // the retry put a link in its place, which may lead anywhere
+			}
+		}
+		if err := store.WriteIn(root, p.path, p.data, 0o644); err != nil {
+			return nil, err
+		}
+		for _, t := range p.tests {
+			if now[t.Name]++; now[t.Name] > max(first.counts[t.Name], again[t.Name]) {
+				twice = append(twice, t)
+			}
+		}
+	}
+	return twice, nil
+}
+
+// without is tests less one of each in twice, with that name and status.
+func without(tests, twice []report.TestCase) []report.TestCase {
+	for _, t := range twice {
+		if i := slices.IndexFunc(tests, func(o report.TestCase) bool { return o.Name == t.Name && o.Status == t.Status }); i >= 0 {
+			tests = slices.Delete(tests, i, i+1)
+		}
+	}
+	return tests
+}
+
+// age gives files in work the time that means no job of this run wrote them.
+func (e *engine) age(work string, files []string) error {
+	for _, p := range files {
+		if !inside(p, work) || !written(p) {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && work == e.opt.Root {
+			e.mu.Lock()
 			e.oldTimes[p] = fi.ModTime()
+			e.mu.Unlock()
 		}
 		if err := os.Chtimes(p, beforeRun, beforeRun); err != nil {
 			return err

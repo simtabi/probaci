@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,6 +87,15 @@ func Propose(det *DetectOutput) *config.Config {
 		if cfg.Services == nil {
 			cfg.Services = map[string]config.Service{}
 		}
+		if had, ok := cfg.Services[name]; ok && !reflect.DeepEqual(had, s) {
+			// The test jobs found in the project count on this one's user and database.
+			for _, j := range det.Workflows.Jobs {
+				if slices.Contains(j.Services, name) {
+					det.Workflows.Unmapped = append(det.Workflows.Unmapped, ghimport.Unmapped{Job: j.Name, Reason: "service " + name + ": the project's own tests use one of this name with other settings, and that one is used"})
+				}
+			}
+			continue
+		}
 		cfg.Services[name] = s
 	}
 	for _, s := range det.Workflows.Secrets {
@@ -124,6 +135,12 @@ func Load(path string) (*config.Config, string, error) {
 	}
 	cfg, err := config.Load(cfgPath)
 	return cfg, root, err
+}
+
+// HasConfig reports whether the project at path has a configuration, valid or not.
+func HasConfig(path string) bool {
+	_, _, err := config.Find(orDot(path))
+	return err == nil
 }
 
 // ShownConfig is the configuration a run uses, defaults included.
@@ -567,6 +584,9 @@ type StatusOutput struct {
 // Status reports configuration and the last run.
 func Status(in StatusInput) (*StatusOutput, error) {
 	cfg, root, err := Load(in.Path)
+	if err != nil && HasConfig(in.Path) {
+		return nil, err // broken is not the same as none
+	}
 	out := &StatusOutput{Root: root, Configured: err == nil}
 	if cfg != nil {
 		out.ConfigHash = cfg.Hash()

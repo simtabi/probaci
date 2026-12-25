@@ -99,7 +99,7 @@ COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work \
-    && corepack enable
+    && npm install --global --force --no-audit --no-fund pnpm@10.28.0 yarn@1.22.22 && npm cache clean --force
 ENV CI=true PROBACI_ISOLATION=host TINI_SUBREAPER=1 HOME=/home/ci
 USER ci
 WORKDIR /work

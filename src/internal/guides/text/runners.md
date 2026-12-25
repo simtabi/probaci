@@ -24,7 +24,7 @@ A repository needs a token with admin rights to it. An organisation needs one th
 
 ## Public repositories are refused
 
-Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. An organisation is refused while its default runner group serves public repositories.
+Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
 
 ## Pools
 
@@ -43,7 +43,7 @@ probaci runners pools
 | `container` | a container, which shares this computer's kernel or its Linux VM |
 | `host` | directly on this computer, as you. It needs `--i-understand` |
 
-All runners of a pool together cannot have more processors than the computer.
+All runners of a pool together cannot have more processors or memory than the computer. A job in a VM can take 22 hours at most, because a clone lives for one day. Each place can be connected once.
 
 ## Start runners
 
@@ -56,32 +56,55 @@ probaci runners up
 
 - **`host` cannot be started yet.** `up` refuses such a pool; choose another with `--pool`.
 - **For an organisation**, `up` looks at every private repository that is not archived. The organisation's default runner group has to serve them; for one it does not serve, a runner would start and find no job.
-- **`up --once`** starts one runner, waits until it has done a job, and ends.
+- **`up --once`** starts one runner, waits until it has done a job, and ends. It exits 4 when the runner fails.
 - **Ctrl-C** removes idle runners and waits for running jobs. A second Ctrl-C leaves those running, and the next `up` finds them.
-- **A job that takes longer than `--timeout`** is stopped. The time starts again when `up` does.
-- **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes.
+- **A job that takes longer than `--timeout`** is stopped. The limit is the one the pool had when the runner started, also when the pool was changed or removed meanwhile. The time starts again when `up` does.
+- **A runner that GitHub no longer lists** is stopped once it was missing in 2 looks, or in 6 when it had a job, so one incomplete answer ends no job. GitHub is also asked for that one runner first, and one that has a job stays.
+- **When the container runtime is off**, pools of VMs go on. `up` says so once and starts containers again when it answers.
+- **A pool that fails** waits 30 seconds, then longer after each failure, up to 10 minutes. A runner that ends without having had a job counts as a failure.
+- **`PROBACI_RUNTIME`** chooses the container runtime here too, before your settings.
 
-### Pause and resize
+`probaci runners up --dry-run` looks once and says what it would start and remove.
+
+### Pause, resize and change
 
 ```bash
 probaci runners pause fast
 probaci runners resume fast
 probaci runners scale fast --min 1 --max 3
+probaci runners pool edit fast --labels linux,arm64 --memory 4g
+probaci runners pool remove fast
 ```
 
-A paused pool takes no new job; its idle runners go and its running jobs finish. A running `up` follows a change within seconds. `--max` is also the most the [pages](#in-the-browser) may set.
+A paused pool takes no new job; its idle runners go and its running jobs finish. After `pool edit` idle runners are replaced by ones of the new kind, and running jobs finish as they are. A removed pool lets its running jobs finish too. A running `up` follows a change within seconds. `--dry-run` works with each of these. `--max` is also the most the [pages](#in-the-browser) may set.
+
+### End one runner, or all
+
+| To end | Command |
+|---|---|
+| one runner, after its job if it has one | `probaci runners drain <runner>` |
+| a pool's runners, after their jobs; the pool is paused | `probaci runners drain <pool>` |
+| one runner that has no job | `probaci runners remove <runner>` |
+| one runner and the job it has, which fails at GitHub | `probaci runners remove <runner> --force`; it asks first, or takes `--yes` |
+| every runner and `up` itself, after the running jobs | `probaci runners down` |
+
+These work from any terminal. `up` does what was asked at its next look; `drain` and `remove` also work while it is not running. A pool that still needs a runner starts another in its place.
+
+### See and clear up
 
 | To see or clear up | Command |
 |---|---|
 | what is missing or broken, and how to fix it | `probaci runners doctor` |
 | whether `up` is running, and its runners | `probaci runners status` |
-| what `up` did, and why | `probaci runners events` |
-| what one runner printed | `probaci runners logs <runner>` |
+| one runner: its stage, job, result and times | `probaci runners show <runner>` |
+| what `up` did, and why | `probaci runners events`, and `--follow` to go on |
+| what one runner printed | `probaci runners logs <runner>`, and `--follow` to go on until it ends |
+| which versions runners are made from | `probaci runners pins`; `--check` compares them with GitHub's releases |
 | what a killed `up` left | `probaci runners clean --dry-run`, then without it |
 
 ### How often GitHub is asked
 
-GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended, so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
+GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended (more for a run of over 100 jobs), so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
 
 ### Coming from ci-vm
 
@@ -112,13 +135,13 @@ probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g
 
 ### What a job can reach
 
-The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
+The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach, and the containers of other runners too. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
 
 Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM.
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job is an administrator in it.
 
-The container image is GitHub's own, named with its checksum. GitHub stops accepting runners that are months old; `--image NAME@sha256:…` chooses a newer one before probaci does.
+The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner 63 days after a newer one is out. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
 
 ## In the browser
 
@@ -130,7 +153,7 @@ The pages change nothing unless you allow it:
 probaci serve --manage-runners
 ```
 
-Then a page can pause and resume a pool, change its size up to the limit of the terminal, and add a pool of containers or VMs to a connection you already have. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
+Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, and remove one runner, after its job or at once. Everything else stays in the terminal: connections and tokens, images, the VM to clone, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
 
 ## Check your workflows
 
@@ -142,7 +165,8 @@ For each job that can reach a runner of your own, it reports:
 
 - **no condition that keeps forks away**, which is a problem;
 - **labels that no pool has**, which is a problem, because the job would wait;
-- **no `timeout-minutes`**, which is a warning.
+- **no `timeout-minutes`**, which is a warning;
+- **a call to a workflow in another repository**, which is a warning, because probaci cannot read that file here.
 
 A job counts as one of these unless the file names only runners of GitHub's: labels that begin with `ubuntu-`, `windows-` or `macos-`. So a runner chosen by a variable counts, and so does a larger GitHub runner with a name of its own. A workflow that others call is taken for one that a pull request starts.
 

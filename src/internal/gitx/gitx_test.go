@@ -79,7 +79,7 @@ func TestUnusualFileNamesSurvive(t *testing.T) {
 
 func TestDirty(t *testing.T) {
 	testutil.Isolate(t)
-	repo := testutil.Repo(t, map[string]string{"app/a.go": "package a\n", "b.go": "package b\n"})
+	repo := testutil.Repo(t, map[string]string{"app/a.go": "package a\n", "b.go": "package b\n", ".probaci.yml": "version: 1\n"})
 	app := filepath.Join(repo, "app")
 	if gitx.Dirty(repo) || gitx.Dirty(app) {
 		t.Fatal("a fresh commit is clean")

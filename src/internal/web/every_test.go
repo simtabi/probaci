@@ -85,7 +85,7 @@ func TestARunOverEveryProjectIsListedAndCancelled(t *testing.T) {
 	if w := b.post("/runs", url.Values{"tier": {"pre-push"}, "every": {"1"}}); w.Code != 409 {
 		t.Errorf("a second run: %d", w.Code)
 	}
-	b.post("/runs/current/cancel", nil)
+	b.cancelRun(t)
 	s.live.wg.Wait()
 	run, _, _ := s.live.get(0)
 	for _, p := range run.Each {

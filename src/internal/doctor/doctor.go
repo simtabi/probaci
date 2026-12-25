@@ -232,6 +232,9 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			add(Check{Name: "matrix", Status: "warn", Detail: "matrix: in " + config.FileName + " has no effect", Fix: "write one job for each platform, with platform: or vm:"})
 		}
 		for _, k := range slices.Sorted(maps.Keys(cfg.Services)) {
+			if cfg.Services[k].Port != 0 {
+				add(Check{Name: "service-port:" + k, Status: "warn", Detail: "services." + k + ".port has no effect", Fix: "remove it; a job reaches the service by its name, on the port its image uses"})
+			}
 			pinned("service-image:"+k, cfg.Services[k].Image)
 		}
 		if cfg.AI.Mode == "local" && cfg.AI.LocalModel != nil && cfg.AI.LocalModel.Backend == "ollama" {

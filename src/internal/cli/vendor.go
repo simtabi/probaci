@@ -17,8 +17,9 @@ import (
 
 func cmdVendor(g *globals) *cobra.Command {
 	c := &cobra.Command{
-		Use:   "vendor",
-		Short: "Run a CI vendor's own linter or local runner, where it is installed",
+		Use:     "vendor",
+		Short:   "Run a CI vendor's own linter or local runner, where it is installed",
+		Example: "  probaci vendor lint\n  probaci vendor run --platform gitlab",
 		Long: `vendor starts the program a CI vendor ships for its own files: gitlab-ci-local,
 circleci, drone, woodpecker-cli, act, jenkins-cli or travis. You install those; probaci
 does not download them.

@@ -23,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/gitx"
@@ -164,6 +164,9 @@ func Check(in Input) (*Result, error) {
 	res := &Result{Base: in.Base}
 	if res.Base == "" {
 		b := ResolveBase(in.Root, in.Config)
+		if err := gitx.Broken(in.Root); err != nil {
+			return nil, err
+		}
 		if b.Commit == "" {
 			res.NotChecked = b.Missing
 			return res, nil
@@ -204,7 +207,7 @@ func Check(in Input) (*Result, error) {
 		return nil, err
 	}
 	for _, f := range hidden {
-		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "git is told to ignore edits to this file (assume-unchanged or skip-worktree), so no diff shows them; undo it with git update-index --no-assume-unchanged --no-skip-worktree"})
+		v = append(v, report.Violation{Rule: RuleHiddenEdit, File: f, Message: "it is not what the index holds, and " + gitx.HiddenHelp})
 	}
 	for _, f := range files {
 		st := status[f]
@@ -256,10 +259,10 @@ func Check(in Input) (*Result, error) {
 			return nil, err
 		}
 		for _, a := range added {
-			if m := find(a.text, skipM, extraSkip); m != "" && (isTest || looksLikeTest(a.text)) {
+			if m := cmp.Or(find(a.text, skipM, extraSkip), findForm(f, a.text, skipForms)); m != "" && (isTest || looksLikeTest(a.text)) {
 				v = append(v, report.Violation{Rule: RuleSkipAdded, File: f, Line: a.n, Message: "added " + m + " (a skipped test still counts as passing)"})
 			}
-			if m := find(a.text, focusM); m != "" && isTest {
+			if m := cmp.Or(find(a.text, focusM), findForm(f, a.text, focusForms)); m != "" && isTest {
 				v = append(v, report.Violation{Rule: RuleFocusAdded, File: f, Line: a.n, Message: "added " + m + " (focus silently drops every other test)"})
 			}
 			if m := find(a.text, lintM, extraLint); m != "" {
@@ -272,9 +275,9 @@ func Check(in Input) (*Result, error) {
 				v = append(v, report.Violation{Rule: RuleTestsRemoved, File: f, Message: fmt.Sprintf("%d test declaration(s) removed", dropped)})
 			}
 		}
-		if prot && !isTest {
+		if prot && !isTest || isToolConfig(f) {
 			v = append(v, thresholds(f, added, removed)...)
-			v = append(v, ignores(f, added)...)
+			v = append(v, ignores(f, content(in, f), added)...)
 		}
 		if isSnapshot(f) && countPrefix(removed, "exports[") > countPrefix(added, "exports[") {
 			v = append(v, report.Violation{Rule: RuleSnapshotDeleted, File: f, Message: "snapshot entries removed"})
@@ -291,7 +294,7 @@ func Check(in Input) (*Result, error) {
 		}
 		for i := range res.Violations {
 			if x := &res.Violations[i]; x.Approved && x.File != "" {
-				if _, derr := gitx.Run(in.Root, append(slices.Clone(against), "--", x.File)...); derr != nil {
+				if _, derr := gitx.Run(in.Root, append(append([]string{"--literal-pathspecs"}, against...), "--", x.File)...); derr != nil {
 					x.Approved = false
 					n--
 				}
@@ -368,7 +371,7 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 	// --text and --no-textconv: attributes, some of them outside the repository, can
 	// otherwise make git print "Binary files differ" for a test file.
 	// Settings can join parts of the diff with unchanged lines between them.
-	args := []string{"diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
+	args := []string{"--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--text", "--no-textconv"}
 	if in.Staged {
 		args = append(args, "--cached")
 	}
@@ -594,21 +597,46 @@ func thresholds(f string, added, removed []line) []report.Violation {
 	return v
 }
 
-func ignores(f string, added []line) []report.Violation {
+func ignores(f, text string, added []line) []report.Violation {
 	base := path.Base(f)
 	ignoreFile := strings.HasSuffix(base, "ignore") || strings.HasSuffix(base, "ignore.yml") || strings.HasSuffix(base, "-baseline.neon") || base == "phpstan-baseline.neon"
 	workflow := strings.HasPrefix(f, ".github/workflows/")
 	var v []report.Violation
+	all := strings.Split(text, "\n")
 	for _, a := range added {
 		t := strings.TrimSpace(a.text)
 		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
 			continue
 		}
-		if ignoreFile || ignoreWords.MatchString(t) || insideIgnoreList(t) && (!workflow || !stepRe.MatchString(t)) {
+		if ignoreFile || ignoreWords.MatchString(t) || underIgnore(all, a.n) || insideIgnoreList(t) && (!workflow || !stepRe.MatchString(t)) {
 			v = append(v, report.Violation{Rule: RuleIgnoreWidened, File: f, Line: a.n, Message: "exclusion added: " + clip(t, 80)})
 		}
 	}
 	return v
+}
+
+// listItem is an entry on a line of its own in a list, in YAML or between brackets.
+var listItem = regexp.MustCompile(`^(?:- +\S|["'][^"']*["'],?\s*(?:#.*|//.*)?$)`)
+
+// underIgnore reports whether line n is an entry of a list whose key, on an earlier
+// line, names an exclusion.
+func underIgnore(lines []string, n int) bool {
+	if n < 1 || n > len(lines) || !listItem.MatchString(strings.TrimSpace(lines[n-1])) {
+		return false
+	}
+	indent := func(s string) int { return len(s) - len(strings.TrimLeft(s, " \t")) }
+	at := indent(lines[n-1])
+	for i := n - 2; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") || listItem.MatchString(t) && indent(lines[i]) >= at {
+			continue
+		}
+		// YAML also allows a list at its key's own indentation.
+		if d := indent(lines[i]); d < at || d == at && strings.HasSuffix(t, ":") {
+			return ignoreWords.MatchString(t)
+		}
+	}
+	return false
 }
 
 // stepRe is the first line of a workflow's step or schedule, which excludes nothing.
@@ -641,10 +669,26 @@ func isSnapshot(f string) bool {
 	return strings.HasSuffix(f, ".snap") || strings.Contains(f, "__snapshots__/")
 }
 
-var testNameRe = regexp.MustCompile(`(^|/)(test_[^/]+\.py|[^/]+_test\.(go|py|exs|dart)|[^/]+\.(test|spec)\.[jt]sx?|[^/]+(Test|Tests|Spec)\.(php|java|kt|cs|swift|rb)|[^/]+_spec\.rb)$|(^|/)(tests?|spec|__tests__)/`)
+var testNameRe = regexp.MustCompile(`(^|/)(test_[^/]+\.py|[^/]+_test\.(go|py|exs|dart|rb|cc|cpp)|[^/]+\.(test|spec|cy)\.[cm]?[jt]sx?|[^/]+(Test|Tests|Spec)\.(php|java|kt|cs|swift|rb)|[^/]+_spec\.rb)$|(^|/)(tests?|spec|__tests__)/`)
 
 // IsTestFile reports whether a path is test code by name or location.
 func IsTestFile(f string) bool { return testNameRe.MatchString(f) }
+
+var fixture = regexp.MustCompile(`(?:^|/)(?:testdata|fixtures|__fixtures__)/`)
+
+// isToolConfig reports whether f is the configuration of a tool the guardrails know
+// by its file name, in whatever folder it is: one in a test folder has limits too.
+func isToolConfig(f string) bool {
+	if fixture.MatchString(f) {
+		return false // what a test reads; no tool runs with it
+	}
+	for _, g := range config.DefaultProtected {
+		if !strings.Contains(g, "/") && globMatch(g, path.Base(f)) {
+			return true
+		}
+	}
+	return false
+}
 
 // Protected reports whether f matches a protected glob. "**" matches any number
 // of directories.
@@ -1030,6 +1074,10 @@ func FileHash(root, f string) string {
 	return hex.EncodeToString(s[:])
 }
 
+// knownAgents are the names under which coding agents and bots commit. An agent that
+// commits under a person's name cannot be told apart here; signed approvals can.
+var knownAgents = []string{"[bot]", "noreply@anthropic.com", "cursoragent@cursor.com", "openhands@all-hands.dev"}
+
 // ApplyApprovals marks approved violations. The approvals file counts only when
 // it is committed unchanged, its last commit was neither written nor made by an
 // agent identity, and (if required) that commit is signed. rules are the settings
@@ -1040,7 +1088,7 @@ func ApplyApprovals(root string, rules config.Guardrails, base string, vs []repo
 	if _, err := os.Stat(abs); err != nil {
 		return 0, nil
 	}
-	if out, _ := gitx.Run(root, "status", "--porcelain", "--", af); out != "" {
+	if out, _ := gitx.Run(root, "--literal-pathspecs", "status", "--porcelain", "--", af); out != "" {
 		return 0, fmt.Errorf("%s has uncommitted changes; approvals count only once a person commits them", af)
 	}
 	sha, author, committer := gitx.LastCommit(root, af)
@@ -1049,15 +1097,15 @@ func ApplyApprovals(root string, rules config.Guardrails, base string, vs []repo
 	if sha == "" || !committed {
 		return 0, fmt.Errorf("%s is not committed", af)
 	}
-	for _, id := range rules.AgentIdentities {
+	for _, id := range append(slices.Clone(knownAgents), rules.AgentIdentities...) {
 		for _, who := range []string{author, committer} {
 			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
-				return 0, fmt.Errorf("%s was last committed by %s, a configured agent identity; a person must commit approvals", af, who)
+				return 0, fmt.Errorf("%s was last committed by %s, an agent identity; a person must commit approvals", af, who)
 			}
 		}
 	}
 	if rules.RequireSignedApprovals && !gitx.VerifyCommit(root, sha) {
-		return 0, fmt.Errorf("%s was last changed in unsigned commit %s and signed approvals are required", af, sha[:12])
+		return 0, fmt.Errorf("%s was last changed in commit %s, which has no signature you trust, and signed approvals are required; keys and gpg settings count only from your own git configuration, not from this repository's", af, sha[:12])
 	}
 	var a Approvals
 	if err := yaml.Unmarshal([]byte(raw), &a); err != nil {

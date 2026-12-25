@@ -136,6 +136,21 @@ func (b *browser) run(form url.Values) string {
 	return id
 }
 
+// cancelRun presses the button on the page of the run in progress.
+func (b *browser) cancelRun(t *testing.T) {
+	t.Helper()
+	if w := b.post("/runs/current/cancel", url.Values{"run": {b.runOf(b.get("/runs/current").Body.String())}}); w.Code != 303 {
+		t.Fatalf("cancel: %d", w.Code)
+	}
+}
+
+// runOf is the run that the button on a page is about.
+func (b *browser) runOf(page string) string {
+	_, id, _ := strings.Cut(page, `name="run" value="`)
+	id, _, _ = strings.Cut(id, `"`)
+	return id
+}
+
 func (s *Server) record0(t *testing.T, id string) *report.Record {
 	t.Helper()
 	var rec report.Record
@@ -375,7 +390,7 @@ func TestOneRunAtATimeAndCancel(t *testing.T) {
 		t.Error("the page of the run in progress lacks its output or its button")
 	}
 	began := time.Now()
-	b.post("/runs/current/cancel", nil)
+	b.cancelRun(t)
 	s.live.wg.Wait()
 	if time.Since(began) > 15*time.Second {
 		t.Error("cancelling waited for the job")

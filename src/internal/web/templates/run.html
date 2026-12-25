@@ -24,7 +24,7 @@
           <div class="row align-items-center g-2"><div class="col"><h2 class="h4 mb-0 text-break">{{plain .Name}}</h2></div><div class="col-auto">{{template "status" .Status}}</div>{{if .LogPath}}<div class="col-auto"><a class="btn btn-sm" href="/runs/{{$id}}/log?job={{.Name}}" aria-label="Log of {{plain .Name}}">{{icon "file-text"}}Log</a></div>{{end}}</div>
           {{if .Reason}}<p class="text-secondary text-break mt-1 mb-0">{{plain .Reason}}</p>{{end}}
           {{range .Warnings}}<div class="border-start border-warning border-2 ps-3 mt-2 text-break">{{plain .}}</div>{{end}}
-          {{range .Failures}}<div class="border-start border-danger border-2 ps-3 mt-2 text-break"><strong>{{if .File}}{{plain .File}}{{if .Line}}:{{.Line}}{{end}}{{else if .Test}}{{plain .Test}}{{end}}</strong>{{if .Rule}} <span class="text-secondary">{{plain .Rule}}</span>{{end}}<div>{{plain .Message}}</div>{{if .Log}}<pre class="log mt-1" tabindex="0">{{range .Log}}{{plain .}}
+          {{range .Failures}}<div class="border-start border-danger border-2 ps-3 mt-2 text-break"><strong>{{if .File}}{{plain .File}}{{if .Line}}:{{.Line}}{{end}}{{else if .Test}}{{plain .Test}}{{end}}</strong>{{if .Rule}} <span class="text-secondary">{{plain .Rule}}</span>{{end}}<div>{{plain .Message}}</div>{{if .Log}}<pre class="log mt-1" tabindex="0" role="region" aria-label="Output of this failure">{{range .Log}}{{plain .}}
 {{end}}</pre>{{end}}</div>{{end}}
         </div>{{end}}
       </div></div>{{end}}

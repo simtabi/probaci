@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/fleet"
@@ -17,13 +20,14 @@ import (
 func cmdRunners(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "runners", Short: "Your own runners for GitHub Actions: where they serve, their pools, and safe workflows",
+		Example: "  probaci runners connect github acme/widgets\n  probaci runners pool add fast --on widgets --max 2\n  probaci runners up",
 		Long: `runners keeps the places your own CI runners serve and the pools of runners for them,
 starts them when jobs wait, and checks workflows for jobs a stranger could send to your
 computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersStatus(g), runnersList(g), runnersLogs(g), runnersEvents(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersDown(g), runnersStatus(g), runnersList(g), runnersShow(g), runnersLogs(g), runnersEvents(g), runnersDrain(g), runnersRemove(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersPins(g), runnersSnippet(g))
 	return c
 }
 
@@ -35,7 +39,7 @@ func connectionName(place string) string {
 }
 
 func runnersConnect(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs"}
+	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets"}
 	var conn fleet.Connection
 	var org, dry bool
 	gh := &cobra.Command{
@@ -159,60 +163,47 @@ func runnersConnections(g *globals) *cobra.Command {
 }
 
 func runnersDisconnect(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var dry bool
+	c := &cobra.Command{
 		Use: "disconnect <name>", Short: "Remove a place that has no pool; nothing changes at GitHub",
 		Example: "  probaci runners disconnect widgets",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if err := fleet.Update(c.Context(), func(s *fleet.Setup) error { return s.Disconnect(args[0]) }); err != nil {
+			if _, err := change(c, dry, func(s *fleet.Setup) error { return s.Disconnect(args[0]) }); err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]string{"disconnected": args[0]}, func(w io.Writer) { fmt.Fprintln(w, "disconnected", args[0]) })
+			return printer(g).Emit(map[string]any{"disconnected": args[0], "dry_run": dry}, func(w io.Writer) { fmt.Fprintln(w, did(dry, "disconnect", "disconnected"), args[0]) })
 		},
 	}
+	dryRun(c, &dry)
+	return c
 }
 
-func runnersPool(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "pool", Short: "Add or remove a pool of runners"}
-	var p fleet.Pool
-	var dry, understood bool
-	add := &cobra.Command{
-		Use: "add <name>", Short: "Describe a pool: where jobs run, how many at once, and their limits",
-		Long: `add describes a pool of equal runners. Each job gets a new VM or container; a VM keeps a
-job further from this computer than a container does. Without --backend it is a VM
-where vmpal is installed, else a container.`,
-		Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cc *cobra.Command, args []string) error {
-			p.Name = args[0]
-			if p.Backend == "" {
-				p.Backend = "container"
-				if _, err := exec.LookPath("vmpal"); err == nil {
-					p.Backend = "vm"
-				}
-			}
-			if p.Backend == "host" && !understood {
-				return exitcode.New(exitcode.Usage, "with --backend host a job runs as you, with your files and keys; add --i-understand if that is what you want")
-			}
-			s, err := fleet.Load()
-			if err != nil {
-				return err
-			}
-			if err := s.AddPool(p); err != nil {
-				return exitcode.New(exitcode.Usage, "%v", err)
-			}
-			if !dry {
-				if err := fleet.Update(cc.Context(), func(s *fleet.Setup) error { return s.AddPool(p) }); err != nil {
-					return err
-				}
-			}
-			made := s.Pools[len(s.Pools)-1]
-			return printer(g).Emit(map[string]any{"pool": made, "dry_run": dry}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s\n", did(dry, "add", "added"), made.Name, made.Min, made.Max, made.Backend, made.On, strings.Join(made.Labels, ", "))
-			})
-		},
+func dryRun(c *cobra.Command, dry *bool) {
+	c.Flags().BoolVar(dry, "dry-run", false, "say what would change, and change nothing")
+}
+
+// change changes the setup, or only tries to, and returns what became of it.
+func change(c *cobra.Command, dry bool, f func(*fleet.Setup) error) (*fleet.Setup, error) {
+	if dry {
+		return fleet.Try(f)
 	}
-	f := add.Flags()
+	if err := fleet.Update(c.Context(), f); err != nil {
+		return nil, err
+	}
+	return fleet.Load()
+}
+
+// poolFlags are what a pool can be told, and copies those that were given to another.
+type poolFlags struct {
+	p          fleet.Pool
+	understood bool
+	flags      *pflag.FlagSet
+}
+
+func newPoolFlags(c *cobra.Command) *poolFlags {
+	v := &poolFlags{flags: c.Flags()}
+	f, p := c.Flags(), &v.p
 	f.StringVar(&p.On, "on", "", "the connection it serves")
 	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container or host")
 	f.StringSliceVar(&p.Labels, "labels", nil, "labels a job asks for (self-hosted is always one)")
@@ -223,21 +214,145 @@ where vmpal is installed, else a container.`,
 	f.StringVar(&p.Image, "image", "", "container image with GitHub's runner, as NAME@sha256:… (default: GitHub's own)")
 	f.StringVar(&p.VM, "vm", "", "the VM to clone for each job (default: "+fleet.BaseVM+")")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
-	f.BoolVar(&understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
-	f.BoolVar(&dry, "dry-run", false, "say what would be added")
-	_ = add.MarkFlagRequired("on")
-	remove := &cobra.Command{
-		Use: "remove <name>", Short: "Remove a pool",
+	f.BoolVar(&v.understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
+	return v
+}
+
+func (v *poolFlags) check() error {
+	if v.p.Backend == "host" && !v.understood {
+		return exitcode.New(exitcode.Usage, "with --backend host a job runs as you, with your files and keys; add --i-understand if that is what you want")
+	}
+	return nil
+}
+
+// onto changes in p what was given.
+func (v *poolFlags) onto(p *fleet.Pool) {
+	for name, set := range map[string]func(){
+		"on": func() { p.On = v.p.On }, "backend": func() { p.Backend = v.p.Backend }, "labels": func() { p.Labels = v.p.Labels },
+		"min": func() { p.Min = v.p.Min }, "max": func() { p.Max, p.Limit = v.p.Max, 0 },
+		"cpus": func() { p.CPUs = v.p.CPUs }, "memory": func() { p.Memory = v.p.Memory },
+		"image": func() { p.Image = v.p.Image }, "vm": func() { p.VM = v.p.VM }, "timeout": func() { p.Timeout = v.p.Timeout },
+	} {
+		if v.flags.Changed(name) {
+			set()
+		}
+	}
+}
+
+func describePool(w io.Writer, done string, p fleet.Pool) {
+	fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s\n", done, p.Name, p.Min, p.Max, p.Backend, p.On, strings.Join(p.Labels, ", "))
+}
+
+func runnersPool(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "pool", Short: "Add, change or remove a pool of runners", Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool edit fast --memory 4g"}
+	c.AddCommand(poolAdd(g), poolEdit(g), poolRemove(g))
+	return c
+}
+
+func poolAdd(g *globals) *cobra.Command {
+	var dry bool
+	var v *poolFlags
+	c := &cobra.Command{
+		Use: "add <name>", Short: "Describe a pool: where jobs run, how many at once, and their limits",
+		Long: `add describes a pool of equal runners. Each job gets a new VM or container; a VM keeps a
+job further from this computer than a container does. Without --backend it is a VM
+where vmpal is installed, else a container.`,
+		Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cc *cobra.Command, args []string) error {
+			v.p.Name = args[0]
+			if v.p.Backend == "" {
+				v.p.Backend = "container"
+				if _, err := exec.LookPath("vmpal"); err == nil {
+					v.p.Backend = "vm"
+				}
+			}
+			if err := v.check(); err != nil {
+				return err
+			}
+			s, err := change(cc, dry, func(s *fleet.Setup) error { return s.AddPool(v.p) })
+			if err != nil {
+				return err
+			}
+			made, _ := s.Pool(args[0])
+			return printer(g).Emit(map[string]any{"pool": made, "dry_run": dry}, func(w io.Writer) { describePool(w, did(dry, "add", "added"), made) })
+		},
+	}
+	v = newPoolFlags(c)
+	dryRun(c, &dry)
+	_ = c.MarkFlagRequired("on")
+	return c
+}
+
+func poolEdit(g *globals) *cobra.Command {
+	var dry bool
+	var v *poolFlags
+	c := &cobra.Command{
+		Use: "edit <name>", Short: "Change what a pool is; only what you name changes",
+		Long: `edit changes a pool. Runners that wait for a job are replaced by ones of the new kind;
+running jobs finish as they are.`,
+		Example: "  probaci runners pool edit fast --labels linux,arm64 --memory 4g\n  probaci runners pool edit fast --image '' --dry-run",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cc *cobra.Command, args []string) error {
+			if err := v.check(); err != nil {
+				return err
+			}
+			before, err := fleet.Load()
+			if err != nil {
+				return err
+			}
+			s, err := change(cc, dry, func(s *fleet.Setup) error { return s.EditPool(args[0], time.Now(), v.onto) })
+			if err != nil {
+				return err
+			}
+			p, _ := s.Pool(args[0])
+			old, _ := before.Pool(args[0])
+			if old.Changed = p.Changed; reflect.DeepEqual(old, p) {
+				return exitcode.New(exitcode.Usage, "nothing about %s would change; name what should, such as --memory 4g", args[0])
+			}
+			return printer(g).Emit(map[string]any{"pool": p, "dry_run": dry}, func(w io.Writer) { describePool(w, did(dry, "change", "changed"), p) })
+		},
+	}
+	v = newPoolFlags(c)
+	dryRun(c, &dry)
+	return c
+}
+
+func poolRemove(g *globals) *cobra.Command {
+	var dry bool
+	c := &cobra.Command{
+		Use: "remove <name>", Short: "Remove a pool; its running jobs finish",
+		Long: `remove takes a pool away. A running probaci runners up then removes its idle runners and
+lets its running jobs finish, within the pool's time limit.`,
 		Example: "  probaci runners pool remove fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
-			if err := fleet.Update(cc.Context(), func(s *fleet.Setup) error { return s.RemovePool(args[0]) }); err != nil {
+			if _, err := change(cc, dry, func(s *fleet.Setup) error { return s.RemovePool(args[0]) }); err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]string{"removed": args[0]}, func(w io.Writer) { fmt.Fprintln(w, "removed", args[0]) })
+			last, err := fleet.Last()
+			if err != nil {
+				return err
+			}
+			left := 0
+			for _, r := range last.Runners {
+				if r.Pool == args[0] {
+					left++
+				}
+			}
+			return printer(g).Emit(map[string]any{"removed": args[0], "dry_run": dry, "runners": left}, func(w io.Writer) {
+				fmt.Fprintln(w, did(dry, "remove", "removed"), args[0])
+				switch {
+				case left == 0:
+				case last.Running():
+					fmt.Fprintf(w, "its %d runner(s) go too, those with a job after it\n", left)
+				default:
+					fmt.Fprintf(w, "%d of its runners may be left; probaci runners clean removes them\n", left)
+				}
+			})
 		},
 	}
-	c.AddCommand(add, remove)
+	dryRun(c, &dry)
 	return c
 }
 
@@ -332,7 +447,7 @@ func runnersCheck(g *globals) *cobra.Command {
 		Use: "check [path]", Short: "Check workflows for jobs a fork could send to your own runners",
 		Long: `check reads .github/workflows and reports, for each job that can reach a runner of your
 own: no condition that keeps a fork's pull request away, labels no pool of yours has,
-and no time limit. It knows the usual forms of the condition and reports any other.
+no time limit, and calls to workflows elsewhere. It knows the usual forms of the condition and reports any other.
 The first two make it exit 1.`,
 		Example: "  probaci runners check\n  probaci runners check ../widgets --json",
 		Args:    cobra.MaximumNArgs(1),

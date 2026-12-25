@@ -25,7 +25,8 @@
 
 | Field | Default | Values |
 |---|---|---|
-| `isolation` | `container` | `container`, `host`, `vm` |
+| `isolation` | `container` | `container`, `host`, `vm`; with `vm`, every job with a `run` must name its `vm` |
+| `platform` | this machine's own | the platform of every container job that sets none, such as `linux/amd64`; jobs in the tools image, which is built for this machine, keep its own |
 | `runtime` | `auto` | `auto` (docker, then podman, then nerdctl), `docker`, `podman`, `nerdctl` |
 | `cpus`, `memory` | `2`, `4g` | per container |
 | `timeout` | `15m` | default per job |
@@ -46,7 +47,7 @@
 | `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
 | `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
 | `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
-| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach; an empty list means none |
 
 ## `jobs[]`
 
@@ -57,7 +58,7 @@
 | `tiers` | any of `pre-commit`, `pre-push`, `full` |
 | `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`) |
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
-| `install` | dependency install, run once per package per run with registry network; in a VM, before the job's script each time |
+| `install` | dependency install, run once per package per run with registry network. One that takes too long gives exit 6 and one that cannot reach the network exit 4, as for `run`; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
 | `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
 | `junit`, `sarif` | report globs; `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
@@ -66,8 +67,8 @@
 | `timeout` | duration, e.g. `90s` |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
 | `secrets` | names declared under `secrets` |
-| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`) |
-| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs) |
+| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`). A job starts once each service with one of these names answers, or fails with exit 4 after two minutes; for a name of your own, wait in `run` |
+| `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs, and except this machine itself unless `registry_allowlist` names it; other computers on your network are not excluded) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
 | `socket` | mount the container runtime's socket; needs `runner.allow_socket_mount` ([Sandbox](sandbox.md#jobs-that-need-containers)) |
@@ -102,7 +103,7 @@ A secret reaches only the job that lists it, is held in memory only, and is mask
 |---|---|---|
 | `protected` | always includes the defaults (`.probaci.yml`, approvals, recordings, test files, snapshots, lint/format/coverage configs, workflows, agent hook configs) | extra globs |
 | `approvals_file` | `.probaci/approvals.yml` | human approvals |
-| `agent_identities` | none | git author names/emails whose commits cannot approve |
+| `agent_identities` | none | git author names/emails whose commits cannot approve, besides those that never can: GitHub bots (`[bot]`), Claude, Cursor and OpenHands under their own addresses |
 | `base_branch` | `main`; `init` writes the default branch | the branch changes merge into; the diff base |
 | `max_test_drop` | `0` | tests allowed to disappear versus the last passing run |
 | `require_signed_approvals` | `false` | approvals must be in a signed commit |
@@ -127,7 +128,7 @@ vms:
 
 ## `remote`
 
-`status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs).
+`status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs, such as `npm run lint && npm test`; without it the workflow runs none).
 
 ## <a name="your-own-settings"></a>Your own settings
 

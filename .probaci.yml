@@ -91,6 +91,12 @@ jobs:
     # The version appears twice -- here and in go.mod -- so
     # src/govulncheck_pin_test.go fails if the two ever disagree.
     run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+  - name: gosec
+    kind: lint
+    tiers: [pre-push, full]
+    network: registry
+    # The same command as the CI step, so that a finding shows here first.
+    run: make gosec
   - name: secret-scan
     kind: secrets
     tiers: [pre-commit, pre-push, full]

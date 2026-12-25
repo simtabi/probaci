@@ -14,7 +14,7 @@
     </table></div></div>
     <div class="tab-pane{{if eq $open "file"}} active{{end}}" id="file">
       <div class="card-body border-bottom text-secondary text-break">{{.Path}} with the defaults filled in, {{short .Hash}}</div>
-      <pre class="log log-full mb-0" tabindex="0" aria-label="Configuration">{{plain .YAML}}</pre>
+      <pre class="log log-full mb-0" tabindex="0" role="region" aria-label="Configuration">{{plain .YAML}}</pre>
     </div>{{end}}
     <div class="tab-pane{{if eq $open "server"}} active{{end}}" id="server"><div class="card-body"><dl class="datagrid mb-0">
       <div class="datagrid-item"><dt class="datagrid-title">Address</dt><dd class="datagrid-content text-break">{{.Address}}</dd></div>

@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -17,8 +19,9 @@ import (
 func runnersDoctor(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "doctor", Short: "Check all that your own runners need, and say how to fix each",
-		Long: `doctor checks the container runtime and the VMs to clone, asks GitHub about each connection, and looks at each
-pool and at probaci runners up. It changes nothing. It exits 4 when something fails.`,
+		Long: `doctor checks the container runtime and the VMs to clone, the free space and the clock of
+this computer, and whether GitHub still accepts the runner probaci uses. It asks GitHub about each connection,
+and looks at each pool and at probaci runners up. It changes nothing. It exits 4 when something fails.`,
 		Example: "  probaci runners doctor --json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -37,6 +40,50 @@ pool and at probaci runners up. It changes nothing. It exits 4 when something fa
 			return nil
 		},
 	}
+}
+
+func spaceCheck(free uint64) doctor.Check {
+	c := doctor.Check{Name: "disk", Status: "ok", Detail: fmt.Sprintf("%d GB free", free>>30)}
+	if free < 10<<30 {
+		c.Status, c.Fix = "warn", "free some space; an image, a clone and a job's files need several GB"
+	}
+	return c
+}
+
+// upstreamChecks reads the clock and the version of the runner off GitHub's answer.
+func upstreamChecks(u fleet.Upstream, err error, now time.Time, ours bool) []doctor.Check {
+	const again = "probaci runners pins --check"
+	if err != nil {
+		return []doctor.Check{{Name: "runner version", Status: "warn", Detail: err.Error(), Fix: again + " asks again"}}
+	}
+	clock := doctor.Check{Name: "clock", Status: "ok", Detail: "agrees with GitHub's"}
+	if off := now.Sub(u.Clock).Abs().Round(time.Second); !u.Clock.IsZero() && off > time.Minute {
+		clock.Status, clock.Detail, clock.Fix = "warn", fmt.Sprintf("%s away from GitHub's", off), "let this computer set its clock by itself"
+		if off > 5*time.Minute { // GitHub then refuses what a runner signs
+			clock.Status = "fail"
+		}
+	}
+	version := doctor.Check{Name: "runner version", Status: "ok", Detail: "the newest"}
+	if !ours {
+		version.Detail = "not checked: every pool names an image of its own"
+		return []doctor.Check{clock, version}
+	}
+	if !u.Deadline.IsZero() {
+		version.Detail = fmt.Sprintf("%s is newer; GitHub gives this one jobs until %s", u.Latest, u.Deadline.Format(time.DateOnly))
+		switch left := u.Deadline.Sub(now); {
+		case left < 0:
+			version.Status = "fail"
+		case left < 14*24*time.Hour:
+			version.Status = "warn"
+		}
+	}
+	if len(u.Wrong) > 0 {
+		version.Status, version.Detail = "fail", "the checksum differs from the released one of "+strings.Join(u.Wrong, ", ")
+	}
+	if version.Status != "ok" {
+		version.Fix = "update probaci, then run probaci runners vm prepare again for VMs; " + again + " shows more"
+	}
+	return []doctor.Check{clock, version}
 }
 
 func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
@@ -67,6 +114,16 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			continue
 		}
 		add("VM "+p.Base(), "ok", "shut down, so it can be cloned; whether it was prepared shows only when a job runs", "")
+	}
+	if len(setup.Pools) > 0 {
+		if home, err := os.UserHomeDir(); err == nil {
+			if free, ok := doctor.FreeBytes(home); ok {
+				out = append(out, spaceCheck(free))
+			}
+		}
+		u, err := fleet.Newest(ctx)
+		ours := slices.ContainsFunc(setup.Pools, func(p fleet.Pool) bool { return p.Image == "" })
+		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {
 		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME")

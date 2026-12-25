@@ -15,7 +15,7 @@ import (
 )
 
 func cmdVMIncus(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "incus", Short: "Find a VMPal Linux VM to serve as an Incus and Docker engine, and set it up"}
+	c := &cobra.Command{Use: "incus", Short: "Find a VMPal Linux VM to serve as an Incus and Docker engine, and set it up", Example: "  probaci vm incus find\n  probaci vm incus setup --vm ubuntu"}
 	var vmName, user, alias, keyPath string
 	var start, dryRun bool
 

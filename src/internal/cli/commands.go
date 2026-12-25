@@ -180,6 +180,19 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 			if err := write(config.FileName, raw, 0o644); err != nil {
 				return err
 			}
+			var notes []string
+			if slices.Contains(res.Skipped, config.FileName) {
+				// The number of jobs is that of the file that is there, not of what was found.
+				res.Jobs = 0
+				if kept, err := config.Load(filepath.Join(root, config.FileName)); err != nil {
+					notes = append(notes, "fix the file that was kept: "+err.Error())
+				} else {
+					res.Jobs = len(kept.Jobs)
+				}
+				if len(with) > 0 || len(workflows) > 0 {
+					notes = append(notes, config.FileName+" was kept, so --with and --workflow changed nothing; add those jobs by hand, or replace the file with --force")
+				}
+			}
 			if err := write(".devcontainer/devcontainer.json", devcontainer(det.Result), 0o644); err != nil {
 				return err
 			}
@@ -232,8 +245,10 @@ protected, so a forced rewrite that weakens checks still trips the guardrails).`
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
 				res.Written = append(res.Written, hr.Written...)
+				notes = append(notes, hr.Notes...)
 			}
 			res.Next = []string{"review .probaci.yml", "probaci doctor", "probaci run --tier pre-commit", "probaci run --tier pre-push"}
+			res.Next = append(res.Next, notes...)
 			return printer(g).Emit(res, func(w io.Writer) {
 				fmt.Fprintf(w, "initialised %s with %d jobs\n", root, res.Jobs)
 				for _, f := range res.Written {
@@ -623,14 +638,17 @@ func cmdExplain(g *globals) *cobra.Command {
 }
 
 func cmdHooks(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run probaci"}
+	c := &cobra.Command{Use: "hooks", Short: "Install or remove git hooks that run probaci", Example: "  probaci hooks install\n  probaci hooks uninstall"}
 	var manager string
 	install := &cobra.Command{
 		Use:   "install [path]",
 		Short: "Install pre-commit and pre-push hooks (plain git hooks, or lefthook)",
-		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier,
-then status post when configured) hooks. An existing hook is kept as
-<hook>.pre-probaci and still runs first.`,
+		Long: `install writes pre-commit (pre-commit tier, staged files) and pre-push (pre-push tier)
+hooks for one project of the repository. An existing hook is kept as
+<hook>.pre-probaci and still runs first. The pre-push hook also posts the commit
+status when that is configured and GitHub already has the commit; for a new commit
+run ` + "`probaci status post`" + ` after the push. Where sange guards the repository and can
+run probaci, nothing is written and the sange command is named.`,
 		Example: "  probaci hooks install\n  probaci hooks install --manager lefthook",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -651,7 +669,7 @@ then status post when configured) hooks. An existing hook is kept as
 			})
 		},
 	}
-	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (lefthook when lefthook.yml exists)")
+	install.Flags().StringVar(&manager, "manager", "auto", "git, lefthook, or auto (sange where it runs probaci, lefthook when lefthook.yml exists)")
 	uninstall := &cobra.Command{
 		Use: "uninstall [path]", Short: "Remove hooks probaci installed, restoring any it moved aside",
 		Example: "  probaci hooks uninstall",

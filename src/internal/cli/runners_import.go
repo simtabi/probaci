@@ -11,7 +11,7 @@ import (
 )
 
 func runnersImport(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "import", Short: "Take over the settings of another runner tool"}
+	c := &cobra.Command{Use: "import", Short: "Take over the settings of another runner tool", Example: "  probaci runners import ci-vm --repo acme/widgets --dry-run"}
 	var repo, org, on, token string
 	var dry bool
 	civm := &cobra.Command{

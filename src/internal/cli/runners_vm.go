@@ -14,7 +14,7 @@ import (
 )
 
 func runnersVM(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "vm", Short: "Get a VM ready to be cloned for jobs"}
+	c := &cobra.Command{Use: "vm", Short: "Get a VM ready to be cloned for jobs", Example: "  probaci runners vm prepare"}
 	var show bool
 	prepare := &cobra.Command{
 		Use: "prepare [vm]", Short: "Install GitHub's runner, git and Docker in a VM of VMPal's",

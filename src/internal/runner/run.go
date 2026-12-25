@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -70,6 +72,7 @@ type engine struct {
 	masker   *secrets.Masker
 	proxy    *egress.Proxy
 	ai       *aiproxy.Server
+	unseen   string // why there is no proxy although a job had a route, or ""
 	hostAddr string
 	network  string            // per-run internal network when services run
 	regNet   string            // the same services, on a network that reaches the proxy
@@ -93,11 +96,10 @@ type engine struct {
 }
 
 type installResult struct {
-	once sync.Once
-	ok   bool
-	log  string
-	msg  string
-	env  bool
+	once   sync.Once
+	ok     bool
+	msg    string
+	status string // of the jobs that needed it, when it did not work
 }
 
 // Run executes a run end to end. It returns an error only for problems that
@@ -276,7 +278,11 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		e.rec.AISpendUSD = e.ai.Stats().SpendUSD
 	}
 	// Test-count regression against the last passing run of this tier.
-	if !e.rec.Selection.Partial {
+	// A run that was cut off cannot pass, and which tests it did not reach says nothing.
+	cut := slices.ContainsFunc(e.rec.Jobs, func(j report.JobResult) bool {
+		return j.Status == report.StatusCancelled || j.Status == report.StatusTimeout
+	})
+	if !e.rec.Selection.Partial && !cut {
 		if prev := e.lastPassing(base.Rules.BaseBranch); prev != nil {
 			dropped := guard.CompareTests(prev, e.rec, base.Rules.MaxTestDrop)
 			// These come after the diff rules, so a person's approvals are applied again.
@@ -484,6 +490,8 @@ func (e *engine) startServers(items []plan.Item) error {
 			e.proxy = p
 		case e.inContainer():
 			return fmt.Errorf("egress proxy: %w", err)
+		default:
+			e.unseen = err.Error()
 		}
 		// On the host runner the proxy is advisory (a host process can ignore proxy
 		// variables), so a host that forbids listening runs without it.
@@ -585,8 +593,8 @@ func (e *engine) jobDirs(name string) (log, out string, err error) {
 
 // job runs one command job with at most one retry.
 func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
-	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.image(j), Platform: j.Platform}
-	if j.Platform != "" && !strings.HasSuffix(j.Platform, "/"+runtime.GOARCH) {
+	r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Image: e.image(j), Platform: e.cfg.JobPlatform(j)}
+	if r.Platform != "" && !strings.HasSuffix(r.Platform, "/"+runtime.GOARCH) {
 		r.Emulated = true
 	}
 	ex := e.exec
@@ -628,12 +636,14 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	}
 	r.LogPath, r.OutDir = logPath, out
 	if j.Install != "" && vmCfg == nil {
-		if ok, msg, env := e.install(ctx, j); !ok {
-			r.Status = report.StatusFail
-			if env {
-				r.Status = report.StatusError
+		if ok, msg, status := e.install(ctx, j); !ok {
+			r.Status, r.Reason = status, "dependency install failed"
+			switch status {
+			case report.StatusTimeout:
+				r.Reason = "dependency install timed out"
+			case report.StatusCancelled:
+				r.Reason = "run cancelled or tier budget exhausted"
 			}
-			r.Reason = "dependency install failed"
 			r.Failures = []report.Failure{{Job: j.Name, Check: "install", Message: msg, Next: "probaci explain install"}}
 			return r
 		}
@@ -696,9 +706,15 @@ func failedTests(p report.Parsed) map[string]bool {
 }
 
 func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, secretEnv map[string]string, vmCfg *config.VM, logPath, work, out string, n int) (int, report.Parsed, string, string) {
+	var before firstReports
 	if n > 1 {
+		var err error
+		before, err = e.ageReports(work, out, j)
 		_ = os.RemoveAll(out)
 		_ = os.MkdirAll(out, 0o755)
+		if err != nil {
+			return -1, report.Parsed{}, report.StatusError, "set the first attempt's reports aside: " + err.Error()
+		}
 	}
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -707,13 +723,19 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if n > 1 {
 		fmt.Fprintf(f, "\n----- probaci: retry (attempt %d) -----\n", n)
 	}
+	for _, s := range j.Services {
+		if _, ok := readiness[s]; !ok && n == 1 && e.network != "" && j.VM == "" {
+			fmt.Fprintf(f, "probaci: service %s was started; probaci has no way to see when it is ready, so wait for it in run\n", s)
+		}
+	}
 	mw, flush := e.output(f, j.Name)
 	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
 	defer cancel()
 	script := j.Run
 	if j.Install != "" && vmCfg != nil {
 		// The guest is reset for every job, so dependencies are installed each time.
-		script = "{\n" + j.Install + "\n} || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
+		// In a shell of its own, as it may change to another folder.
+		script = "(\n" + j.Install + "\n) || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
 	}
 	if j.Tool != "" {
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
@@ -723,7 +745,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	// Every executor sets $PROBACI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
-	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: work, Subdir: j.Dir, Out: out,
+	spec := Spec{RunID: e.rec.ID, Job: j.Name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: e.cfg.JobPlatform(j), Work: work, Subdir: j.Dir, Out: out,
 		Script: script, Env: env, Secrets: secretEnv, Network: e.networkFor(j), CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw, VM: vmCfg}
 	e.started(&spec)
 	diag.Log().Debug("start", "job", j.Name, "runner", ex.Name(), "image", spec.Image, "network", spec.Network, "timeout", e.cfg.JobTimeout(j).String(), "attempt", n)
@@ -739,7 +761,8 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		tok := token()
 		pol := egress.Policy{Allow: e.cfg.Runner.Registry, Paid: e.cfg.AI.PaidHosts}
 		if e.cfg.JobNetwork(j) == "open" {
-			pol.Allow = []string{"*"} // paid hosts are still refused
+			// Paid hosts are still refused, and so is this machine itself unless it is listed.
+			pol.Allow = append(slices.Clone(pol.Allow), "*")
 		}
 		if e.ai != nil {
 			port := e.ai.Port()
@@ -762,11 +785,15 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			logText = logText[i:]
 		}
 	}
+	twice, keepErr := before.keep(work, out, j)
+	if keepErr != nil {
+		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + keepErr.Error()
+	}
 	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
 	missing := ""
 	var maskErr error
-	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.JUnit, "$PROBACI_OUT", out)}), work, out); maskErr == nil {
-		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{strings.ReplaceAll(j.SARIF, "$PROBACI_OUT", out)}), work, out)
+	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), work, out); maskErr == nil {
+		in.SARIF, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.SARIF, out)}), work, out)
 	}
 	if maskErr == nil && work != e.work {
 		maskErr = e.keepResults(work, out)
@@ -799,6 +826,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	failed := code != 0
 	p := report.Parse(j.Parser, in, failed)
+	p.Tests = without(p.Tests, twice)
 	for i := range p.Failures {
 		p.Failures[i].Message = e.masker.String(p.Failures[i].Message)
 		for k := range p.Failures[i].Log {
@@ -966,9 +994,20 @@ func (e *engine) servicePassword() string {
 	return e.svcPass
 }
 
+// installAt is an install that the configuration runs in a folder above the job's own.
+var installAt = regexp.MustCompile(`^cd (\.\.(?:/\.\.)*) && (.+)$`)
+
 // install runs a package's dependency install once per run, with registry
-// network, holding the shared cache lock so concurrent runs do not corrupt it.
-func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string, env bool) {
+// network, holding the shared cache lock so concurrent runs do not corrupt it. When
+// it did not work, status is what the jobs that need it get.
+func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, status string) {
+	// Members of a workspace that install from its root need that once.
+	if m := installAt.FindStringSubmatch(j.Install); m != nil && filepath.IsLocal(filepath.Join(j.Dir, m[1])) {
+		j.Dir, j.Install = path.Join(j.Dir, m[1]), m[2]
+		if j.Dir == "." {
+			j.Dir = ""
+		}
+	}
 	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
 	e.instMu.Lock()
 	ir := e.installs[key]
@@ -978,30 +1017,36 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 	}
 	e.instMu.Unlock()
 	ir.once.Do(func() {
-		name := "_install:" + firstNonEmpty(j.Dir, "root") + ":" + strings.Fields(j.Install)[0]
+		// broken is an install that could not run; a run that ended meanwhile is no fault.
+		broken := func(msg string) {
+			ir.msg, ir.status = msg, report.StatusError
+			if ctx.Err() != nil {
+				ir.status = report.StatusCancelled
+			}
+		}
+		name := "_install:" + firstNonEmpty(j.Dir, "root") + ":" + strings.Fields(j.Install)[0] + "-" + shortHash(key)
 		logPath, out, err := e.jobDirs(name)
 		if err != nil {
-			ir.msg, ir.env = err.Error(), true
+			broken(err.Error())
 			return
 		}
-		ir.log = logPath
 		cache := e.cacheDir()
 		var lock *store.Lock
 		if cache != "" {
 			lock, err = store.AcquireFile(ctx, filepath.Join(cache, ".lock"), 15*time.Minute)
 			if err != nil {
-				ir.msg, ir.env = err.Error(), true
+				broken(err.Error())
 				return
 			}
 			defer lock.Release()
 		}
 		f, err := os.Create(logPath)
 		if err != nil {
-			ir.msg, ir.env = err.Error(), true
+			broken(err.Error())
 			return
 		}
 		mw, flush := e.output(f, j.Name)
-		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: j.Platform, Work: e.shared(), Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
+		spec := Spec{RunID: e.rec.ID, Job: name, Image: e.image(j), PIDs: e.cfg.Runner.PIDs, Platform: e.cfg.JobPlatform(j), Work: e.shared(), Subdir: j.Dir, Out: out, Script: j.Install, Network: "registry", CPUs: e.cfg.Runner.CPUs, Memory: e.cfg.Runner.Memory, Stdout: mw}
 		e.started(&spec)
 		if e.inContainer() {
 			spec.Caches = cache
@@ -1010,7 +1055,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		proxy, perr := e.installProxy()
 		if perr != nil && e.inContainer() {
 			f.Close()
-			ir.msg, ir.env = "egress proxy: "+perr.Error(), true
+			broken("egress proxy: " + perr.Error())
 			return
 		}
 		if proxy != nil {
@@ -1026,19 +1071,25 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg string
 		e.workMu.Unlock()
 		_ = flush()
 		f.Close()
+		text := report.StripANSI(string(readTail(logPath, maxLog)))
 		switch {
+		case ctx.Err() != nil:
+			ir.msg, ir.status = fmt.Sprintf("`%s` was cut off (log: %s)", j.Install, logPath), report.StatusCancelled
+		case ictx.Err() != nil:
+			ir.msg, ir.status = fmt.Sprintf("`%s` timed out after %s (log: %s)", j.Install, e.cfg.JobTimeout(j), logPath), report.StatusTimeout
 		case err != nil:
-			ir.msg, ir.env = err.Error(), IsEnvironment(err)
+			broken(e.masker.String(err.Error()))
 		case code == 127:
-			ir.msg, ir.env = "package manager not found in the image: "+strings.Fields(j.Install)[0], true
+			broken("package manager not found in the image: " + strings.Fields(j.Install)[0])
+		case code != 0 && networkFailure(text):
+			broken("network unreachable: " + networkLine(text) + " (log: " + logPath + ")")
 		case code != 0:
-			b, _ := os.ReadFile(logPath)
-			ir.msg = fmt.Sprintf("`%s` exited %d: %s (log: %s)", j.Install, code, lastLine(report.StripANSI(string(b))), logPath)
+			ir.msg, ir.status = fmt.Sprintf("`%s` exited %d: %s (log: %s)", j.Install, code, lastLine(text), logPath), report.StatusFail
 		default:
 			ir.ok = true
 		}
 	})
-	return ir.ok, ir.msg, ir.env
+	return ir.ok, ir.msg, ir.status
 }
 
 // started fills in how a job's container is started.
@@ -1066,6 +1117,7 @@ func (e *engine) installProxy() (*egress.Proxy, error) {
 	if e.proxy == nil {
 		p, err := egress.Start(map[bool]string{true: "0.0.0.0:0", false: "127.0.0.1:0"}[e.inContainer()])
 		if err != nil {
+			e.unseen = err.Error()
 			return nil, err
 		}
 		e.proxy = p
@@ -1085,10 +1137,13 @@ func firstNonEmpty(s ...string) string {
 // ---------- services ----------
 
 var readiness = map[string][]string{
-	"postgres": {"pg_isready", "-U", "postgres"},
-	"mysql":    {"mysqladmin", "ping", "-h", "127.0.0.1", "--silent"},
-	"redis":    {"redis-cli", "ping"},
-	"mongo":    {"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"},
+	// Over TCP: while it creates the database, the image runs a server on the socket only.
+	"postgres":      {"pg_isready", "-h", "127.0.0.1", "-U", "postgres"},
+	"mysql":         {"mysqladmin", "ping", "-h", "127.0.0.1", "--silent"},
+	"redis":         {"redis-cli", "ping"},
+	"mongo":         {"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"},
+	"rabbitmq":      {"rabbitmq-diagnostics", "-q", "check_port_connectivity"},
+	"elasticsearch": {"sh", "-c", "curl -s -o /dev/null http://127.0.0.1:9200/ || curl -sk -o /dev/null https://127.0.0.1:9200/"}, // any answer: with security on it is a refusal,
 }
 
 func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
@@ -1114,11 +1169,12 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 	e.svcErr = map[string]string{}
 	pass := e.servicePassword()
-	run := c.cli(map[string]string{servicePasswordVar: pass})
-	// try runs one CLI command and says what went wrong, in the runtime's own words.
-	try := func(args ...string) string {
+	run := c.cli(map[string]string{serviceLoginVar: pass})
+	// tryWith runs one CLI command and says what went wrong, in the runtime's own words.
+	// vars are in the CLI's environment, where a command line would show them to anyone.
+	tryWith := func(vars map[string]string, args ...string) string {
 		var out bytes.Buffer
-		code, err := run(ctx, &out, c.Bin, args...)
+		code, err := c.cli(vars)(ctx, &out, c.Bin, args...)
 		if err == nil && code == 0 {
 			return ""
 		}
@@ -1128,6 +1184,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		}
 		return c.Bin + " " + args[0] + ": " + why
 	}
+	try := func(args ...string) string { return tryWith(nil, args...) }
 	net := "probaci-" + strings.ToLower(e.rec.ID)
 	if why := try(append(append([]string{"network", "create"}, Labels(e.rec.ID)...), "--internal", net)...); why != "" {
 		for s := range need {
@@ -1159,11 +1216,16 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		if svc.Tmpfs != "" {
 			args = append(args, "--tmpfs", svc.Tmpfs)
 		}
+		vars := map[string]string{}
 		for _, kv := range sortedEnv(svc.Env) {
-			args = append(args, "-e", strings.ReplaceAll(kv, "$"+servicePasswordVar, pass))
+			if k, v, _ := strings.Cut(kv, "="); strings.Contains(v, "$"+serviceLoginVar) {
+				vars[k] = strings.ReplaceAll(v, "$"+serviceLoginVar, pass)
+				kv = k
+			}
+			args = append(args, "-e", kv)
 		}
 		args = append(args, image)
-		if why := try(args...); why != "" {
+		if why := tryWith(vars, args...); why != "" {
 			e.svcErr[s] = why
 			continue
 		}
@@ -1191,11 +1253,11 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 }
 
-// servicePasswordVar is replaced in a service's env and set in the job's.
-const servicePasswordVar = "PROBACI_SERVICE_PASSWORD"
+// serviceLoginVar is replaced in a service's env and set in the job's.
+const serviceLoginVar = "PROBACI_SERVICE_PASSWORD"
 
 // serviceReady bounds how long a service may take to answer its probe.
-const serviceReady = 60 * time.Second
+const serviceReady = 2 * time.Minute
 
 // serviceProblem says why a service this job needs is not there, or "".
 func (e *engine) serviceProblem(j config.Job) string {

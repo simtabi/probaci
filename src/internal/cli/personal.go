@@ -139,6 +139,9 @@ machine a job gets, how the terminal looks. It does not touch the project;
 			if err != nil {
 				return err
 			}
+			if real, err := filepath.EvalSymlinks(file); err == nil {
+				file = real // the copies are beside the file itself, not beside a link to it
+			}
 			now, _ := os.ReadFile(file)
 			copies, _ := filepath.Glob(file + ".*.bak")
 			slices.Sort(copies)

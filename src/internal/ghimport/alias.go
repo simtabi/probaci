@@ -3,7 +3,7 @@ package ghimport
 import (
 	"errors"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // maxNodes is how large a workflow may become when its aliases are written out.

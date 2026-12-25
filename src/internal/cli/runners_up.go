@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -33,7 +34,7 @@ func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 		return nil, err
 	}
 	vmpal, _ := exec.LookPath("vmpal")
-	bin, err := runner.DetectRuntime(mine.Runtime)
+	bin, err := runner.DetectRuntime(cmp.Or(os.Getenv("PROBACI_RUNTIME"), mine.Runtime)) // as for a run
 	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
@@ -52,31 +53,40 @@ func eventLine(w io.Writer, e fleet.Event) {
 	fmt.Fprintln(w, strings.Join(strings.Fields(strings.Join([]string{at, e.Kind, about, e.Text}, " ")), " "))
 }
 
+// eventPrinter prints each event as it comes: a line, or with --json an object on one line.
+func eventPrinter(g *globals) func(fleet.Event) {
+	out := printer(g)
+	return func(e fleet.Event) {
+		if out.JSON {
+			_ = json.NewEncoder(out.Out).Encode(e)
+			return
+		}
+		eventLine(out.Out, e)
+	}
+}
+
 func runnersUp(g *globals) *cobra.Command {
 	var pool string
-	var once bool
+	var once, dry bool
 	c := &cobra.Command{
 		Use: "up", Short: "Start runners when jobs wait, until Ctrl-C",
 		Long: `up looks every 30 seconds for jobs that wait for one of your pools, starts a container or
 a clone of a VM for each, and removes it when its job is over. A runner takes one job.
 
 Ctrl-C stops idle runners and waits for running jobs. A second Ctrl-C leaves those
-running; the next up finds them. With --json each event is one line.`,
-		Example: "  probaci runners up\n  probaci runners up --pool fast --once",
+running; the next up finds them. probaci runners down does the same from elsewhere.
+With --json each event is one line.`,
+		Example: "  probaci runners up\n  probaci runners up --pool fast --once\n  probaci runners up --dry-run",
 		Args:    cobra.NoArgs,
 		RunE: func(cc *cobra.Command, _ []string) error {
-			out := printer(g)
-			s, err := supervisor(func(e fleet.Event) {
-				if out.JSON {
-					_ = json.NewEncoder(out.Out).Encode(e)
-					return
-				}
-				eventLine(out.Out, e)
-			})
+			s, err := supervisor(eventPrinter(g))
 			if err != nil {
 				return err
 			}
 			s.Only, s.Once = pool, once
+			if dry {
+				return s.Preview(cc.Context())
+			}
 			return s.Up(cc.Context(), func() (context.Context, context.CancelFunc) {
 				return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			})
@@ -84,18 +94,28 @@ running; the next up finds them. With --json each event is one line.`,
 	}
 	c.Flags().StringVar(&pool, "pool", "", "serve only this pool")
 	c.Flags().BoolVar(&once, "once", false, "start one runner, wait until it has done a job, and end")
+	c.Flags().BoolVar(&dry, "dry-run", false, "look once, say what would be started and removed, and end")
 	return c
 }
 
 func runnersLogs(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var follow bool
+	c := &cobra.Command{
 		Use: "logs <runner>", Short: "Print what a runner of probaci's printed",
-		Example: "  probaci runners events\n  probaci runners logs probaci-fast-0a1b2c3d-4e5f60",
+		Example: "  probaci runners events\n  probaci runners logs probaci-fast-0a1b2c3d-4e5f60 --follow",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			bin := "" // the log of an ended runner needs no runtime
 			if s, err := supervisor(nil); err == nil {
 				bin = s.Bin
+			}
+			if follow {
+				if g.json {
+					return exitcode.New(exitcode.Usage, "--follow prints text as it comes; leave out --json")
+				}
+				ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				return fleet.FollowLog(ctx, bin, args[0], printer(g).Out)
 			}
 			text, err := fleet.Log(c.Context(), bin, args[0])
 			if err != nil {
@@ -104,17 +124,27 @@ func runnersLogs(g *globals) *cobra.Command {
 			return printer(g).Emit(map[string]string{"runner": args[0], "log": text}, func(w io.Writer) { fmt.Fprint(w, text) })
 		},
 	}
+	c.Flags().BoolVar(&follow, "follow", false, "go on printing until the runner ends")
+	return c
 }
 
 func runnersEvents(g *globals) *cobra.Command {
 	var n int
+	var follow bool
 	c := &cobra.Command{
 		Use: "events", Short: "Show what probaci runners up did, and why",
-		Example: "  probaci runners events --last 50 --json",
+		Long: `events shows the last things probaci runners up did. With --follow it goes on until
+Ctrl-C, and --json then prints one line for each.`,
+		Example: "  probaci runners events --last 50 --json\n  probaci runners events --follow",
 		Args:    cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(c *cobra.Command, _ []string) error {
 			if n < 1 {
 				return exitcode.New(exitcode.Usage, "--last needs a number of 1 or more")
+			}
+			if follow {
+				ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				return fleet.FollowEvents(ctx, n, eventPrinter(g))
 			}
 			events, err := fleet.Events(n)
 			if err != nil {
@@ -131,6 +161,7 @@ func runnersEvents(g *globals) *cobra.Command {
 		},
 	}
 	c.Flags().IntVar(&n, "last", 20, "how many to show")
+	c.Flags().BoolVar(&follow, "follow", false, "go on showing each as it happens")
 	return c
 }
 
@@ -175,44 +206,51 @@ a job. probaci runners up does the same when it starts.`,
 }
 
 // changePool changes one pool and shows what became of it.
-func changePool(g *globals, c *cobra.Command, name, done string, change func(*fleet.Setup) error) error {
-	if err := fleet.Update(c.Context(), change); err != nil {
-		return err
-	}
-	s, err := fleet.Load()
+func changePool(g *globals, c *cobra.Command, name, done string, dry bool, f func(*fleet.Setup) error) error {
+	s, err := change(c, dry, f)
 	if err != nil {
 		return err
 	}
 	p, _ := s.Pool(name)
-	return printer(g).Emit(map[string]any{"pool": p}, func(w io.Writer) {
+	return printer(g).Emit(map[string]any{"pool": p, "dry_run": dry}, func(w io.Writer) {
+		if dry {
+			done = "would be " + done
+		}
 		fmt.Fprintf(w, "%s: %s (%d to %d runners)\n", name, done, p.Min, p.Max)
 	})
 }
 
 func runnersPause(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var dry bool
+	c := &cobra.Command{
 		Use: "pause <pool>", Short: "Let a pool take no new jobs; running ones go on",
 		Example: "  probaci runners pause fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			return changePool(g, c, args[0], "paused; it takes no new jobs", func(s *fleet.Setup) error { return s.Pause(args[0], true) })
+			return changePool(g, c, args[0], "paused; it takes no new jobs", dry, func(s *fleet.Setup) error { return s.Pause(args[0], true) })
 		},
 	}
+	dryRun(c, &dry)
+	return c
 }
 
 func runnersResume(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var dry bool
+	c := &cobra.Command{
 		Use: "resume <pool>", Short: "Let a paused pool take jobs again",
 		Example: "  probaci runners resume fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			return changePool(g, c, args[0], "takes jobs again", func(s *fleet.Setup) error { return s.Pause(args[0], false) })
+			return changePool(g, c, args[0], "taking jobs again", dry, func(s *fleet.Setup) error { return s.Pause(args[0], false) })
 		},
 	}
+	dryRun(c, &dry)
+	return c
 }
 
 func runnersScale(g *globals) *cobra.Command {
 	var least, most int
+	var dry bool
 	c := &cobra.Command{
 		Use: "scale <pool>", Short: "Change how many runners a pool has",
 		Long: `scale sets the least and the most runners of a pool. The most is also the limit for the
@@ -223,7 +261,7 @@ browser, which can set less but not more.`,
 			if !cc.Flags().Changed("min") && !cc.Flags().Changed("max") {
 				return exitcode.New(exitcode.Usage, "say --min, --max or both")
 			}
-			return changePool(g, cc, args[0], "resized", func(s *fleet.Setup) error {
+			return changePool(g, cc, args[0], "resized", dry, func(s *fleet.Setup) error {
 				p, _ := s.Pool(args[0])
 				if !cc.Flags().Changed("min") {
 					least = p.Min
@@ -237,6 +275,7 @@ browser, which can set less but not more.`,
 	}
 	c.Flags().IntVar(&least, "min", 0, "how many wait for work (default: as now)")
 	c.Flags().IntVar(&most, "max", 0, "how many run at once (default: as now)")
+	dryRun(c, &dry)
 	return c
 }
 

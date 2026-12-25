@@ -149,7 +149,10 @@ func (s *Server) busy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
-	s.live.stop()
+	if !s.live.stop(r.PostFormValue("run")) {
+		s.failLink(w, r, http.StatusConflict, "That run is over", "Another one has started since this page was opened. Nothing was cancelled.", "/runs/current", "Open the newest run")
+		return
+	}
 	http.Redirect(w, r, "/runs/current", http.StatusSeeOther)
 }
 
@@ -223,6 +226,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-changed:
 		case <-tick.C:
 			fmt.Fprint(w, ": still here\n\n")
+		}
+		if !s.signedIn(r) {
+			return
 		}
 		run, changed, _ = s.live.get(after)
 	}
@@ -437,7 +443,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		s.noProject(w, r)
 		return
 	}
-	d := configData{picker: p, Address: "http://" + s.ln.Addr().String(), Runs: store.New(p.Root).RunsDir()}
+	d := configData{picker: p, Address: "http://" + reachable(s.ln.Addr()), Runs: store.New(p.Root).RunsDir()}
 	shown, err := app.ShowConfig(p.Root)
 	if err != nil {
 		d.Err = report.Plain(err.Error())

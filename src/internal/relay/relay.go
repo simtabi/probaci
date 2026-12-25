@@ -6,6 +6,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -105,8 +106,9 @@ func Serve(ln net.Listener, in io.Reader, out io.Writer) error {
 
 // Answer reads requests from in, sends each to target (host:port) and writes the
 // answers to out. It calls ready once the other side is listening and returns when
-// in ends. Only the path and query come from the request.
-func Answer(in io.Reader, out io.Writer, target string, ready func()) error {
+// in ends, which cuts off the requests nobody waits for any more, as the end of ctx
+// does. Only the path and query come from the request.
+func Answer(ctx context.Context, in io.Reader, out io.Writer, target string, ready func()) error {
 	w := &writer{enc: json.NewEncoder(out)}
 	client := &http.Client{
 		Transport:     &http.Transport{DisableCompression: true}, // and no proxy from the environment
@@ -115,6 +117,8 @@ func Answer(in io.Reader, out io.Writer, target string, ready func()) error {
 	defer client.CloseIdleConnections()
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	dec := json.NewDecoder(in)
 	for {
 		var m message
@@ -127,11 +131,11 @@ func Answer(in io.Reader, out io.Writer, target string, ready func()) error {
 			ready()
 			continue
 		}
-		wg.Go(func() { _ = w.send(forward(client, target, m)) })
+		wg.Go(func() { _ = w.send(forward(ctx, client, target, m)) })
 	}
 }
 
-func forward(client *http.Client, target string, m message) message {
+func forward(ctx context.Context, client *http.Client, target string, m message) message {
 	fail := func(err error) message {
 		return message{ID: m.ID, Status: http.StatusBadGateway, Body: []byte("probaci relay: " + err.Error() + "\n")}
 	}
@@ -143,7 +147,7 @@ func forward(client *http.Client, target string, m message) message {
 		return fail(errors.New("not a path"))
 	}
 	u.Scheme, u.Host, u.User = "http", target, nil
-	req, err := http.NewRequest(m.Method, u.String(), bytes.NewReader(m.Body))
+	req, err := http.NewRequestWithContext(ctx, m.Method, u.String(), bytes.NewReader(m.Body))
 	if err != nil {
 		return fail(err)
 	}

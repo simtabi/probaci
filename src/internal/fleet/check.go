@@ -10,9 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/report"
 )
 
 // Finding is one thing about a job that uses a runner of one's own.
@@ -20,7 +21,7 @@ type Finding struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Job     string `json:"job"`
-	Kind    string `json:"kind"` // fork | labels | timeout
+	Kind    string `json:"kind"` // fork | labels | timeout | called
 	Problem bool   `json:"problem"`
 	Text    string `json:"text"`
 }
@@ -50,6 +51,7 @@ type job struct {
 	If       string    `yaml:"if"`
 	RunsOn   yaml.Node `yaml:"runs-on"`
 	Timeout  any       `yaml:"timeout-minutes"`
+	Uses     string    `yaml:"uses"`
 	Strategy yaml.Node `yaml:"strategy"`
 }
 
@@ -98,6 +100,10 @@ func (r *Report) read(file string, w workflow, pools []Pool) error {
 		if err := node.Decode(&j); err != nil {
 			return fmt.Errorf("job %s: %w", id, err)
 		}
+		if j.Uses != "" && !strings.HasPrefix(j.Uses, "./") {
+			r.Findings = append(r.Findings, Finding{File: file, Line: node.Line, Job: id, Kind: "called",
+				Text: "it calls " + report.Plain(j.Uses) + ", which is not in this project; check there that it does not use a runner of your own"})
+		}
 		labels, own := ownRunner(j)
 		if !own {
 			continue
@@ -131,7 +137,8 @@ func (p Pool) takes(labels []string) bool {
 // hostedRe is how the labels of GitHub's own runners begin.
 var hostedRe = regexp.MustCompile(`(?i)^(ubuntu|windows|macos)-`)
 
-var matrixRe = regexp.MustCompile(`matrix\.([A-Za-z0-9_-]+)`)
+// matrixRe is a label that is one value of the matrix and nothing else.
+var matrixRe = regexp.MustCompile(`^\s*\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}\s*$`)
 
 // ownRunner says whether a job can reach a runner of one's own, and the labels it asks
 // for where the file states them all. A runner that the file does not name is taken for

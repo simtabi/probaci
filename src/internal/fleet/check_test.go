@@ -79,12 +79,19 @@ jobs:
     runs-on: ${{ matrix.os }}
   part: {runs-on: [self-hosted, "${{ matrix.arch }}"], strategy: {matrix: {arch: [arm64]}}}
   own-label: {runs-on: office, steps: []}
+  matrix-chosen:
+    strategy: {matrix: {os: [ubuntu-latest, macos-latest]}}
+    runs-on: "${{ matrix.os == 'ubuntu-latest' && 'self-hosted' || matrix.os }}"
+  elsewhere: {uses: acme/shared/.github/workflows/x.yml@v1}
   matrix-hosted:
     strategy: {matrix: {os: [ubuntu-latest, macos-latest], node: [22, 24]}}
     runs-on: ${{ matrix.os }}
 `})
 	got, err := fleet.CheckWorkflows(dir, nil)
 	must(t, err)
+	if !has(got, "called") {
+		t.Error("nothing is said of a workflow in another repository")
+	}
 	own := map[string]bool{}
 	for _, f := range got.Findings {
 		if f.Kind == "fork" {
@@ -94,7 +101,7 @@ jobs:
 			}
 		}
 	}
-	for job, want := range map[string]bool{"hosted": false, "called": false, "word": true, "group": true, "variable": true, "matrix-own": true, "matrix-label": true, "matrix-unknown": true, "part": true, "own-label": true, "matrix-hosted": false} {
+	for job, want := range map[string]bool{"hosted": false, "called": false, "word": true, "group": true, "variable": true, "matrix-own": true, "matrix-label": true, "matrix-unknown": true, "part": true, "own-label": true, "matrix-hosted": false, "matrix-chosen": true, "elsewhere": false} {
 		if own[job] != want {
 			t.Errorf("%s: %v, want %v", job, own[job], want)
 		}

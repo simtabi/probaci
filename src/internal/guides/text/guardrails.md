@@ -25,14 +25,14 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `tests-removed` | a test file has fewer test declarations |
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
 | `focus-marker-added` | `.only`, `fit`, `fdescribe` or similar is added |
-| `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, coverage ignores, ...) |
+| `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, `# ruff: noqa`, `//lint:ignore`, `stylelint-disable`, coverage ignores, ...) |
 | `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, `threshold` in `codecov.yml` and `clippy.toml`; in `.golangci.yml` the `max-*`, `threshold`, `lines`, `statements`, `min-complexity` and `line-length` limits) |
-| `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config. The steps and schedules of a workflow in `.github/workflows/` are not exclusions, unless a line has a word such as `exclude` |
+| `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config, an entry of a list below such a key among them. The steps and schedules of a workflow in `.github/workflows/` are not exclusions, unless a line has a word such as `exclude` |
 | `snapshot-deleted` | a snapshot file or snapshot entries are removed |
 | `recording-edited` | a recorded API response is modified |
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
-| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, which hides edits to it. Files a sparse checkout leaves out do not count |
+| `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, or holds something else than its commit although git calls it unchanged, as a `filter`, `.git/info/attributes`, `core.fileMode`, `core.autocrlf` or a changed index in the repository's own git folder can make it. probaci compares without any of those. A file with a `working-tree-encoding` other than UTF-8, UTF-16 or UTF-32 has to be what git would write, apart from how its lines end. Lines may end as in the commit or as git would write them; other line endings count, also where `text=auto` makes git call the file unchanged, because a shell reads such a script differently. Submodules, which no run copies, and files a sparse checkout leaves out do not count, nor do files that are the commit's own bytes, Git LFS and filters of your global configuration that a committed `.gitattributes` names |
 | `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
 
 ### What counts as weakening the config
@@ -70,7 +70,7 @@ approvals:
     by: Dana Reviewer
 ```
 
-An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit verifies. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
+An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is a GitHub bot, a coding agent under its own address (Claude, Cursor, OpenHands) or in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit is signed with a key you trust fully. Which keys and which program, only your own git configuration says: while the repository's has any `gpg.*` setting, no signature counts. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
 
 ## The evidence
 

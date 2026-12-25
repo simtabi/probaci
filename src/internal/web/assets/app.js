@@ -49,6 +49,28 @@
     window.history.replaceState(null, "", u);
   });
 
+  // One line above the page says when it no longer shows what is going on.
+  var notice = document.getElementById("notice");
+  function say(text) {
+    if (notice.textContent !== text) { notice.textContent = text; }
+    notice.className = text ? "alert alert-warning mt-3 mb-0" : "";
+  }
+  var signedOut = "This page is no longer up to date. Open the link that probaci serve prints when it starts.";
+  // The browser connects again by itself, unless the server refused it.
+  function watch(source, lost) {
+    var wait = 0;
+    source.addEventListener("open", function () { window.clearTimeout(wait); wait = 0; say(""); });
+    source.addEventListener("error", function () {
+      if (source.readyState === EventSource.CLOSED) {
+        window.clearTimeout(wait);
+        say(signedOut);
+        lost();
+      } else if (!wait) {
+        wait = window.setTimeout(function () { say("The connection to probaci serve is lost, so this page may be out of date."); lost(); }, 5000);
+      }
+    });
+  }
+
   var region = document.getElementById("runners");
   var changes = region && region.getAttribute("data-events");
   if (changes && window.EventSource) {
@@ -59,22 +81,24 @@
     };
     var redraw = function () {
       window.clearTimeout(pending);
-      // Not under someone's cursor, and not behind an open question. A tab is found again.
-      if (busy()) {
-        pending = window.setTimeout(redraw, 2000);
-        return;
-      }
       window.fetch(window.location.href, { credentials: "same-origin" }).then(function (r) {
+        if (r.status === 401) { say(signedOut); }
         if (!r.ok) { throw new Error(r.status); }
         return r.text();
       }).then(function (text) {
         var fresh = new DOMParser().parseFromString(text, "text/html").getElementById("runners");
         if (!fresh) { return; }
-        if (busy()) { pending = window.setTimeout(redraw, 2000); return; }
-        var at = region.contains(document.activeElement) ? document.activeElement.id : "";
-        fresh = document.adoptNode(fresh);
         var said = document.getElementById("runners-said");
         if (said.textContent !== fresh.getAttribute("data-summary")) { said.textContent = fresh.getAttribute("data-summary"); }
+        // Not under someone's cursor, and not behind an open question. A tab is found again.
+        if (busy()) {
+          say("There is something new. It is shown when you leave this part of the page.");
+          pending = window.setTimeout(later, 1000);
+          return;
+        }
+        say("");
+        var at = region.contains(document.activeElement) ? document.activeElement.id : "";
+        fresh = document.adoptNode(fresh);
         region.replaceWith(fresh);
         region = fresh;
         tabs(region);
@@ -82,7 +106,13 @@
         if (again) { again.focus({ preventScroll: true }); }
       }).catch(function () { /* the next change tries again */ });
     };
-    new EventSource(changes).addEventListener("changed", redraw);
+    var later = function () {
+      if (busy()) { pending = window.setTimeout(later, 1000); } else { redraw(); }
+    };
+    var follows = new EventSource(changes);
+    follows.addEventListener("changed", redraw);
+    follows.addEventListener("open", function () { if (notice.textContent) { redraw(); } }); // it missed what happened meanwhile
+    watch(follows, function () {});
   }
 
   var log = document.getElementById("log");
@@ -142,6 +172,9 @@
   }, 1000);
 
   var source = new EventSource(address);
+  watch(source, function () { // the clocks stop, as nobody knows whether the jobs go on
+    Array.prototype.forEach.call(list.children, function (n) { n.since = undefined; });
+  });
   source.addEventListener("job", function (msg) {
     var e = JSON.parse(msg.data);
     var r = row(e.index, e.job);

@@ -18,7 +18,7 @@ export GONOSUMDB ?= github.com/simtabi/*
 VERSION := $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/simtabi/probaci/src/internal/version.Version=$(VERSION)
 
-.PHONY: build test vet fmt fmt-check lint schemas guides ci self image tools-image socket-image gosec cross snapshot check-build notices container-check
+.PHONY: build test vet fmt fmt-check lint schemas guides ci self image tools-image socket-image gosec cross snapshot check-build notices container-check runners-check
 
 build:
 	@mkdir -p $(dir $(BIN))
@@ -41,6 +41,10 @@ fmt-check:
 
 lint:
 	cd $(MODULE) && golangci-lint run
+
+# Compare the runner that probaci downloads with GitHub's releases. Needs the network.
+runners-check:
+	cd $(MODULE) && go run ./cmd/probaci runners pins --check
 
 # Security rules on probaci's own code (also in CI). Left out everywhere: unchecked errors,
 # which errcheck has, and running commands and using files at paths a person gives, which

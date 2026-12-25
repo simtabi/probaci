@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/config"
 )
@@ -234,6 +234,7 @@ var versioned = map[string]struct{ input, image string }{
 var (
 	plainVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 	envOnly      = regexp.MustCompile(`^\$\{\{\s*env\.([A-Za-z0-9_]+)\s*\}\}$`)
+	envRef       = regexp.MustCompile(`\$\{\{\s*env\.([A-Za-z0-9_]+)\s*\}\}`)
 	notInName    = regexp.MustCompile(`[^A-Za-z0-9._:/@-]+`) // what the config does not allow in a job's name
 )
 
@@ -483,7 +484,7 @@ func (w *workflowImport) job(id string, node *yaml.Node, needs []string) {
 	}
 	var made []*jobImport
 	for _, c := range all {
-		j := &jobImport{workflowImport: w, id: id, combination: c, computed: len(m.computed) > 0, steps: map[string]bool{}}
+		j := &jobImport{workflowImport: w, id: id, combination: c, computed: len(m.computed) > 0, steps: map[string]bool{}, unknown: map[string]bool{}}
 		j.job.Needs = names
 		if j.read(fill(node, c.values, j.computed)) {
 			made = append(made, j)
@@ -557,6 +558,8 @@ type jobImport struct {
 	from        workflowJob
 	job         config.Job
 	steps       map[string]bool // ids of the steps so far that must have passed
+	unknown     map[string]bool // variables with a part that only GitHub knows
+	imageKey    string          // which of probaci's images the job runs in
 	exports     []string        // variables that hold a secret, set in the script where the shell has it
 	cmds        []string
 	used        []string // text whose secrets the job needs
@@ -612,8 +615,11 @@ func (j *jobImport) read(node *yaml.Node) bool {
 		}
 	}
 	j.job.Kind, j.job.Tiers, j.job.Network = "custom", []string{"full"}, "registry"
-	j.job.Dir, j.job.Env = run.WorkingDirectory, map[string]string{}
+	j.job.Env = map[string]string{}
 	j.env(j.workflowImport.from.Env)
+	if !j.folder(run.WorkingDirectory) {
+		return false
+	}
 	j.services()
 	for i, s := range j.from.Steps {
 		label := s.Name
@@ -642,6 +648,33 @@ func (j *jobImport) read(node *yaml.Node) bool {
 	return j.finish()
 }
 
+// folder sets where the job's commands run. A job that runs elsewhere than its workflow
+// says would check something else, so one whose folder cannot be known is left out.
+func (j *jobImport) folder(dir string) bool {
+	known := j.fill(dir)
+	switch {
+	case exprRe.MatchString(known):
+		j.lost("", "working-directory "+dir+" is known only on GitHub, so the job is left out")
+		return false
+	case path.IsAbs(known) || known != "" && !filepath.IsLocal(filepath.FromSlash(known)):
+		j.lost("", "working-directory "+known+" is outside the project, so the job is left out")
+		return false
+	}
+	j.job.Dir = known
+	return true
+}
+
+// fill puts in the variables of the workflow and the job. Any other expression stays.
+func (j *jobImport) fill(s string) string {
+	return envRef.ReplaceAllStringFunc(s, func(ref string) string {
+		name := envRef.FindStringSubmatch(ref)[1]
+		if v, ok := j.job.Env[name]; ok && !j.unknown[name] {
+			return v
+		}
+		return ref
+	})
+}
+
 // env sets the variables of the workflow and the job.
 func (j *jobImport) env(outer map[string]string) {
 	env := maps.Clone(outer)
@@ -652,6 +685,7 @@ func (j *jobImport) env(outer map[string]string) {
 	for _, k := range sortedKeys(env) {
 		if hasOtherExpr(env[k]) {
 			j.lost("", "env "+k+replaced)
+			j.unknown[k] = true
 		}
 		if secretRe.MatchString(env[k]) {
 			j.exports = append(j.exports, "export "+k+"="+shellValue(env[k]))
@@ -670,7 +704,11 @@ func (j *jobImport) services() {
 				j.lost("", "service "+name+": env "+k+" uses ${{ }} and is kept as text; set a value by hand")
 			}
 		}
-		made := config.Service{Image: s.Image, Env: s.Env}
+		image := j.fill(s.Image)
+		if exprRe.MatchString(image) {
+			j.lost("", "service "+name+": image "+s.Image+" is known only on GitHub and is kept as text; set one by hand")
+		}
+		made := config.Service{Image: image, Env: s.Env}
 		if had, ok := j.res.Services[name]; ok && !reflect.DeepEqual(had, made) {
 			j.lost("", "service "+name+": another job has one of this name with other settings, and that one is used")
 		} else {
@@ -683,14 +721,14 @@ func (j *jobImport) services() {
 // action replaces a step that uses an action.
 func (j *jobImport) action(label string, s step) {
 	action := strings.SplitN(s.Uses, "@", 2)[0]
-	if cmd, ok := asCommand[action]; ok {
-		j.cmds = append(j.cmds, cmd)
+	if _, ok := asCommand[action]; ok {
+		j.cmds = append(j.cmds, j.lint(label, action, s))
 		img := "tools"
 		if action == "golangci/golangci-lint-action" {
 			img = "golang"
 			j.lost(label, "golangci-lint is not in the golang image; set image: to one that has it")
 		}
-		j.job.Image = cmp.Or(j.job.Image, img)
+		j.image(label, action, img, "")
 		return
 	}
 	switch action {
@@ -713,12 +751,76 @@ func (j *jobImport) action(label string, s step) {
 	}
 	switch {
 	case ok:
-		j.job.Image = cmp.Or(j.job.Image, j.version(label, action, s), img)
+		if img != "" {
+			j.image(label, action, img, j.version(label, action, s))
+		}
+		if img == "flutter" {
+			j.lost(label, "there is no usual image for Flutter; set images.flutter, or image: on the job")
+		}
 	case strings.HasPrefix(action, "./"):
 		j.lost(label, "local composite action "+action+": inline its run steps")
 	default:
 		j.lost(label, "third-party action "+s.Uses+" has no local equivalent")
 	}
+}
+
+// image sets what the job runs in: the image of its first setup action. key is one of
+// probaci's images, and versioned the same with the version a step names, or "".
+func (j *jobImport) image(label, action, key, versioned string) {
+	switch {
+	case j.job.Image == "":
+		j.job.Image, j.imageKey = cmp.Or(versioned, key), key
+	case j.imageKey == key:
+		if versioned != "" && j.job.Image == key {
+			j.job.Image = versioned // another action of the same language came first and named none
+		} else if versioned != "" && j.job.Image != versioned {
+			j.lost(label, action+": the job runs in the image "+j.job.Image+", which an earlier step chose; on GitHub the version of this step comes first from here on; make two jobs")
+		}
+	default:
+		j.lost(label, action+": the job runs in the image "+j.job.Image+", which an earlier step chose and which may lack this; set image: to one that has both, or make two jobs")
+	}
+}
+
+// lint is the command for an action that runs one linter, with the options that have a
+// counterpart. It reports the others.
+func (j *jobImport) lint(label, action string, s step) string {
+	cmd := asCommand[action]
+	option := func(k string) (string, bool) {
+		v, ok := s.With[k]
+		if !ok {
+			return "", false
+		}
+		text := j.fill(fmt.Sprint(v))
+		return text, !exprRe.MatchString(text)
+	}
+	var used []string
+	in := "." // GitHub runs an action in the root, whatever folder the job's own commands have
+	switch action {
+	case "golangci/golangci-lint-action":
+		if args, ok := option("args"); ok {
+			cmd, used = cmd+" "+strings.Join(strings.Fields(args), " "), append(used, "args")
+		}
+		if dir, ok := option("working-directory"); ok && !path.IsAbs(dir) {
+			in, used = path.Clean(dir), append(used, "working-directory")
+		}
+	case "hadolint/hadolint-action":
+		if file, ok := option("dockerfile"); ok {
+			cmd, used = "hadolint "+shellValue(file), append(used, "dockerfile")
+		}
+	}
+	var unread []string
+	for _, k := range slices.Sorted(maps.Keys(s.With)) {
+		if !slices.Contains(used, k) && k != "github-token" && k != "token" {
+			unread = append(unread, k)
+		}
+	}
+	if len(unread) > 0 {
+		j.lost(label, action+": "+strings.Join(unread, ", ")+unused+", so this may check other files or rules")
+	}
+	if to := path.Join(toRoot(j.job.Dir), in); to != "." {
+		cmd = "(cd " + shellValue(to) + " && " + cmd + ")"
+	}
+	return cmd
 }
 
 // checkout reports the options of actions/checkout that a copy of the project cannot

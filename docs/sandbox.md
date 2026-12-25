@@ -65,7 +65,7 @@ Container jobs and the launcher against two published lists: the CIS Docker Benc
 | The runtime's default seccomp profile | kept | kept | 5.22 | 4.4.3 |
 | Read-only root file system | yes | yes | 5.13 | 4.4.4 |
 | Limits on processes, memory and processors | 1024 processes; `runner.memory`, `runner.cpus` | 2048 processes | 5.11, 5.12, 5.29 | 4.4.3 |
-| No access to the host's network, processes or shared memory | yes; a `registry` job also reaches the proxy on this machine | yes | 5.10, 5.16, 5.17 | 4.4.2, 4.4.3 |
+| No access to the host's network, processes or shared memory | yes; a `registry` or `open` job also reaches the proxy on this machine, which refuses to pass it on to this machine's own services unless `registry_allowlist` names them | yes | 5.10, 5.16, 5.17 | 4.4.2, 4.4.3 |
 | Only the job's own folders are mounted | a copy of the project, its output and the caches | the project itself | 5.6 | 4.5.5 |
 | No Docker socket | unless the job sets `socket: true` | unless `PROBACI_DOCKER_SOCKET=1` | 5.32 | 4.4.3 |
 | Network off, or through a proxy with an allowlist | yes, but see below | yes | | 4.4.2 |

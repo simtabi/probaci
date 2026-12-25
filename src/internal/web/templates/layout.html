@@ -23,7 +23,7 @@
         {{if .Running}}<div class="nav-item me-2"><a class="status status-blue text-decoration-none" href="/runs/current"><span class="status-dot status-dot-animated"></span><span class="d-none d-sm-inline">Run in progress</span><span class="d-sm-none">Run</span></a></div>{{end}}
         {{if .ReadOnly}}<div class="nav-item me-2"><span class="status status-secondary">Read-only</span></div>{{end}}
         <div class="nav-item dropdown">
-          <a href="?theme=auto" class="nav-link px-2" data-bs-toggle="dropdown" role="button" aria-expanded="false" title="Theme" aria-label="Theme"><span class="hide-theme-dark">{{icon "sun"}}</span><span class="hide-theme-light">{{icon "moon"}}</span></a>
+          <button type="button" class="nav-link px-2" data-bs-toggle="dropdown" aria-expanded="false" title="Theme" aria-label="Theme"><span class="hide-theme-dark">{{icon "sun"}}</span><span class="hide-theme-light">{{icon "moon"}}</span></button>
           <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
             <a class="dropdown-item" href="?theme=light"><span class="dropdown-item-icon">{{icon "sun"}}</span>Light</a>
             <a class="dropdown-item" href="?theme=dark"><span class="dropdown-item-icon">{{icon "moon"}}</span>Dark</a>
@@ -55,7 +55,8 @@
     </div>
   </header>
   <div class="page-wrapper">
-    <main id="main" class="d-flex flex-column flex-fill" tabindex="-1">{{template "content" .}}</main>
+    <main id="main" class="d-flex flex-column flex-fill" tabindex="-1">
+    <div class="container-xl"><div id="notice" role="status"></div></div>{{template "content" .}}</main>
     <footer class="footer footer-transparent d-print-none">
       <div class="container-xl">
         <ul class="list-inline list-inline-dots mb-0 text-secondary">
@@ -117,7 +118,7 @@
 
 {{define "happened"}}
 <div class="list-group list-group-flush">
-  {{range .}}<div class="list-group-item"><div class="d-flex justify-content-between">{{template "label" dict "Class" (happened .Kind) "Text" .Kind}}<time class="text-secondary small" datetime="{{.Time}}">{{stamp .Time}}</time></div><div class="text-break mt-1">{{if .Runner}}<a href="/runners/{{.Runner}}">{{.Runner}}</a>: {{else if .Pool}}{{plain .Pool}}: {{end}}{{plain .Text}}</div></div>{{end}}
+  {{range .}}<div class="list-group-item"><div class="d-flex justify-content-between">{{template "label" dict "Class" (happened .Kind) "Text" .Kind}}<time class="text-secondary small" datetime="{{.Time}}">{{stamp .Time}}</time></div><div class="text-break mt-1">{{if .Runner}}<a class="text-decoration-underline" href="/runners/{{.Runner}}">{{.Runner}}</a>: {{else if .Pool}}{{plain .Pool}}: {{end}}{{plain .Text}}</div></div>{{end}}
 </div>
 {{end}}
 

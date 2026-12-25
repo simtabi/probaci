@@ -1,11 +1,13 @@
 package cli_test
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/testutil"
 )
@@ -137,6 +139,7 @@ func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	secret := testutil.Hex(t, 20)
 	t.Setenv("PBC_TEST_RUNNERS", secret)
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // so GitHub is never asked
 	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, api: 'https://127.0.0.1:1/api/v3', token: 'env:PBC_TEST_RUNNERS'}\npools:\n" +
 		"  - {name: fast, on: widgets, backend: container, labels: [self-hosted], min: 0, max: 1, cpus: 1, memory: 2g, timeout: 30m, paused: true}\n" +
 		"  - {name: big, on: widgets, backend: vm, labels: [self-hosted], min: 0, max: 1, cpus: 1, memory: 2g, timeout: 30m}\n"})
@@ -149,7 +152,7 @@ func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 			t.Errorf("%v has no fix", c)
 		}
 	}
-	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn"}
+	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn", "runner version": "warn", "disk": got["disk"]}
 	if code != 4 || !maps.Equal(got, want) || strings.Contains(out, secret) || !strings.Contains(out, "no daemon here") {
 		t.Errorf("%d %s", code, out)
 	}
@@ -187,6 +190,7 @@ func TestAPoolOfVMsNeedsNoContainerRuntime(t *testing.T) {
 	if out, code = pbc(t, dir, "runners", "vm", "prepare", "--show"); code != 0 || !strings.HasPrefix(out, "#!/bin/bash") {
 		t.Errorf("--show: %d %s", code, out)
 	}
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	if out, _ = pbc(t, dir, "runners", "doctor", "--json"); strings.Contains(out, "container runtime") || !strings.Contains(out, "VM my ubuntu") {
 		t.Errorf("doctor: %s", out)
 	}
@@ -225,5 +229,126 @@ func TestTheSettingsOfCIVMAreImported(t *testing.T) {
 	}
 	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 2 {
 		t.Errorf("a second pool of the same name: %d %s", code, out)
+	}
+}
+
+const onePlace = "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: fast, on: widgets, backend: container, labels: [self-hosted, linux], min: 0, max: 1, limit: 2, cpus: 1, memory: 2g, timeout: 30m}\n"
+
+func TestAPoolIsEditedFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir, where := t.TempDir(), os.Getenv("PROBACI_CONFIG_DIR")
+	testutil.Write(t, where, map[string]string{"runners.yml": onePlace})
+	kept := func() string {
+		raw, err := os.ReadFile(filepath.Join(where, "runners.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	out, code := pbc(t, dir, "runners", "pool", "edit", "fast", "--memory", "3g", "--labels", "gpu", "--dry-run", "--json")
+	if p := oneJSON(t, out)["pool"].(map[string]any); code != 0 || p["memory"] != "3g" || p["cpus"] != 1.0 || kept() != onePlace {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "pool", "edit", "fast", "--memory", "3g"); code != 0 || !strings.Contains(kept(), "memory: 3g") || !strings.Contains(kept(), "timeout: 30m") || !strings.Contains(kept(), "limit: 2") {
+		t.Errorf("%d %s\n%s", code, out, kept())
+	}
+	// At once, so within the same second as the last one.
+	if out, code = pbc(t, dir, "runners", "pool", "edit", "fast", "--timeout", "40m"); code != 0 || !strings.Contains(kept(), "timeout: 40m") {
+		t.Errorf("%d %s\n%s", code, out, kept())
+	}
+	before := kept()
+	for _, args := range [][]string{{"fast"}, {"fast", "--memory", "3g"}, {"other", "--cpus", "1"}, {"fast", "--backend", "host"}, {"fast", "--on", "elsewhere"}, {"fast", "--labels", "ubuntu-latest"}} {
+		if out, code := pbc(t, dir, append([]string{"runners", "pool", "edit"}, args...)...); code != 2 {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if kept() != before {
+		t.Error("a refused change was kept")
+	}
+}
+
+func TestDryRunsOfRunnersChangeNothing(t *testing.T) {
+	testutil.Isolate(t)
+	dir, where := t.TempDir(), os.Getenv("PROBACI_CONFIG_DIR")
+	lone := onePlace[:strings.Index(onePlace, "pools:")]
+	for _, c := range []struct {
+		setup string
+		args  []string
+	}{
+		{lone, []string{"disconnect", "widgets"}},
+		{onePlace, []string{"pool", "remove", "fast"}},
+		{onePlace, []string{"pause", "fast"}},
+		{onePlace, []string{"drain", "fast"}},
+		{onePlace, []string{"resume", "fast"}},
+		{onePlace, []string{"scale", "fast", "--max", "2"}},
+		{onePlace, []string{"down"}},
+	} {
+		testutil.Write(t, where, map[string]string{"runners.yml": c.setup})
+		out, code := pbc(t, dir, append(append([]string{"runners"}, c.args...), "--dry-run", "--json")...)
+		raw, err := os.ReadFile(filepath.Join(where, "runners.yml"))
+		if err != nil || code != 0 || oneJSON(t, out)["dry_run"] != true || string(raw) != c.setup {
+			t.Errorf("%v: %d %s %v", c.args, code, out, err)
+		}
+		if out, code = pbc(t, dir, append([]string{"runners"}, c.args...)...); code != 0 || strings.Contains(out, "would") {
+			t.Errorf("%v: %d %s", c.args, code, out)
+		}
+	}
+	for _, args := range [][]string{{"disconnect", "nobody"}, {"pool", "remove", "nobody"}} {
+		if _, code := pbc(t, dir, append(append([]string{"runners"}, args...), "--dry-run")...); code != 2 {
+			t.Errorf("%v would work: %d", args, code)
+		}
+	}
+}
+
+func TestOneRunnerFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	const busy, idle, gone = "probaci-fast-0a1b2c3d-4e5f60", "probaci-fast-0a1b2c3d-4e5f61", "probaci-fast-0a1b2c3d-4e5f62"
+	testutil.Write(t, os.Getenv("PROBACI_CONFIG_DIR"), map[string]string{"runners.yml": onePlace})
+	logs := filepath.Join(os.Getenv("PROBACI_LOG_DIR"), "runners")
+	now := time.Now().UTC().Format(time.RFC3339)
+	testutil.Write(t, logs, map[string]string{
+		"status.json":  fmt.Sprintf(`{"time":%q,"started":%q,"pid":%d,"runners":[{"name":%q,"pool":"fast","stage":"busy","started":%q},{"name":%q,"pool":"fast","stage":"idle","started":%q}]}`, now, now, os.Getpid(), busy, now, idle, now),
+		gone + ".log":  "2026-12-24 10:00:00Z: Running job: build\n2026-12-24 10:01:00Z: Job build completed with result: Failed\n",
+		"events.jsonl": fmt.Sprintf(`{"time":"2026-12-24T10:02:00Z","kind":"ended","pool":"fast","runner":%q,"text":"x"}`+"\n", gone),
+	})
+	ask := func(name string) string {
+		raw, _ := os.ReadFile(filepath.Join(logs, "ask-"+name))
+		return string(raw)
+	}
+	for _, args := range [][]string{{"remove", busy}, {"remove", busy, "--force"}, {"remove", gone}, {"drain", gone}, {"drain", "nobody"}, {"remove", "../x"}, {"show", "postgres"}, {"show", "probaci-fast-0a1b2c3d-000000"}, {"logs", gone, "--follow", "--json"}} {
+		if out, code := pbc(t, dir, append([]string{"runners"}, args...)...); code != 2 {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if out, code := pbc(t, dir, "runners", "remove", idle, "--dry-run"); code != 0 || ask(busy)+ask(idle) != "" {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "remove", idle, "--json"); code != 0 || oneJSON(t, out)["state"] != "asked" || ask(idle) != "when idle" {
+		t.Errorf("%d %s %q", code, out, ask(idle))
+	}
+	if out, code := pbc(t, dir, "runners", "drain", busy); code != 0 || ask(busy) != "when idle" {
+		t.Errorf("%d %s %q", code, out, ask(busy))
+	}
+	if out, code := pbc(t, dir, "runners", "remove", busy, "--force", "--yes"); code != 0 || ask(busy) != "at once" {
+		t.Errorf("%d %s %q", code, out, ask(busy))
+	}
+	testutil.Write(t, logs, map[string]string{"status.json": fmt.Sprintf(`{"time":%q,"started":%q,"pid":%d,"only":"slow","runners":[]}`, now, now, os.Getpid())})
+	if out, code := pbc(t, dir, "runners", "remove", idle, "--json"); code != 2 || !strings.Contains(out, "serves only the pool slow") {
+		t.Errorf("%d %s", code, out)
+	}
+	testutil.Write(t, logs, map[string]string{"status.json": fmt.Sprintf(`{"time":%q,"started":%q,"pid":%d,"runners":[{"name":%q,"pool":"fast","stage":"busy","started":%q}]}`, now, now, os.Getpid(), busy, now)})
+	out, code := pbc(t, dir, "runners", "show", gone, "--json")
+	if r := oneJSON(t, out); code != 0 || r["stage"] != "ended" || r["job"] != "build" || r["result"] != "Failed" || r["place"] != "acme/widgets" || len(r["events"].([]any)) != 1 {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "show", busy); code != 0 || !strings.Contains(out, "busy") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "logs", gone, "--follow"); code != 0 || !strings.Contains(out, "Running job: build") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 3 {
+		t.Errorf("%d %s", code, out)
 	}
 }

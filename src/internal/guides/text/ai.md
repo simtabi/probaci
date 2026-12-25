@@ -44,7 +44,7 @@ jobs:
   - {name: eval, kind: eval, tiers: [full], builtin: eval}
 ```
 
-The eval job forwards to the real API through a meter: requests beyond `max_requests`, or after estimated spend (from each response's `usage` tokens and the configured prices) reaches `max_usd`, get HTTP 429 and fail the job. Usage is read from plain and streamed answers of the OpenAI, Anthropic and Gemini formats. A successful answer that carries no usage, or a call cancelled before its answer arrives, stops the eval, because its cost is unknown; an OpenAI chat stream carries usage only when the request sets `stream_options.include_usage`. With `max_usd` set, calls go one at a time. The script runs in a fresh copy of the project without anything other jobs added, so it must install its own packages. The last call may still take spend past the cap. Anthropic prompt-cache tokens count at 1.25 times the input price when written, 2 times for the one-hour cache, and 0.1 times when read. `enabled` is in the protected config, so an agent cannot switch it on; no flag or variable can.
+Both prices are required and must be above 0, or the config is invalid (exit 3): without them nothing would count towards `max_usd`. The eval job forwards to the real API through a meter: requests beyond `max_requests`, or after estimated spend (from each response's `usage` tokens and the configured prices) reaches `max_usd`, get HTTP 429 and fail the job. Usage is read from plain and streamed answers of the OpenAI, Anthropic and Gemini formats. A successful answer that carries no usage, or a call cancelled before its answer arrives, stops the eval, because its cost is unknown; an OpenAI chat stream carries usage only when the request sets `stream_options.include_usage`. With `max_usd` set, calls go one at a time. The script runs in a fresh copy of the project without anything other jobs added, so it must install its own packages. The last call may still take spend past the cap. Anthropic prompt-cache tokens count at 1.25 times the input price when written, 2 times for the one-hour cache, and 0.1 times when read. `enabled` is in the protected config, so an agent cannot switch it on; no flag or variable can.
 
 ## Goldens
 
@@ -55,7 +55,7 @@ jobs:
   - {name: golden, kind: golden, tiers: [pre-push], builtin: golden}
 ```
 
-Tests write model outputs to `outputs/`; the `golden` builtin compares each with `expect/` (JSON compared structurally), validates JSON outputs against the schema, and, with a rubric, scores free text by weighted regular expressions:
+Tests write model outputs to `outputs/`; the `golden` builtin compares each with the file of the same path under `expect/`, subfolders included (JSON compared structurally), validates JSON outputs against the schema, and, with a rubric, scores free text by weighted regular expressions:
 
 ```yaml
 min: 0.8

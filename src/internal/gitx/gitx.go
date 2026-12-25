@@ -6,20 +6,46 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
+// honest are settings under which git compares files with the index itself. The
+// project's own configuration, which whoever edits the project can write, could
+// otherwise have a program answer that nothing changed, or trust size and time alone.
+var honest = []string{"-c", "core.fsmonitor=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+	"-c", "core.ignoreStat=false", "-c", "diff.autoRefreshIndex=true", "-c", "core.untrackedCache=false"}
+
+// personal names what the environment tells git about the person and the computer. The
+// other GIT_ variables, which git sets for a hook, are about one repository.
+var personal = []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_EXEC_PATH", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+
 // Run executes git in dir and returns trimmed stdout.
-func Run(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func Run(dir string, args ...string) (string, error) { return run(dir, "", nil, args...) }
+
+func run(dir, stdin string, env []string, args ...string) (string, error) {
+	limit, all := 30*time.Second, os.Environ()
+	if env != nil { // for a git folder of our own
+		limit = 10 * time.Minute // git reads every file
+		all = slices.DeleteFunc(all, func(v string) bool {
+			name, _, _ := strings.Cut(v, "=")
+			return strings.HasPrefix(name, "GIT_") && !slices.Contains(personal, name)
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", dir}, honest...), args...)...)
 	// git replace can stand another commit in for a base commit and so hide a diff.
-	cmd.Env = append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = append(append(all, "GIT_NO_REPLACE_OBJECTS=1"), env...)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -36,6 +62,30 @@ func Run(dir string, args ...string) (string, error) {
 func IsRepo(dir string) bool {
 	out, err := Run(dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
+}
+
+// Broken says why git does not take dir for part of a work tree although there is a
+// .git in it or above it, or returns nil: such a project is not one without git.
+func Broken(dir string) error {
+	out, err := Run(dir, "rev-parse", "--is-inside-work-tree")
+	if err == nil && out == "true" {
+		return nil
+	}
+	if err == nil {
+		err = errors.New("git says the folder is outside the work tree; look at core.worktree in the repository's configuration and at GIT_WORK_TREE")
+	}
+	at, absErr := filepath.Abs(dir)
+	for absErr == nil {
+		if _, statErr := os.Lstat(filepath.Join(at, ".git")); statErr == nil {
+			return err
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			break
+		}
+		at = up
+	}
+	return nil
 }
 
 // Toplevel is the work tree root (per worktree).
@@ -59,67 +109,431 @@ func Branch(dir string) string {
 	return out
 }
 
-// Dirty reports uncommitted changes (tracked or untracked), ignoring probaci's
-// own run state, which is not part of the project. Edits hidden from git status
-// count, and so does a git status that fails: only a proven clean tree is clean.
-func Dirty(dir string) bool {
-	out, err := Run(dir, "status", "--porcelain", "--untracked-files=all", "-z")
-	if err != nil {
-		return true
-	}
-	// status prints paths from the top of the repository, whatever dir is.
+// Dirty reports uncommitted changes. Only a tree proven clean is not dirty.
+func Dirty(dir string) bool { return Clean(dir) != nil }
+
+// Clean says what keeps the work tree from being what HEAD holds, tracked or untracked,
+// or returns nil. The run state of the project in dir does not count, as no run copies it,
+// nor does that of a project beside it; edits hidden from git status do, and so does a
+// git that fails.
+func Clean(dir string) error { return clean(dir, false) }
+
+// CleanForPush is Clean for a hook, which starts at the top of the repository whatever
+// project it is for: the run state of every project below dir is left out.
+func CleanForPush(dir string) error { return clean(dir, true) }
+
+func clean(dir string, below bool) error {
 	prefix, err := Run(dir, "rev-parse", "--show-prefix")
 	if err != nil {
-		return true
+		return err
 	}
-	entries := nulList(out)
-	for i := 0; i < len(entries); i++ {
-		l := entries[i]
+	// Without renames, a file moved into the run state still shows as deleted.
+	out, err := Run(dir, "status", "--porcelain", "--untracked-files=all", "--no-renames", "-z")
+	if err != nil {
+		return err
+	}
+	configs, err := Run(dir, "ls-files", "-z", "--full-name", "--", ":(top,glob)**/.probaci.yml")
+	if err != nil {
+		return err
+	}
+	projects := nulList(configs)
+	for _, l := range nulList(out) {
 		if len(l) < 4 {
 			continue
 		}
-		if l[0] == 'R' || l[0] == 'C' {
-			i++ // the next entry is the name it came from
+		m := runState.FindStringSubmatch(l[3:])
+		if m == nil {
+			return errors.New("there are uncommitted changes")
 		}
-		p := strings.TrimPrefix(l[3:], prefix)
-		if strings.HasPrefix(p, ".probaci/runs/") || strings.HasPrefix(p, ".probaci/passing/") || strings.HasPrefix(p, ".probaci/locks/") || p == ".probaci/last" || p == ".probaci/hook-state" {
-			continue
+		other := l[0] == '?' && slices.Contains(projects, m[1]+".probaci.yml") && (below || !strings.HasPrefix(m[1], prefix))
+		if m[1] != prefix && !other {
+			return errors.New("there are uncommitted changes")
 		}
-		return true
 	}
 	hidden, err := Hidden(dir)
-	return err != nil || len(hidden) > 0
+	if err != nil {
+		return err
+	}
+	if len(hidden) > 0 {
+		return fmt.Errorf("%s (%d in all) is not what the commit holds, and %s", hidden[0], len(hidden), HiddenHelp)
+	}
+	return nil
 }
 
-// Hidden lists tracked files whose edits git status and git diff do not report,
-// because the index marks them assume-unchanged or skip-worktree. A run copies
-// what is on disk, so such an edit would be tested without being in any commit.
-// A sparse checkout sets skip-worktree on the files it leaves out; those are absent
-// by design and not listed.
+// runState matches what probaci writes in the project whose folder is the first group.
+var runState = regexp.MustCompile(`^((?:.*/)?)\.probaci/(?:runs/|passing/|locks/|last$|hook-state$)`)
+
+// HiddenHelp says why git does not show an edit that Hidden lists, and the way out.
+const HiddenHelp = "git does not say so: the file is marked in the index (git update-index --no-assume-unchanged --no-skip-worktree FILE), its recorded times are wrong (git add --renormalize FILE), or this repository's own git folder changes how it is read, by a filter (git config --local --get-regexp ^filter), by .git/info/attributes, by core.fileMode or by core.autocrlf, or the file has other line endings, or other bytes for the same text, than git would write (keep a copy, delete it, then git checkout -- FILE). If you need that filter, for git-crypt or nbstripout for example, or that way of ending lines, set it with git config --global, where the project cannot change it, and name the files in a committed .gitattributes"
+
+// Hidden lists tracked files whose content differs from the index, or whose place in the
+// index differs from HEAD, although git diff does not say so, and those the index marks so that it would not. The repository's own
+// git folder, which whoever edits the project can write, can hide an edit in many ways: a
+// filter, attributes, file times recorded while one was set. A run copies what is on disk,
+// so such an edit would be tested without being in any commit. A sparse checkout marks the
+// files it leaves out, which are not listed.
+//
+// git therefore compares again from an empty git folder, which has none of those settings
+// and an index without marks and file times, so that it reads every file.
 func Hidden(dir string) ([]string, error) {
-	out, err := Run(dir, "ls-files", "-v", "-z")
+	tags, err := Run(dir, "ls-files", "-v", "-z")
+	if err != nil || tags == "" {
+		return nil, err
+	}
+	differs, err := compareAfresh(dir)
 	if err != nil {
 		return nil, err
 	}
+	// Asked second, so that an edit made in between is not taken for a hidden one.
+	known := map[string]bool{}
+	for _, args := range [][]string{diffNames, stagedNames} {
+		shown, err := Run(dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range nulList(shown) {
+			known[f] = true
+		}
+	}
 	sparse, _ := Run(dir, "config", "--bool", "core.sparseCheckout")
 	var hidden []string
-	for _, l := range nulList(out) {
-		if len(l) < 3 {
+	for _, l := range nulList(tags) {
+		if len(l) < 3 || l[0] != 'S' && (l[0] < 'a' || l[0] > 'z') {
 			continue
 		}
-		tag, f := l[0], l[2:]
-		assumed := tag >= 'a' && tag <= 'z'
-		if !assumed && tag != 'S' {
-			continue
-		}
-		if (tag == 'S' || tag == 's') && sparse == "true" {
+		f := l[2:]
+		known[f] = true
+		if skipped := l[0] == 'S' || l[0] == 's'; skipped && sparse == "true" {
 			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f))); os.IsNotExist(err) {
-				continue
+				continue // the sparse checkout leaves it out
 			}
 		}
-		hidden = append(hidden, f)
+		hidden = append(hidden, f) // marked, so the next edit is hidden too
+	}
+	for _, f := range differs {
+		if !known[f] {
+			hidden = append(hidden, f)
+		}
 	}
 	return hidden, nil
+}
+
+var diffNames = []string{"diff", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z", "--", "."}
+
+var stagedNames = []string{"diff", "--cached", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z", "--", "."}
+
+// afresh are the options of the same comparisons in compareAfresh. No run copies a
+// submodule, so what git says of one is of no account.
+var afresh = []string{"--ignore-submodules=all", "--no-renames", "--relative", "--name-only", "-z"}
+
+// compareAfresh lists the files below dir that differ from the index, or in it from HEAD,
+// by a git folder that holds nothing but that index. Attributes come from the index too.
+func compareAfresh(dir string) ([]string, error) {
+	out, err := Run(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects", "--git-common-dir", "--show-object-format")
+	if err != nil {
+		return nil, err
+	}
+	at := strings.Split(out, "\n")
+	if len(at) != 5 {
+		return nil, errors.New("the path of the repository has a line break in it, which probaci cannot read")
+	}
+	top, gitDir, objects, lfs, format := at[0], at[1], at[2], filepath.Join(at[3], "lfs"), at[4]
+	entries, err := Run(dir, "ls-files", "--stage", "--full-name", "-z", "--", ":/")
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "probaci-git-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	env := []string{"GIT_DIR=" + tmp, "GIT_WORK_TREE=" + top}
+	if _, err := run(tmp, "", []string{}, "init", "-q", "--bare", "--template=", "--object-format="+format, tmp); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "objects", "info"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return nil, err
+	}
+	keep, err := keptSettings(dir, gitDir, lfs)
+	if err != nil {
+		return nil, err
+	}
+	own, err := os.ReadFile(filepath.Join(tmp, "config"))
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range keep {
+		own = append(own, s.String()...)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "config"), own, 0o600); err != nil {
+		return nil, err
+	}
+	fresh := func(stdin string, attributes string, args ...string) (string, error) {
+		e := env
+		if attributes != "" {
+			e = append(slices.Clone(env), "GIT_ATTR_SOURCE="+attributes)
+		}
+		return run(dir, stdin, e, args...)
+	}
+	load := func() error { // without file times
+		_, err := fresh(entries, "", "update-index", "-z", "--index-info")
+		return err
+	}
+	if err := load(); err != nil {
+		return nil, err
+	}
+	// Fails in the middle of a merge, when the tree is not clean anyway.
+	attributes, _ := fresh("", "", "write-tree", "--missing-ok")
+	// Compares by the id of what is on disk, which "git diff" does not in every case.
+	compare := func(attributes string, set ...string) (string, error) {
+		if _, err := fresh("", attributes, append(slices.Clone(set), "update-index", "-q", "--unmerged", "--refresh")...); err != nil {
+			return "", err
+		}
+		return fresh("", attributes, slices.Concat(set, []string{"diff-files"}, afresh, []string{"--", "."})...)
+	}
+	out, err = compare(attributes)
+	if err != nil {
+		if strings.Contains(err.Error(), "filter '") {
+			err = fmt.Errorf("%w; the program of that filter has to be on the PATH of probaci", err)
+		}
+		return nil, err
+	}
+	ident, err := fresh("", attributes, "ls-files", "-z", "--", ":(attr:ident)")
+	if err != nil {
+		return nil, err
+	}
+	differs := map[string]bool{}
+	for _, f := range nulList(out) {
+		differs[f] = true
+	}
+	for _, f := range nulList(ident) {
+		p := filepath.Join(dir, filepath.FromSlash(f))
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			continue // git lists it, and reading a pipe would block
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && bytes.Contains(gitIdent.ReplaceAll(b, nil), []byte("$Id:")) {
+			differs[f] = true // git takes anything up to the next $ for its own text
+		}
+	}
+	for _, look := range []func(string, string, gitRun) ([]string, error){reencoded, otherEndings} {
+		found, err := look(dir, attributes, fresh)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			differs[f] = true
+		}
+	}
+	var list []string
+	if head := HEAD(dir); head != "" && attributes != "" {
+		staged, err := fresh("", "", slices.Concat([]string{"diff-tree", "-r"}, afresh, []string{head, attributes, "--", "."})...)
+		if err != nil {
+			return nil, err
+		}
+		list = nulList(staged)
+	}
+	if len(differs) == 0 {
+		return list, nil
+	}
+	// A file that is the commit's byte for byte is no edit, although git would write it
+	// in another way today, as after a line was added to .gitattributes.
+	none, err := fresh("", "", "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, "GIT_ATTR_NOSYSTEM=1")
+	if err := load(); err != nil {
+		return nil, err
+	}
+	out, err = compare(none, "-c", "core.autocrlf=false", "-c", "core.attributesFile="+os.DevNull)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range nulList(out) {
+		if differs[f] && !slices.Contains(list, f) {
+			list = append(list, f)
+		}
+	}
+	return list, nil
+}
+
+// gitRun runs git in the git folder of compareAfresh.
+type gitRun func(stdin, attributes string, args ...string) (string, error)
+
+// otherEndings lists the files that git calls unchanged although their lines end in CRLF
+// where the commit has LF and git would not write CRLF, or only some of them do. A shell
+// reads such a script as another program. Files with a filter are left to that filter.
+func otherEndings(dir, attributes string, git gitRun) ([]string, error) {
+	out, err := git("", attributes, "ls-files", "--eol", "-z", "--", ".", ":(exclude,attr:filter)")
+	if err != nil {
+		return nil, err
+	}
+	var list []string
+	writes := map[string]bool{} // whether git writes CRLF, by the attributes of a file
+	for _, l := range nulList(out) {
+		info, f, _ := strings.Cut(l, "\t")
+		at := strings.Fields(info) // i/lf w/crlf attr/text=auto eol=crlf
+		if len(at) < 3 || at[0] != "i/lf" || at[2] == "attr/-text" {
+			continue
+		}
+		switch at[1] {
+		case "w/mixed":
+			list = append(list, f)
+		case "w/crlf":
+			attr := strings.Join(at[2:], " ")
+			crlf, known := writes[attr]
+			if !known {
+				written, err := git("", attributes, "cat-file", "--filters", ":./"+f)
+				if err != nil {
+					return nil, err
+				}
+				crlf = strings.Contains(written+"\n", "\r\n")
+				writes[attr] = crlf
+			}
+			if !crlf {
+				list = append(list, f)
+			}
+		}
+	}
+	return list, nil
+}
+
+// reencoded lists the files with a working-tree-encoding that are not what git would
+// write. git compares their text, and in some encodings, such as UTF-7, other bytes are the
+// same text. UTF-16 and UTF-32 have one form for each text, but for the order of the bytes.
+// How lines end, and whether $Id$ is written out, is looked at elsewhere.
+func reencoded(dir, attributes string, git gitRun) ([]string, error) {
+	files, err := git("", "", "ls-files", "-z", "--", ".")
+	if err != nil {
+		return nil, err
+	}
+	out, err := git(files, attributes, "check-attr", "-z", "--stdin", "working-tree-encoding")
+	if err != nil {
+		return nil, err
+	}
+	var list []string
+	f := strings.Split(out, "\x00") // a file, the attribute and its value
+	for i := 0; i+2 < len(f); i += 3 {
+		if slices.Contains([]string{"unspecified", "unset", "set", ""}, f[i+2]) || wideEncoding.MatchString(f[i+2]) {
+			continue
+		}
+		p := filepath.Join(dir, filepath.FromSlash(f[i]))
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		written, err := git("", attributes, "cat-file", "--filters", ":./"+f[i])
+		if err != nil && attributes == "" { // no such file at stage 0, in the middle of a merge
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if plain(string(b)) != plain(written) {
+			list = append(list, f[i])
+		}
+	}
+	return list, nil
+}
+
+var wideEncoding = regexp.MustCompile(`(?i)^UTF-?(?:8|16|32)(?:[LB]E)?(?:-BOM)?$`)
+
+// plain is s with $Id$ and the ends of its lines as in a commit, and none at its own end.
+func plain(s string) string {
+	s = strings.ReplaceAll(gitIdent.ReplaceAllLiteralString(s, "$Id$"), "\r\n", "\n")
+	return strings.TrimRight(s, "\r\n")
+}
+
+// gitIdent is what git itself writes for $Id$.
+var gitIdent = regexp.MustCompile(`\$Id: (?:[0-9a-f]{40}|[0-9a-f]{64}) \$`)
+
+// keptSettings are the settings that compareAfresh goes by, beside those of the person:
+// what the file system can do, and the programs that "git lfs install
+// --local" writes, which are known to compare honestly. A filter of the person's own, such
+// as git-crypt, may read the repository, so it is run with the real git folder.
+func keptSettings(dir, gitDir, lfs string) ([]setting, error) {
+	all, err := settings(dir)
+	if err != nil {
+		return nil, err
+	}
+	modes, links := keepsModesAndLinks(gitDir)
+	keep := []setting{
+		{key: "lfs.storage", value: lfs},
+		{key: "core.fileMode", value: strconv.FormatBool(modes)},
+		{key: "core.symlinks", value: strconv.FormatBool(links)},
+	}
+	// In a shell command git puts a file's name for %f, and % for %%.
+	real := "unset GIT_ATTR_SOURCE GIT_CONFIG_PARAMETERS; export GIT_DIR='" + strings.NewReplacer("'", `'\''`, "%", "%%").Replace(gitDir) + "'; "
+	for _, s := range all { // the last one of a key counts, here as in git
+		filter := strings.HasPrefix(s.key, "filter.") && (strings.HasSuffix(s.key, ".clean") || strings.HasSuffix(s.key, ".process"))
+		switch {
+		case slices.Contains([]string{"core.autocrlf", "core.eol"}, s.key) && !s.projects(), s.key == "core.ignorecase", s.key == "core.precomposeunicode":
+			keep = append(keep, s)
+		case s.key == "filter.lfs.clean" && s.value == "git-lfs clean -- %f", s.key == "filter.lfs.process" && s.value == "git-lfs filter-process":
+			keep = append(keep, s)
+		case filter && !s.projects() && s.value != "":
+			keep = append(keep, setting{key: s.key, value: real + s.value})
+		}
+	}
+	return keep, nil
+}
+
+// keepsModesAndLinks tries what "git init" tries: whether the file system keeps the
+// executable bit and symbolic links. The settings of that name can be changed later.
+func keepsModesAndLinks(gitDir string) (modes, links bool) {
+	tmp, err := os.MkdirTemp(gitDir, "probaci-try-")
+	if err != nil {
+		return runtime.GOOS != "windows", runtime.GOOS != "windows"
+	}
+	defer os.RemoveAll(tmp)
+	file := filepath.Join(tmp, "file")
+	executable := func(mode os.FileMode) bool {
+		_ = os.Chmod(file, mode)
+		fi, err := os.Lstat(file)
+		return err == nil && fi.Mode()&0o100 != 0
+	}
+	if err := os.WriteFile(file, nil, 0o600); err == nil {
+		modes = executable(0o700) && !executable(0o600)
+	}
+	return modes, os.Symlink("file", filepath.Join(tmp, "link")) == nil
+}
+
+// A setting of git and where it is set: system, global, local, worktree or command.
+type setting struct{ scope, key, value string }
+
+// String is s as git's configuration files have it.
+func (s setting) String() string {
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace
+	section, key, _ := strings.Cut(s.key, ".")
+	if dot := strings.LastIndex(key, "."); dot >= 0 { // git allows no line break in the name
+		section, key = section+` "`+quote(key[:dot])+`"`, key[dot+1:]
+	}
+	return "[" + section + "]\n\t" + key + ` = "` + quote(s.value) + "\"\n"
+}
+
+// projects reports whether whoever edits the project can have set it.
+func (s setting) projects() bool { return s.scope != "system" && s.scope != "global" }
+
+// settings lists every setting git would use in dir, with included files read.
+func settings(dir string) ([]setting, error) {
+	out, err := Run(dir, "config", "--list", "--show-scope", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var list []setting
+	f := strings.Split(out, "\x00") // a scope, then a key with its value on the next line
+	for i := 0; i+1 < len(f); i += 2 {
+		key, value, _ := strings.Cut(f[i+1], "\n")
+		list = append(list, setting{f[i], key, value})
+	}
+	return list, nil
 }
 
 // nulList splits the output of a git command run with -z. Without -z git quotes
@@ -305,7 +719,7 @@ func nameStatus(dir, base string, opts ...string) (map[string]string, error) {
 // LastCommit describes the last commit touching path: who wrote it and who made
 // the commit, each as "name <email>". git lets a committer name any author.
 func LastCommit(dir, path string) (sha, author, committer string) {
-	out, err := Run(dir, "log", "-1", "--format=%H%x00%an <%ae>%x00%cn <%ce>", "--", path)
+	out, err := Run(dir, "--literal-pathspecs", "log", "-1", "--no-show-signature", "--format=%H%x00%an <%ae>%x00%cn <%ce>", "--", path)
 	if err != nil {
 		return "", "", ""
 	}
@@ -321,7 +735,7 @@ type Commit struct{ SHA, Message string }
 
 // Messages lists the commits since base, newest first, merges left out.
 func Messages(dir, base string) ([]Commit, error) {
-	out, err := Run(dir, "log", "--no-merges", "-z", "--format=%H%n%B", base+"..HEAD")
+	out, err := Run(dir, "log", "--no-show-signature", "--no-merges", "-z", "--format=%H%n%B", base+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
@@ -333,13 +747,37 @@ func Messages(dir, base string) ([]Commit, error) {
 	return list, nil
 }
 
-// VerifyCommit reports whether sha carries a valid signature.
+// VerifyCommit reports whether sha is signed with a key the person trusts. The project's
+// own configuration names no part of that: with any gpg setting there, no signature counts.
 func VerifyCommit(dir, sha string) bool {
-	_, err := Run(dir, "verify-commit", sha)
+	all, err := settings(dir)
+	if err != nil {
+		return false
+	}
+	args := []string{"verify-commit", sha}
+	trust := []string{"-c", "gpg.minTrustLevel=fully"}
+	for _, s := range all {
+		if strings.HasPrefix(s.key, "gpg.") {
+			if s.projects() {
+				return false
+			}
+			if s.key == "gpg.mintrustlevel" {
+				trust = nil // the person chose another
+			}
+		}
+	}
+	_, err = Run(dir, append(trust, args...)...)
 	return err == nil
 }
 
-// RemoteURL returns the push URL of origin.
+// PushURL is where a push to origin goes, which can be another repository than the
+// one it fetches from.
+func PushURL(dir string) string {
+	out, _ := Run(dir, "remote", "get-url", "--push", "origin")
+	return out
+}
+
+// RemoteURL returns the fetch URL of origin.
 func RemoteURL(dir string) string {
 	out, _ := Run(dir, "remote", "get-url", "origin")
 	return out

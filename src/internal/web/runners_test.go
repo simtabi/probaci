@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -147,7 +148,7 @@ func TestChangesNeedTheFlag(t *testing.T) {
 	both := newServer(t, true, project(t, conf))
 	both.opts.ManageRunners = true // the command line refuses this; the routes do too
 	both.handler = both.protect(both.routes())
-	changes := []string{"/runners/new-pool", "/runners/pools/fast/pause", "/runners/pools/fast/resume", "/runners/pools/fast/scale"}
+	changes := []string{"/runners/new-pool", "/runners/pools/fast/pause", "/runners/pools/fast/resume", "/runners/pools/fast/scale", "/runners/" + aRunner + "/drain", "/runners/" + aRunner + "/remove"}
 	for what, s := range map[string]*Server{"without the flag": newServer(t, false, project(t, conf)), "read-only": newServer(t, true, project(t, conf)), "both": both} {
 		b := signIn(t, s)
 		for _, path := range changes {
@@ -198,12 +199,14 @@ func TestPoolsAreChangedFromThePages(t *testing.T) {
 		t.Error("not paused, or resume is not offered")
 	}
 	post("/runners/pools/fast/resume", 303, nil)
-	post("/runners/pools/fast/scale", 303, url.Values{"min": {"1"}, "max": {"2"}})
+	post("/runners/pools/fast/scale", 303, url.Values{"min": {"1"}, "max": {"2"}, "was_min": {"0"}, "was_max": {"1"}})
 	if p := pools(t)[0]; p.Paused || p.Min != 1 || p.Max != 2 {
 		t.Errorf("%+v", p)
 	}
 	before := pools(t)
 	for _, form := range []url.Values{{"min": {"0"}, "max": {"3"}}, {"min": {"x"}, "max": {"1"}}, {"min": {"-1"}, "max": {"1"}}, {"max": {"1"}}} {
+		form.Set("was_min", "1")
+		form.Set("was_max", "2")
 		post("/runners/pools/fast/scale", 400, form)
 	}
 	post("/runners/pools/other/pause", 400, nil)
@@ -249,9 +252,12 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 		"/runners/new-pool":          {"backend", "cpus", "labels", "max", "memory", "min", "minutes", "name", "on"},
 		"/runners/pools/fast/pause":  nil,
 		"/runners/pools/fast/resume": nil,
-		"/runners/pools/fast/scale":  {"max", "min"},
+		"/runners/pools/fast/scale":  {"max", "min", "was_max", "was_min"},
+
+		"/runners/" + aRunner + "/drain":  nil,
+		"/runners/" + aRunner + "/remove": nil,
 	}
-	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
+	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container"}
 	tried := 0
 	for path, fields := range allowed {
 		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "command", "path", "reuse", "min", "max", "name", "on"} {
@@ -364,5 +370,45 @@ func TestConnectionsAskOnlyWhenTold(t *testing.T) {
 	}
 	if strings.Contains(quiet+asked, secret) {
 		t.Error("the token is on the page")
+	}
+}
+
+func TestOneRunnerIsEndedFromItsPage(t *testing.T) {
+	testutil.Isolate(t)
+	setup(t, oneConnection+onePool)
+	b := managing(t)
+	path := "/runners/" + aRunner
+	saw(t, running())
+	dir, err := fleet.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted := func() string {
+		raw, _ := os.ReadFile(filepath.Join(dir, "ask-"+aRunner))
+		return string(raw)
+	}
+	if body := b.get(path).Body.String(); !strings.Contains(body, path+"/drain") || !strings.Contains(body, path+"/remove") || !strings.Contains(body, "Its job is cut off") {
+		t.Error("the buttons are missing, or do not say what they do")
+	}
+	if w := b.post(path+"/drain", nil); w.Code != 303 || wanted() != "when idle" {
+		t.Errorf("%d %q", w.Code, wanted())
+	}
+	if w := b.post(path+"/remove", nil); w.Code != 303 || wanted() != "at once" {
+		t.Errorf("%d %q", w.Code, wanted())
+	}
+	if w := b.post("/runners/probaci-fast-0a1b2c3d-000000/remove", nil); w.Code != 400 {
+		t.Errorf("one that is not there: %d", w.Code)
+	}
+	idle := running()
+	idle.Runners[0].Stage = "idle"
+	saw(t, idle)
+	if body := b.get(path).Body.String(); !strings.Contains(body, path+"/drain") || strings.Contains(body, path+"/remove") {
+		t.Error("an idle runner needs one button")
+	}
+	ended := running()
+	ended.Ended = true
+	saw(t, ended)
+	if w := b.post(path+"/drain", nil); w.Code != 400 || !strings.Contains(w.Body.String(), "not running") {
+		t.Errorf("without a supervisor: %d", w.Code)
 	}
 }

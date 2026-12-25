@@ -126,7 +126,7 @@ func TestTheSettingsOfARunReachItAndAreSaid(t *testing.T) {
 // Only the reviewed file may let a run spend money.
 func TestAnotherConfigurationCannotAllowPaidCalls(t *testing.T) {
 	testutil.Isolate(t)
-	paid := strings.Replace(twoJobs, "jobs:", "ai: {mode: local, local_model: {backend: ollama, model: m}, eval: {enabled: true, run: 'true', max_usd: 5, max_requests: 9, timeout: 1m}}\njobs:", 1)
+	paid := strings.Replace(twoJobs, "jobs:", "ai: {mode: local, local_model: {backend: ollama, model: m}, eval: {enabled: true, run: 'true', max_usd: 5, max_requests: 9, timeout: 1m, price_per_mtok_in: 3, price_per_mtok_out: 15}}\njobs:", 1)
 	other := filepath.Join(t.TempDir(), "other.yml")
 	if err := os.WriteFile(other, []byte(paid), 0o600); err != nil {
 		t.Fatal(err)

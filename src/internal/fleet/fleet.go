@@ -16,13 +16,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/exitcode"
@@ -45,6 +47,21 @@ type Connection struct {
 // Place is the repository or organisation.
 func (c Connection) Place() string { return c.Repo + c.Org }
 
+// where is the place and its server, as a runner started for it remembers them.
+func (c Connection) where() string { return sameWhere(c.API + " " + c.Place()) }
+
+// sameWhere writes a server and a place in the one way they are compared in.
+func sameWhere(text string) string {
+	api, place, ok := strings.Cut(strings.ToLower(text), " ")
+	if !ok {
+		return api
+	}
+	if api = strings.TrimSuffix(api, "/"); api == "https://api.github.com" {
+		api = "" // the address that is used when none is set
+	}
+	return strings.TrimSpace(api + " " + place)
+}
+
 // Pool is a number of equal runners for one connection.
 type Pool struct {
 	Name    string   `yaml:"name" json:"name"`
@@ -60,6 +77,7 @@ type Pool struct {
 	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"`       // the one cloned for each job; "" is BaseVM
 	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
 	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
+	Changed string   `yaml:"changed,omitempty" json:"changed,omitempty"` // when it was edited; runners from before are replaced
 }
 
 // Setup is the file.
@@ -131,11 +149,8 @@ func Update(ctx context.Context, change func(*Setup) error) error {
 	if err != nil {
 		return err
 	}
-	if err := change(s); err != nil {
-		return exitcode.New(exitcode.Usage, "%v", err)
-	}
-	if err := s.check(); err != nil {
-		return exitcode.New(exitcode.Usage, "%v", err)
+	if err := s.apply(change); err != nil {
+		return err
 	}
 	raw, err := yaml.Marshal(s)
 	if err != nil {
@@ -144,6 +159,59 @@ func Update(ctx context.Context, change func(*Setup) error) error {
 	// The temporary file it renames is made with mode 0600.
 	return store.WriteFileAtomic(file, append([]byte("# Written by probaci runners. It says where tokens are, and holds none.\n"), raw...))
 }
+
+// Try makes a change as Update does, and keeps nothing.
+func Try(change func(*Setup) error) (*Setup, error) {
+	s, err := Load()
+	if err != nil {
+		return nil, err
+	}
+	return s, s.apply(change)
+}
+
+func (s *Setup) apply(change func(*Setup) error) error {
+	before := slices.Clone(s.Pools)
+	err := change(s)
+	if err == nil {
+		err = s.check()
+	}
+	for _, p := range s.Pools {
+		var was Pool // as it is, or none
+		if i := slices.IndexFunc(before, func(b Pool) bool { return b.Name == p.Name && b.Backend == p.Backend }); i >= 0 {
+			was = before[i]
+		}
+		if err == nil {
+			err = p.fits(memory(), was)
+		}
+	}
+	if err != nil {
+		return exitcode.New(exitcode.Usage, "%v", err)
+	}
+	return nil
+}
+
+// fits says why this computer cannot hold a pool, given its memory in gigabytes, or 0
+// where that is not known. A pool that already asked for as much goes on working, so
+// that it can still be paused or made smaller.
+func (p Pool) fits(gigabytes int, was Pool) error {
+	if all := p.memory(); gigabytes > 0 && all > gigabytes && all > was.memory() {
+		return fmt.Errorf("%s: %d runners with %s each do not fit in the %dg of this computer", p.Name, p.Max, p.Memory, gigabytes)
+	}
+	before, _ := time.ParseDuration(was.Timeout)
+	if d, _ := time.ParseDuration(p.Timeout); p.Backend == "vm" && d > longestVM && d > before {
+		return fmt.Errorf("%s: a job in a VM can take %s at most, not %s", p.Name, longestVM, p.Timeout)
+	}
+	return nil
+}
+
+// memory is what all its runners take together, in gigabytes.
+func (p Pool) memory() int {
+	each, _ := strconv.Atoi(strings.TrimSuffix(p.Memory, "g")) // checked before
+	return each * p.Max
+}
+
+// longestVM leaves a new clone an hour to wait for its job.
+const longestVM = 22 * time.Hour
 
 func (s *Setup) check() error {
 	seen := map[string]bool{}
@@ -217,6 +285,9 @@ func (p Pool) check() error {
 	if p.VM != "" && (p.Backend != "vm" || !vmRe.MatchString(p.VM)) {
 		return fmt.Errorf("%s: the VM to clone is for --backend vm, and its name has letters, digits, spaces, dots and dashes", p.Name)
 	}
+	if _, err := time.Parse(time.RFC3339, p.Changed); p.Changed != "" && err != nil {
+		return fmt.Errorf("%s: changed %q is not a time", p.Name, p.Changed)
+	}
 	if d, err := time.ParseDuration(p.Timeout); err != nil || d < time.Minute {
 		return fmt.Errorf("%s: %q is not a time like 30m or 3h, a minute at least", p.Name, p.Timeout)
 	}
@@ -242,6 +313,11 @@ func (s *Setup) Connection(name string) (Connection, bool) {
 
 // Connect adds a connection.
 func (s *Setup) Connect(c Connection) error {
+	for _, have := range s.Connections {
+		if have.where() == c.where() { // each would clear up after the other
+			return fmt.Errorf("%s is already the connection %s", c.Place(), have.Name)
+		}
+	}
 	s.Connections = append(s.Connections, c)
 	return s.check()
 }
@@ -262,9 +338,7 @@ func (s *Setup) Disconnect(name string) error {
 
 // AddPool adds a pool, with GitHub's own label for a runner that is not theirs.
 func (s *Setup) AddPool(p Pool) error {
-	if !slices.Contains(p.Labels, "self-hosted") {
-		p.Labels = append([]string{"self-hosted"}, p.Labels...)
-	}
+	p.Labels = withOwn(p.Labels)
 	if p.Memory == "" {
 		p.Memory = "8g"
 	}
@@ -273,6 +347,31 @@ func (s *Setup) AddPool(p Pool) error {
 	}
 	s.Pools = append(s.Pools, p)
 	return s.check()
+}
+
+func withOwn(labels []string) []string {
+	if slices.Contains(labels, "self-hosted") {
+		return labels
+	}
+	return append([]string{"self-hosted"}, labels...)
+}
+
+// EditPool changes what a pool is. Its idle runners are replaced, and running jobs go on.
+func (s *Setup) EditPool(name string, now time.Time, edit func(*Pool)) error {
+	return s.change(name, func(p *Pool) {
+		before := *p
+		edit(p)
+		p.Name, p.Labels = name, withOwn(p.Labels)
+		if !reflect.DeepEqual(before, *p) {
+			p.Changed = now.UTC().Format(time.RFC3339)
+		}
+	})
+}
+
+// changed is when the pool was edited; long ago if never.
+func (p Pool) changed() time.Time {
+	at, _ := time.Parse(time.RFC3339, p.Changed)
+	return at
 }
 
 // RemovePool removes a pool.

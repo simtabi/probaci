@@ -37,6 +37,7 @@ type poolRow struct {
 
 type runnersData struct {
 	Err         string
+	Unread      string // why what probaci runners up wrote down cannot be read
 	Connections int
 	Pools       []poolRow
 	Up          bool // probaci runners up is running
@@ -84,11 +85,15 @@ func row(setup *fleet.Setup, last fleet.Status, up bool, p fleet.Pool) poolRow {
 func (s *Server) seeRunners() (*fleet.Setup, runnersData) {
 	var d runnersData
 	setup, err := fleet.Load()
-	if err == nil {
-		d.Last, err = fleet.Last()
+	var unread error
+	if d.Last, unread = fleet.Last(); unread == nil {
+		d.Events, unread = fleet.Events(1000)
 	}
-	if err == nil {
-		d.Events, err = fleet.Events(1000)
+	if unread != nil {
+		d.Unread = report.Plain(unread.Error())
+		if err == nil {
+			err = unread
+		}
 	}
 	if err != nil {
 		d.Err = report.Plain(err.Error())
@@ -149,6 +154,9 @@ func (s *Server) runnersChanged(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-tick.C:
 		}
+		if !s.signedIn(r) {
+			return
+		}
 		if now := look(); now != before {
 			before, quiet = now, time.Now()
 			fmt.Fprint(w, "event: changed\ndata: {}\n\n")
@@ -165,6 +173,7 @@ type poolData struct {
 	Runners []fleet.Seen
 	Snippet string
 	Summary string
+	Err     string
 }
 
 func (s *Server) pool(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +183,7 @@ func (s *Server) pool(w http.ResponseWriter, r *http.Request) {
 		s.failLink(w, r, http.StatusNotFound, "No such pool", cmp.Or(d.Err, "There is no pool with this name."), "/runners", "Back to the runners")
 		return
 	}
-	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Snippet: fleet.Snippet(p)}
+	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Snippet: fleet.Snippet(p), Err: d.Err}
 	out.Row = out.poolRow
 	for _, one := range d.Last.Runners {
 		if one.Pool == p.Name {
@@ -191,12 +200,15 @@ type runnerData struct {
 	Events  []fleet.Event
 	Log     string
 	Cut     bool
+	Up      bool
 	Summary string
+	Err     string
 }
 
 func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 	d := runnerData{Name: r.PathValue("name")}
 	_, all := s.seeRunners()
+	d.Up, d.Err = all.Up, all.Unread
 	for _, e := range all.Events {
 		if e.Runner == d.Name {
 			d.Events = append(d.Events, e)
@@ -213,6 +225,10 @@ func (s *Server) oneRunner(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if d.Seen == nil && d.Events == nil && d.Log == "" {
+		if d.Err != "" {
+			s.failLink(w, r, http.StatusInternalServerError, "The state of the runners cannot be read", d.Err, "/runners", "Back to the runners")
+			return
+		}
 		s.failLink(w, r, http.StatusNotFound, "No such runner", "probaci knows no runner with this name.", "/runners", "Back to the runners")
 		return
 	}
@@ -240,7 +256,10 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
 	setup, d := s.seeRunners()
 	out := connectionsData{Err: d.Err}
 	for _, c := range setup.Connections {
-		one := connectionRow{Connection: c, Asked: r.URL.Query().Get("ask") == "1", Problem: report.Plain(d.Last.Unread[c.Name])}
+		one := connectionRow{Connection: c, Asked: r.URL.Query().Get("ask") == "1"}
+		if d.Up { // what an earlier "runners up" met may be repaired by now
+			one.Problem = report.Plain(d.Last.Unread[c.Name])
+		}
 		for _, p := range setup.Pools {
 			if p.On == c.Name {
 				one.Pools++
@@ -344,7 +363,7 @@ func (s *Server) resumePool(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) scalePool(w http.ResponseWriter, r *http.Request) {
-	form, ok := s.fields(w, r, "min", "max")
+	form, ok := s.fields(w, r, "min", "max", "was_min", "was_max")
 	if !ok {
 		return
 	}
@@ -357,9 +376,39 @@ func (s *Server) scalePool(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if p, ok := setup.Pool(name); ok && (form.Get("was_min") != strconv.Itoa(p.Min) || form.Get("was_max") != strconv.Itoa(p.Max)) {
+			return fmt.Errorf("the size of %s changed to %d to %d after this page was opened; open the pool again", name, p.Min, p.Max)
+		}
 		return setup.ScaleWithin(name, least, most)
 	})
 }
+
+// endRunner asks probaci runners up to end one of its runners.
+func (s *Server) endRunner(w http.ResponseWriter, r *http.Request, now bool) {
+	if _, ok := s.fields(w, r); !ok {
+		return
+	}
+	name := r.PathValue("name")
+	last, err := fleet.Last()
+	switch {
+	case err != nil:
+	case !last.Running():
+		err = errors.New("probaci runners up is not running; in a terminal, probaci runners clean removes what it left")
+	case !slices.ContainsFunc(last.Runners, func(one fleet.Seen) bool { return one.Name == name }):
+		err = errors.New("this runner has ended already, or is not one of probaci's")
+	default:
+		err = fleet.AskEnd(name, now)
+	}
+	if err != nil {
+		s.failLink(w, r, http.StatusBadRequest, "Nothing was changed", err.Error(), "/runners", "Back to the runners")
+		return
+	}
+	http.Redirect(w, r, "/runners/"+url.PathEscape(name), http.StatusSeeOther)
+}
+
+func (s *Server) drainRunner(w http.ResponseWriter, r *http.Request) { s.endRunner(w, r, false) }
+
+func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) { s.endRunner(w, r, true) }
 
 type newPoolData struct {
 	Err         string

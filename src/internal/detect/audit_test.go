@@ -19,8 +19,8 @@ func TestADependencyAuditIsThereOrItsAbsenceIsSaid(t *testing.T) {
 		"yarn 1":            {map[string]string{"package.json": "{}", "yarn.lock": yarn1}, "trivy fs", "yarn install --frozen-lockfile", ""},
 		"yarn 4":            {map[string]string{"package.json": "{}", "yarn.lock": yarn4}, "yarn npm audit", "yarn install --immutable", ""},
 		"yarn 1 by name":    {map[string]string{"package.json": `{"packageManager":"yarn@1.22.22"}`, "yarn.lock": ""}, "trivy fs", "yarn install --frozen-lockfile", ""},
-		"ruby":              {map[string]string{"Gemfile": "gem 'rake'\n", "Gemfile.lock": "GEM\n", "Rakefile": ""}, "trivy fs", "bundle install", ""},
-		"ruby with its own": {map[string]string{"Gemfile": "gem 'bundler-audit'\n", "Gemfile.lock": "GEM\n"}, "bundle exec bundle-audit", "bundle install", ""},
+		"ruby":              {map[string]string{"Gemfile": "gem 'rake'\n", "Gemfile.lock": "GEM\n", "Rakefile": ""}, "trivy fs", "BUNDLE_FROZEN=true bundle install", ""},
+		"ruby with its own": {map[string]string{"Gemfile": "gem 'bundler-audit'\n", "Gemfile.lock": "GEM\n"}, "bundle exec bundle-audit", "BUNDLE_FROZEN=true bundle install", ""},
 		"ruby without lock": {map[string]string{"Gemfile": "gem 'rake'\n"}, "", "bundle install", "no Gemfile.lock"},
 		"rust without lock": {map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n"}, "", "cargo fetch", "no Cargo.lock"},
 	} {
