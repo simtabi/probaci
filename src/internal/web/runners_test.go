@@ -363,6 +363,27 @@ func TestAChangeOfTheRunnersReachesTheBrowser(t *testing.T) {
 	}
 }
 
+func TestAPoolOnGiteaOrForgejoIsDrawn(t *testing.T) {
+	for platform, site := range map[string]string{"gitea": "Gitea", "forgejo": "Forgejo"} {
+		testutil.Isolate(t)
+		t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))
+		on := strings.NewReplacer("platform: github", "platform: "+platform, "token:", "api: 'https://127.0.0.1:1/api/v1', token:").Replace(oneConnection)
+		setup(t, on+strings.NewReplacer("backend: container", "backend: vm", "self-hosted, ", "").Replace(onePool))
+		saw(t, running())
+		b := managing(t)
+		for path, want := range map[string]string{
+			"/runners/pools/fast":        "acme/widgets at " + site,
+			"/runners/connections":       site + ": acme/widgets",
+			"/runners/connections?ask=1": site + " cannot be reached",
+			"/runners/new-pool":          "acme/widgets (" + site + ")",
+		} {
+			if !strings.Contains(b.get(path).Body.String(), want) {
+				t.Errorf("%s: %q is missing", path, want)
+			}
+		}
+	}
+}
+
 func TestAPoolOnGitLabIsDrawnAndMade(t *testing.T) {
 	testutil.Isolate(t)
 	t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))

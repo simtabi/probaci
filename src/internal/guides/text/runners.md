@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can run your GitHub Actions and GitLab jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
+probaci can run your GitHub Actions, GitLab, Gitea and Forgejo jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ## Connect a repository
 
@@ -43,9 +43,26 @@ All commands below work for GitLab too, with these differences:
 
 GitLab gives jobs without tags to its own runners too, so name a tag when a job has to run here. Turn off *Instance runners* in the project's CI/CD settings when none may run elsewhere.
 
+### Connect Gitea or Forgejo
+
+```bash
+probaci runners connect gitea acme/widgets --api-url https://git.example.com/api/v1 --token-from keychain:acme-runners
+probaci runners connect forgejo acme --org --api-url https://codeberg.org/api/v1 --token-from keychain:forge-runners
+```
+
+`--api-url` is always needed, because there is no one server. `--token-from` takes any value of the first table except `gh`. The token needs the scope `write:repository`, or `write:organization` with `--org`, and has to be of someone who may administer the place. Actions have to be on for the repository.
+
+Everything works as for GitHub, with these differences:
+
+- **Jobs run in a VM only**, in the clone itself. In one with Ubuntu, which has Docker, a `container:` line works too. Neither runner starts `services:` for a job without one; start those with `docker run` in a step.
+- **Labels are your own**, and a pool needs at least one. `ubuntu-latest` can be one of them; then jobs that ask for it come here. Forgejo tells `Linux` from `linux`, Gitea does not.
+- **An organisation has to be private itself.** Its members then are the only ones who see its repositories.
+- **For Forgejo use a pool with Ubuntu**: it has a runner for Linux only. Actions written in JavaScript run with the Node.js of the image, or with the one that comes with GitHub's runner, which `image build --only forgejo` leaves out.
+- **`uses: actions/checkout@v7`** means what the server's settings say, which is not always GitHub. The job that `probaci runners snippet` prints has the whole address.
+
 ## Public repositories are refused
 
-Only a private repository, project or group is accepted; GitLab's `internal` counts as public. Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
+Only a private repository, project, group or organisation is accepted; GitLab's `internal` counts as public, and so does an organisation with `limited` visibility at Gitea or Forgejo. Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
 
 ## Pools
 
@@ -125,7 +142,7 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 
 ### How often GitHub is asked
 
-This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below.
+This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below. Gitea and Forgejo are asked every 30 seconds: one or two requests list the waiting jobs of a whole organisation, and neither limits them.
 
 GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended (more for a run of over 100 jobs), so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
 
@@ -164,7 +181,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to the runners of GitHub and GitLab so far. The others are in the image, ready for when it can use them too.
+> probaci can hand jobs to the runners of GitHub, GitLab, Gitea and Forgejo so far. The others are in the image, ready for when it can use them too.
 
 | To | Command |
 |---|---|
@@ -189,7 +206,7 @@ Each download is checked against the checksum its makers published, and each run
 
 The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach, and the containers of other runners too. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
 
-Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Ubuntu. In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Ubuntu. (For `services:` at Gitea and Forgejo see [above](#connect-gitea-or-forgejo).) In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 
@@ -197,7 +214,7 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 
 ## In the browser
 
-[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub or GitLab, except when you press *Ask now* on the connections.
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask the servers, except when you press *Ask now* on the connections.
 
 The pages change nothing unless you allow it:
 
@@ -220,7 +237,9 @@ For each job that can reach a runner of your own, it reports:
 - **no `timeout-minutes`**, which is a warning;
 - **a call to a workflow in another repository**, which is a warning, because probaci cannot read that file here.
 
-A job counts as one of these unless the file names only runners of GitHub's: labels that begin with `ubuntu-`, `windows-` or `macos-`. So a runner chosen by a variable counts, and so does a larger GitHub runner with a name of its own. A workflow that others call is taken for one that a pull request starts.
+It reads `.github/workflows`, `.gitea/workflows` and `.forgejo/workflows`.
+
+A job counts as one of these unless the file names only runners of GitHub's: labels that begin with `ubuntu-`, `windows-` or `macos-`. In the folders of Gitea and Forgejo every job counts. So a runner chosen by a variable counts, and so does a larger GitHub runner with a name of its own. A workflow that others call is taken for one that a pull request starts.
 
 probaci knows the usual forms of the condition and reports any other, even one that is right.
 

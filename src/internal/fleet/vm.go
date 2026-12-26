@@ -72,6 +72,41 @@ $null = $p.Handle # else its exit code is lost
 while (-not $p.HasExited -and -not (Test-Path (Join-Path $d '.runner_system_id'))) { Start-Sleep -Milliseconds 20 }
 Remove-Item -Force $c; $p.WaitForExit(); exit $p.ExitCode`
 
+// inCloneGitea does the same for Gitea's runner, which reads what it keeps of a registration.
+// Without the timeout, which the pool's own replaces, it would end a job after 3 hours.
+const inCloneGitea = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/gitea/gitea
+t="$(cat "$j")"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no Gitea runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/runner" || exit 78
+printf 'runner:\n  file: "%s/runner"\n  timeout: 24h\n' "$d" >"$d/config.yaml"
+{ printf '%s\n' "$t" >"$d/runner"; rm -f "$d/runner"; } >/dev/null 2>&1 &
+unset t; SHLVL=1; export SHLVL; cd "$HOME" && exec "$r" daemon --config "$d/config.yaml"`
+
+// inWindowsGitea has a file for it. The runner makes the .lock beside it once it has read it.
+const inWindowsGitea = `$ErrorActionPreference = 'Stop'; $j = Join-Path $HOME 'probaci-jit'; $r = 'C:\probaci\runners\gitea\gitea.exe'
+$t = (Get-Content -Raw $j).TrimEnd(); Remove-Item -Force $j
+if (-not (Test-Path $r)) { [Console]::Error.WriteLine('the VM has no Gitea runner in it; run: probaci runners image build, or vm prepare for a VM of yours'); exit 78 }
+$d = Join-Path $HOME ('probaci-' + [guid]::NewGuid().ToString('n')); New-Item -ItemType Directory $d | Out-Null; $f = Join-Path $d 'runner'; $c = Join-Path $d 'config.yaml'
+Set-Content -Encoding ascii $f $t; $t = $null; Set-Location $HOME
+Set-Content -Encoding ascii $c ('runner:', ("  file: '" + $f + "'"), '  timeout: 24h')
+$p = Start-Process $r -NoNewWindow -PassThru -ArgumentList ('daemon --config "' + $c + '"')
+$null = $p.Handle # else its exit code is lost
+while (-not $p.HasExited -and -not (Test-Path ($f + '.lock'))) { Start-Sleep -Milliseconds 20 }
+Remove-Item -Force -ErrorAction SilentlyContinue $f; $p.WaitForExit(); exit $p.ExitCode`
+
+// inCloneForgejo does the same for Forgejo's runner, which reads a settings file. It has no
+// Node.js of its own for the actions that need it, so it gets that of GitHub's runner where
+// the image has no other.
+const inCloneForgejo = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/forgejo/forgejo
+t="$(cat "$j")"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no Forgejo runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH" ;; esac
+for n in /opt/probaci/runners/github/externals/node*/bin; do command -v node >/dev/null 2>&1 || PATH="$PATH:$n"; done; export PATH
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/config.yaml" || exit 78
+{ printf '%s\n' "$t" >"$d/config.yaml"; rm -f "$d/config.yaml"; } >/dev/null 2>&1 &
+unset t; SHLVL=1; export SHLVL; cd "$HOME" && exec "$r" --config "$d/config.yaml" one-job --wait`
+
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
 const around = `echo $$ >&3; exit=$1 jit=$2; shift 2
 "$@"
@@ -100,8 +135,13 @@ func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
 // the network of its VMs, out of the clone.
 func VMArgs(p Pool, platform, guest, name, jit string) []string {
 	unix, windows := inClone, inWindows
-	if platform == "gitlab" {
+	switch platform {
+	case "gitlab":
 		unix, windows = inCloneGitLab, inWindowsGitLab
+	case "gitea":
+		unix, windows = inCloneGitea, inWindowsGitea
+	case "forgejo":
+		unix, windows = inCloneForgejo, "" // there is none for Windows, so no image has it
 	}
 	start := []string{"/bin/sh", "-c", unix}
 	if guest == "windows" {

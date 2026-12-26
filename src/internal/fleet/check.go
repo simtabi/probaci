@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -67,8 +68,8 @@ var ErrNoWorkflows = errors.New("no workflows")
 // time limit.
 func CheckWorkflows(root string, pools []Pool) (*Report, error) {
 	out := &Report{Findings: []Finding{}}
-	for _, pattern := range []string{"*.yml", "*.yaml"} {
-		files, _ := filepath.Glob(filepath.Join(root, ".github", "workflows", pattern))
+	for _, pattern := range []string{".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitea/workflows/*.yml", ".gitea/workflows/*.yaml", ".forgejo/workflows/*.yml", ".forgejo/workflows/*.yaml"} {
+		files, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
 		for _, file := range files {
 			raw, err := os.ReadFile(file)
 			if err != nil {
@@ -79,14 +80,14 @@ func CheckWorkflows(root string, pools []Pool) (*Report, error) {
 				return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
 			}
 			out.Files++
-			name := filepath.ToSlash(filepath.Join(".github", "workflows", filepath.Base(file)))
+			name := path.Join(path.Dir(pattern), filepath.Base(file))
 			if err := out.read(name, w, pools); err != nil {
 				return nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
 			}
 		}
 	}
 	if out.Files == 0 {
-		return nil, exitcode.New(exitcode.Usage, "%s has %w in .github/workflows", root, ErrNoWorkflows)
+		return nil, exitcode.New(exitcode.Usage, "%s has %w in .github/workflows, .gitea/workflows or .forgejo/workflows", root, ErrNoWorkflows)
 	}
 	return out, nil
 }
@@ -109,7 +110,8 @@ func (r *Report) read(file string, w workflow, pools []Pool) error {
 				Text: "it calls " + report.Plain(j.Uses) + ", which is not in this project; check there that it does not use a runner of your own"})
 		}
 		labels, own := ownRunner(j)
-		if !own {
+		atGitHub := strings.HasPrefix(file, ".github/")
+		if !own && atGitHub { // Gitea and Forgejo have no runners but one's own
 			continue
 		}
 		r.Jobs++
@@ -123,7 +125,11 @@ func (r *Report) read(file string, w workflow, pools []Pool) error {
 			add("labels", true, "no pool has all of its labels ("+strings.Join(labels, ", ")+"), so it would wait")
 		}
 		if j.Timeout == nil {
-			add("timeout", false, "it has no timeout-minutes, so it can hold a runner for 6 hours")
+			text := "it has no timeout-minutes, so it can hold a runner for 6 hours"
+			if !atGitHub {
+				text = "it has no timeout-minutes, so it can hold a runner for as long as the pool allows"
+			}
+			add("timeout", false, text)
 		}
 	}
 	return nil
@@ -300,14 +306,18 @@ func Snippet(p Pool, c Connection) string {
     - make test
 `, tags, int(limit.Minutes()), GitLabFork)
 	}
+	checkout := "actions/checkout@v7"
+	if c.Platform != "github" {
+		checkout = "https://github.com/" + checkout // else the server says where that is
+	}
 	return fmt.Sprintf(`jobs:
   test:
     if: %s
     runs-on: [%s]
     timeout-minutes: %d
     steps:
-      - uses: actions/checkout@v7
+      - uses: %s
         with:
           persist-credentials: false
-`, Guard, strings.Join(p.Labels, ", "), int(limit.Minutes()))
+`, Guard, strings.Join(p.Labels, ", "), int(limit.Minutes()), checkout)
 }

@@ -69,6 +69,41 @@ func TestRunnersFromTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestGiteaAndForgejoFromTheCommandLine(t *testing.T) {
+	for platform, site := range map[string]string{"gitea": "Gitea", "forgejo": "Forgejo"} {
+		testutil.Isolate(t)
+		dir, secret := t.TempDir(), testutil.Hex(t, 20)
+		file := filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "runners.yml")
+		t.Setenv("PBC_TEST_RUNNERS", secret)
+		connect := []string{"runners", "connect", platform, "acme", "--org", "--json", "--token-from", "env:PBC_TEST_RUNNERS"}
+		if out, code := pbc(t, dir, connect...); code != 2 || !strings.Contains(out, "api-url") {
+			t.Errorf("without its address: %d %s", code, out)
+		}
+		if out, code := pbc(t, dir, append(connect, "--api-url", "https://127.0.0.1:1/api/v1")...); code != 4 || !strings.Contains(out, site+" cannot be reached") || strings.Contains(out, secret) {
+			t.Errorf("%d %s", code, out)
+		}
+		if _, err := os.Stat(file); err == nil {
+			t.Error("a connection that failed was kept")
+		}
+		testutil.Write(t, filepath.Dir(file), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: " + platform + ", org: acme, api: 'https://127.0.0.1:1/api/v1', token: 'env:PBC_TEST_RUNNERS'}\n"})
+		add := []string{"runners", "pool", "add", "fast", "--on", "widgets", "--cpus", "1", "--memory", "1g", "--json", "--backend"}
+		for want, more := range map[string][]string{"in VMs only": {"container", "--labels", "linux"}, "asks for a label": {"vm"}} {
+			if out, code := pbc(t, dir, append(add, more...)...); code != 2 || !strings.Contains(out, want) {
+				t.Errorf("%v: %d %s", more, code, out)
+			}
+		}
+		if out, code := pbc(t, dir, append(add, "vm", "--labels", "linux")...); code != 0 {
+			t.Fatalf("%d %s", code, out)
+		}
+		if out, code := pbc(t, dir, "runners", "snippet", "fast"); code != 0 || !strings.Contains(out, "runs-on: [linux]") {
+			t.Errorf("%d %s", code, out)
+		}
+		if out, _ := pbc(t, dir, "runners", "doctor"); !strings.Contains(out, site+" cannot be reached") || strings.Contains(out, "runner version") {
+			t.Errorf("doctor: %s", out)
+		}
+	}
+}
+
 func TestGitLabFromTheCommandLine(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()

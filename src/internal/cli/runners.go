@@ -40,7 +40,7 @@ func connectionName(place string) string {
 
 func runnersConnect(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets\n  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners"}
-	c.AddCommand(connectGitHub(g), connectGitLab(g))
+	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"))
 	return c
 }
 
@@ -88,6 +88,32 @@ Only where it is gets kept, never the token.`,
 	c.Flags().BoolVar(&group, "group", false, "it is a group, not a project")
 	c.Flags().BoolVar(&dry, "dry-run", false, "ask GitLab, but keep nothing")
 	_ = c.MarkFlagRequired("token-from")
+	return c
+}
+
+// connectForge is the command for Gitea and the one for Forgejo.
+func connectForge(g *globals, platform, site string) *cobra.Command {
+	conn := fleet.Connection{Platform: platform}
+	var org, dry bool
+	c := &cobra.Command{
+		Use: platform + " <OWNER/NAME>", Short: "Add a private " + site + " repository, or an organisation with --org",
+		Long: platform + ` adds a private repository, or a private organisation with all its repositories, after
+asking the server whether the token may manage its runners. A place that is not private
+is refused, because people you did not invite could run code on this computer.
+
+The token needs the scope write:repository, or write:organization with --org, and has to
+be of someone who may administer the place. Only where it is gets kept, never the token.`,
+		Example: "  probaci runners connect " + platform + " acme/widgets --api-url https://git.example.com/api/v1 --token-from keychain:acme-runners\n  probaci runners connect " + platform + " acme --org --api-url https://git.example.com/api/v1 --token-from env:FORGE_TOKEN",
+		Args:    cobra.ExactArgs(1),
+		RunE:    func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], org, dry) },
+	}
+	c.Flags().StringVar(&conn.Token, "token-from", "", "where the token is: env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
+	c.Flags().StringVar(&conn.API, "api-url", "", "API address of the server (https://HOST/api/v1)")
+	c.Flags().BoolVar(&org, "org", false, "it is an organisation, not a repository")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask "+site+", but keep nothing")
+	_ = c.MarkFlagRequired("token-from")
+	_ = c.MarkFlagRequired("api-url")
 	return c
 }
 
@@ -168,7 +194,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab GROUP/PROJECT, adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab, gitea or forgejo, adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {
@@ -287,8 +313,9 @@ func poolAdd(g *globals) *cobra.Command {
 		Use: "add <name>", Short: "Describe a pool: where jobs run, how many at once, and their limits",
 		Long: `add describes a pool of equal runners. Each job gets a new VM or container; a VM keeps a
 job further from this computer than a container does. Without --backend it is a VM
-where vmpal is installed, else a container. Jobs of GitLab run in VMs only; a pool without
-labels takes its jobs without tags.`,
+where vmpal is installed, else a container. Jobs of GitLab, Gitea and Forgejo
+run in VMs only. A pool without labels takes the jobs without tags at GitLab; at Gitea
+and Forgejo a pool needs a label.`,
 		Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
@@ -476,9 +503,9 @@ func runnersList(g *globals) *cobra.Command {
 
 func runnersCheck(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use: "check [path]", Short: "Check GitHub workflows for jobs a fork could send to your own runners",
-		Long: `check reads .github/workflows and reports, for each job that can reach a runner of your
-own: no condition that keeps a fork's pull request away, labels no pool of yours has,
+		Use: "check [path]", Short: "Check workflows for jobs a fork could send to your own runners",
+		Long: `check reads .github/workflows, .gitea/workflows and .forgejo/workflows and reports, for
+each job that can reach a runner of your own: no condition that keeps a fork's pull request away, labels no pool of yours has,
 no time limit, and calls to workflows elsewhere. It knows the usual forms of the condition and reports any other.
 The first two make it exit 1.`,
 		Example: "  probaci runners check\n  probaci runners check ../widgets --json",
@@ -488,7 +515,7 @@ The first two make it exit 1.`,
 			if err != nil {
 				return err
 			}
-			rep, err := fleet.CheckWorkflows(pathArg(args), s.PoolsOn("github"))
+			rep, err := fleet.CheckWorkflows(pathArg(args), s.PoolsOn("github", "gitea", "forgejo"))
 			if err != nil {
 				return err
 			}
@@ -518,7 +545,7 @@ The first two make it exit 1.`,
 
 func runnersSnippet(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use: "snippet <pool>", Short: "Print a job for GitHub or GitLab that uses a pool and keeps forks away",
+		Use: "snippet <pool>", Short: "Print a job that uses a pool and keeps forks away",
 		Example: "  probaci runners snippet fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {

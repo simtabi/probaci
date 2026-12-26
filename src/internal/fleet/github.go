@@ -28,7 +28,7 @@ type Runner struct {
 	Busy   bool     `json:"busy"`
 	Labels []string `json:"labels"`
 	Ours   bool     `json:"ours"`             // probaci registered it
-	Paused bool     `json:"paused,omitempty"` // GitLab gives it no job
+	Paused bool     `json:"paused,omitempty"` // GitLab or Gitea gives it no job
 }
 
 // GitHub asks GitHub about runners.
@@ -309,10 +309,10 @@ func Pace(asked, limit, connections int) time.Duration {
 }
 
 // serves reports whether a runner with the labels has gets a job that asks for wants. In
-// GitLab, whose tags are told apart by case, one without any gets the jobs without.
+// GitLab one without any gets the jobs without. GitLab and Forgejo tell labels apart by case.
 func (c Connection) serves(has, wants []string) bool {
 	same := strings.EqualFold
-	if c.Platform == "gitlab" {
+	if c.Platform == "gitlab" || c.Platform == "forgejo" {
 		same = func(a, b string) bool { return a == b }
 	}
 	for _, w := range wants {

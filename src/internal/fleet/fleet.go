@@ -40,7 +40,7 @@ type Connection struct {
 	Platform string `yaml:"platform" json:"platform"`
 	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"` // OWNER/NAME, or GitLab's GROUP/PROJECT
 	Org      string `yaml:"org,omitempty" json:"org,omitempty"`   // or GitLab's group
-	API      string `yaml:"api,omitempty" json:"api,omitempty"`   // of a server of one's own
+	API      string `yaml:"api,omitempty" json:"api,omitempty"`   // of a server of one's own; Gitea and Forgejo always have it
 	Token    string `yaml:"token" json:"token_from"`              // where the token is, never the token
 }
 
@@ -296,8 +296,10 @@ func (c Connection) check() error {
 		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", c.Name)
 	case c.Platform == "gitlab":
 		return c.checkGitLab()
+	case c.Platform == "gitea" || c.Platform == "forgejo":
+		return c.checkForge()
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github and gitlab are", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea and forgejo are", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
@@ -333,11 +335,31 @@ func (c Connection) checkGitLab() error {
 	return nil
 }
 
+func (c Connection) checkForge() error {
+	switch {
+	case (c.Repo == "") == (c.Org == ""):
+		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
+	case c.Repo != "" && (!groupRe.MatchString(c.Repo) || strings.Count(c.Repo, "/") != 1):
+		return fmt.Errorf("%q is not a repository (OWNER/NAME)", c.Repo)
+	case c.Org != "" && (!groupRe.MatchString(c.Org) || strings.Contains(c.Org, "/")):
+		return fmt.Errorf("%q is not the name of an organisation", c.Org)
+	case !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		return fmt.Errorf("%s: that does not say where the token is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	}
+	if u, err := url.Parse(strings.TrimRight(c.API, "/")); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || !strings.HasSuffix(u.Path, "/api/v1") {
+		return fmt.Errorf("%s: the API address of the server must be like https://HOST/api/v1", c.Name)
+	}
+	return nil
+}
+
 // suits says why a pool cannot serve the place it is on.
 func (p Pool) suits(c Connection) error {
-	if c.Platform == "gitlab" {
+	if c.Platform != "github" {
 		if p.Backend != "vm" {
-			return fmt.Errorf("%s: jobs of GitLab run in VMs only; use --backend vm", p.Name)
+			return fmt.Errorf("%s: jobs of %s run in VMs only; use --backend vm", p.Name, c.Site())
+		}
+		if c.Platform != "gitlab" && len(p.Labels) == 0 {
+			return fmt.Errorf("%s: a job of %s always asks for a label, so the pool needs one; use --labels", p.Name, c.Site())
 		}
 		return nil
 	}
@@ -432,7 +454,7 @@ func (s *Setup) AddPool(p Pool) error {
 }
 
 func (s *Setup) withOwn(p Pool) []string {
-	if c, _ := s.Connection(p.On); c.Platform == "gitlab" || slices.Contains(p.Labels, "self-hosted") {
+	if c, _ := s.Connection(p.On); c.Platform != "github" || slices.Contains(p.Labels, "self-hosted") {
 		return p.Labels
 	}
 	return append([]string{"self-hosted"}, p.Labels...)
