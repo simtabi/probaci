@@ -95,7 +95,7 @@ func TestTheLinuxScriptKnowsBothPackageManagers(t *testing.T) {
 		}
 	}
 	from := map[string]string{}
-	for _, name := range []string{"ubuntu", "fedora", "centos"} {
+	for _, name := range []string{"ubuntu", "centos"} {
 		for processor, id := range system(name).From {
 			if other := from[id]; other != "" {
 				t.Errorf("%s for %s is installed from %s, as %s is", name, processor, id, other)

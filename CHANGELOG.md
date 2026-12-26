@@ -6,10 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Images of Fedora and CentOS Stream, and runners from Go
+### Images of CentOS Stream, and runners from Go
 
-- **`probaci runners image build --system fedora`** and **`--system centos`** make images of those systems with the same runners
-  and tools as Ubuntu's, and Docker from its makers. `runners vm prepare` takes a VM of yours with one of them.
+- **`probaci runners image build --system centos`** makes an image of CentOS Stream with the same runners and tools as Ubuntu's,
+  and Docker from its makers. `runners vm prepare` takes a VM of yours with CentOS Stream or Fedora.
 - **`ServeRunners`** and **`Pools`** in the Go package `pkg/probaci` serve your pools from a program of your own.
 
 ### Your own runners stay up by themselves

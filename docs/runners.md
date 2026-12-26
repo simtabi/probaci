@@ -202,9 +202,9 @@ probaci runners image build
 probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos`, and `--system fedora` and `centos` (CentOS Stream) do the same for those. Into each go:
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos`, and `--system centos` makes `probaci-base-centos` with CentOS Stream. Into each go:
 
-| What | Ubuntu, Fedora, CentOS Stream | Windows | macOS |
+| What | Ubuntu, CentOS Stream | Windows | macOS |
 |---|---|---|---|
 | for | arm64, x64 | arm64, x64 | arm64 |
 | runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker | the same without Forgejo, and without Woodpecker on arm64 | the same without Forgejo |
@@ -229,10 +229,10 @@ Each download is checked against the checksum its makers published, and each run
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
 - **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
-- **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 21 and 27 GB for Fedora, which gets its desktop too, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
+- **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. One with Debian should work, but was not tried. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may have Fedora too, for which there is no `image build` yet. One with Debian should work, but was not tried. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
 - **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.

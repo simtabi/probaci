@@ -75,7 +75,7 @@ system is downloaded. When something fails, or on Ctrl-C, the VM is deleted agai
 An image for x64 also runs on a Mac with Apple silicon, where its processor is emulated,
 so its jobs are slower. macOS is for arm64 only, and a Mac runs two such VMs at once.
 Docker is in Linux images only. Windows needs a licence of yours.`,
-		Example: "  probaci runners image build\n  probaci runners image build ubuntu-x64 --processor x64\n  probaci runners image build --system windows\n  probaci runners image build --system fedora\n  probaci runners image build small --only github --dry-run",
+		Example: "  probaci runners image build\n  probaci runners image build ubuntu-x64 --processor x64\n  probaci runners image build --system windows\n  probaci runners image build --system centos\n  probaci runners image build small --only github --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
 			name := fleet.BaseVM
@@ -119,7 +119,7 @@ Docker is in Linux images only. Windows needs a licence of yours.`,
 			return printer(g).Emit(map[string]any{"image": made, "dry_run": false}, func(w io.Writer) { imageReady(w, made) })
 		},
 	}
-	c.Flags().StringVar(&system, "system", "ubuntu", "the system in it: ubuntu, fedora, centos, windows or macos")
+	c.Flags().StringVar(&system, "system", "ubuntu", "the system in it: ubuntu, centos, windows or macos")
 	c.Flags().StringVar(&processor, "processor", "arm64", "arm64 or x64")
 	choice = choiceFlags(c)
 	dryRun(c, &dry)

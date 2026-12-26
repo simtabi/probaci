@@ -39,7 +39,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `schema <config\|agent-report\|run-record>` | print a published JSON Schema |
 | `runners connect\|connections\|disconnect` | the places [your own runners](../runners.md) serve: `connect github <OWNER/NAME>` with `--org`, `connect gitlab <GROUP/PROJECT>` with `--group`, `connect gitea\|forgejo <OWNER/NAME>` with `--org`, `connect woodpecker <OWNER/NAME>` with `--org` and `--agent-address`; `--token-from`, `--name`, `--api-url`, `--dry-run` |
 | `runners pool add\|edit\|remove`, `runners pools` | groups of equal runners; `--on`, `--backend`, `--labels`, `--min`, `--max`, `--cpus`, `--memory`, `--timeout`, `--image`, `--vm`, `--i-understand`, `--dry-run` |
-| `runners image build [name]` | make a VM image with every runner and the tools jobs call in it, for pools with `--backend vm`; `--system ubuntu\|fedora\|centos\|windows\|macos`, `--processor`, `--only`, `--languages`, `--dry-run` |
+| `runners image build [name]` | make a VM image with every runner and the tools jobs call in it, for pools with `--backend vm`; `--system ubuntu\|centos\|windows\|macos`, `--processor`, `--only`, `--languages`, `--dry-run` |
 | `runners image list`, `runners image show <name>` | the images, what is in them, and the pools that use them |
 | `runners image check [name]` | whether they are there, shut down and up to date; exit 1 when not |
 | `runners image refresh <name>`, `runners image remove <name>` | make one anew in its place; move one to the Trash (`--yes`) |
