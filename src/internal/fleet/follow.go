@@ -212,6 +212,40 @@ var (
 	gitLabResultRe = regexp.MustCompile(`(?m)^(?:WARNING: |ERROR: )?Job (succeeded|failed)\b`)
 )
 
+// woodpeckerJob reads a line of the log of Woodpecker's agent. What a step prints goes to
+// the server only. A step that fails is no error of the workflow there, so its own line counts.
+func woodpeckerJob(log string) (job, result string) {
+	failed := false
+	for line := range strings.Lines(log) {
+		var l struct {
+			Message  string `json:"message"`
+			Repo     string `json:"repo"`
+			Pipeline string `json:"pipeline"`
+			Error    string `json:"error"`
+			Canceled bool   `json:"canceled"`
+			ExitCode int    `json:"exit_code"`
+			Exited   bool   `json:"exited"`
+		}
+		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &l) != nil {
+			continue
+		}
+		switch l.Message {
+		case "received execution":
+			job = l.Repo + " #" + l.Pipeline
+		case "update step status":
+			failed = failed || l.Exited && (l.ExitCode != 0 || l.Error != "")
+		case "workflow finished":
+			switch result = "Succeeded"; {
+			case l.Canceled:
+				result = "Canceled"
+			case failed || l.Error != "":
+				result = "Failed"
+			}
+		}
+	}
+	return job, result
+}
+
 // JobIn finds in the log of a runner which job it had and how that ended.
 func JobIn(log string) (job, result string) {
 	if m := jobRe.FindStringSubmatch(log); m != nil {
@@ -230,6 +264,9 @@ func JobIn(log string) (job, result string) {
 		if job = m[1]; job[0] == '"' {
 			job, _ = strconv.Unquote(job)
 		}
+	}
+	if job == "" {
+		return woodpeckerJob(log)
 	}
 	return job, result
 }

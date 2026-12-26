@@ -38,10 +38,11 @@ import (
 type Connection struct {
 	Name     string `yaml:"name" json:"name"`
 	Platform string `yaml:"platform" json:"platform"`
-	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"` // OWNER/NAME, or GitLab's GROUP/PROJECT
-	Org      string `yaml:"org,omitempty" json:"org,omitempty"`   // or GitLab's group
-	API      string `yaml:"api,omitempty" json:"api,omitempty"`   // of a server of one's own; Gitea and Forgejo always have it
-	Token    string `yaml:"token" json:"token_from"`              // where the token is, never the token
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`   // OWNER/NAME, or GitLab's GROUP/PROJECT
+	Org      string `yaml:"org,omitempty" json:"org,omitempty"`     // or GitLab's group
+	API      string `yaml:"api,omitempty" json:"api,omitempty"`     // of a server of one's own; only GitHub and GitLab have another
+	Agent    string `yaml:"agent,omitempty" json:"agent,omitempty"` // HOST:PORT where Woodpecker's agents ask for work
+	Token    string `yaml:"token" json:"token_from"`                // where the token is, never the token
 }
 
 // Place is the repository or organisation, or the project or group.
@@ -96,7 +97,8 @@ var (
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 	groupRe  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
-	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}(=[A-Za-z0-9._/-]{1,64})?$`)
+	agentRe  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}:[1-9][0-9]{0,4}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
 	vmRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
 	imageRe  = regexp.MustCompile(`^[a-z0-9][A-Za-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
@@ -298,8 +300,10 @@ func (c Connection) check() error {
 		return c.checkGitLab()
 	case c.Platform == "gitea" || c.Platform == "forgejo":
 		return c.checkForge()
+	case c.Platform == "woodpecker":
+		return c.checkWoodpecker()
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea and forgejo are", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea, forgejo and woodpecker are", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
@@ -352,13 +356,43 @@ func (c Connection) checkForge() error {
 	return nil
 }
 
+func (c Connection) checkWoodpecker() error {
+	switch {
+	case (c.Repo == "") == (c.Org == ""):
+		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
+	case c.Repo != "" && (!groupRe.MatchString(c.Repo) || !strings.Contains(c.Repo, "/")):
+		return fmt.Errorf("%q is not a repository (OWNER/NAME)", c.Repo)
+	case c.Org != "" && !groupRe.MatchString(c.Org):
+		return fmt.Errorf("%q is not the name of an organisation", c.Org)
+	case !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		return fmt.Errorf("%s: that does not say where the token is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	case !agentRe.MatchString(c.Agent):
+		return fmt.Errorf("%s: the address where the server's agents ask for work must be like HOST:PORT", c.Name)
+	}
+	if u, err := url.Parse(strings.TrimRight(c.API, "/")); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || !strings.HasSuffix(u.Path, "/api") {
+		return fmt.Errorf("%s: the API address of the server must be like https://HOST/api", c.Name)
+	}
+	return nil
+}
+
 // suits says why a pool cannot serve the place it is on.
 func (p Pool) suits(c Connection) error {
+	for _, l := range p.Labels {
+		key, _, pair := strings.Cut(l, "=")
+		switch {
+		case pair && c.Platform != "woodpecker":
+			return fmt.Errorf("%s: %q cannot be a label of %s; only those of Woodpecker have an equals sign", p.Name, l, c.Site())
+		case !pair && c.Platform == "woodpecker":
+			return fmt.Errorf("%s: %q is not a label of Woodpecker's, which are like KEY=VALUE", p.Name, l)
+		case pair && slices.Contains(ownLabels, key):
+			return fmt.Errorf("%s: the runner itself says its %s, so that cannot be a label", p.Name, key)
+		}
+	}
 	if c.Platform != "github" {
 		if p.Backend != "vm" {
 			return fmt.Errorf("%s: jobs of %s run in VMs only; use --backend vm", p.Name, c.Site())
 		}
-		if c.Platform != "gitlab" && len(p.Labels) == 0 {
+		if (c.Platform == "gitea" || c.Platform == "forgejo") && len(p.Labels) == 0 {
 			return fmt.Errorf("%s: a job of %s always asks for a label, so the pool needs one; use --labels", p.Name, c.Site())
 		}
 		return nil

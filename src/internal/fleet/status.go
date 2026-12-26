@@ -19,6 +19,7 @@ type Status struct {
 	Started  string            `json:"started"`
 	PID      int               `json:"pid"`
 	Only     string            `json:"only,omitempty"` // the one pool it serves
+	Service  bool              `json:"service"`        // this computer started it
 	Draining bool              `json:"draining"`
 	Ended    bool              `json:"ended"`
 	Runners  []Seen            `json:"runners"`

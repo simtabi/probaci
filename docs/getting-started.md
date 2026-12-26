@@ -42,12 +42,12 @@ A compact report looks like this (capped at 4,000 bytes; `--max-report-bytes` ra
 
 ```json
 {
-  "status": "fail", "exit_code": 1, "exit_name": "check_failed", "run_id": "20261104T101500Z-a1b2c3", "tier": "pre-push",
+  "status": "fail", "exit_code": 1, "exit_name": "check_failed", "run_id": "20261104T101500Z-a1b2c3d4e5", "tier": "pre-push",
   "summary": "8 passed, 1 failed of 9 jobs; 127 tests",
   "failures": [{"job": "test", "check": "test", "file": "calc_test.go", "line": 7, "test": "example.com/goapp/TestAdd",
                 "message": "Add(2, 3) = -1, want 5", "next": "probaci run --only-failed"}],
-  "record": "/code/shop/.probaci/runs/20261104T101500Z-a1b2c3/record.json",
-  "logs": ["/code/shop/.probaci/runs/20261104T101500Z-a1b2c3/jobs/test/log.txt"],
+  "record": "/code/shop/.probaci/runs/20261104T101500Z-a1b2c3d4e5/record.json",
+  "logs": ["/code/shop/.probaci/runs/20261104T101500Z-a1b2c3d4e5/jobs/test/log.txt"],
   "next": ["fix the failures above", "probaci run --only-failed", "probaci explain <job>"]
 }
 ```

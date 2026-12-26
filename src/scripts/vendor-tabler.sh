@@ -9,7 +9,7 @@ set -euo pipefail
 core=1.8.5
 icons=3.61.0
 # Every icon a template or web.go names; the web tests fail on one that is missing.
-names="adjustments alert-triangle arrow-left clock device-desktop download file-text folder history layout-dashboard lock moon player-pause player-play player-stop plus power server stethoscope sun"
+names="adjustments alert-triangle arrow-left clock device-desktop download file-text folder history home layout-dashboard lock moon player-pause player-play player-stop plus power server stethoscope sun"
 
 dir="$(cd "$(dirname "$0")/.." && pwd)/internal/web/assets/vendor"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tabler.XXXXXX")"

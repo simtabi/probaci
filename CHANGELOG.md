@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Your own runners stay up by themselves
+
+- **`probaci runners service install`** has this computer start `probaci runners up` now, whenever you log in, and again after a
+  failure: with launchd on macOS, systemd on Linux and the Task Scheduler on Windows. It needs no administrator, and refuses a
+  token kept in a variable. `service status` says how it is doing, `service uninstall` lets running jobs finish first.
+- While a job runs, `up` keeps a Mac from going to sleep by itself.
+- **`probaci runners usage`** adds up the jobs that were done, by pool and day, and what GitHub's own runners would have cost.
+- **New pages**: *Home* shows what needs a look, the projects and the runners; under *Runners* are *Activity*, *Usage* and
+  *Health*. The page of a project moved from `/` to `/project`, and old addresses with `?project=` lead there.
+
+### Your own runners do the jobs of Woodpecker
+
+- **`probaci runners connect woodpecker acme/widgets`** adds a private repository, or an organisation with `--org`, on a
+  server you name with `--api-url` and `--agent-address`. Pools, `up`, `doctor`, the logs, `usage` and the web pages work as
+  they do for the others, and each workflow runs in a new clone of a VM with Ubuntu or macOS.
+- Labels are `KEY=VALUE` there. The agent's token is gone from the clone before the workflow begins, and an agent gets no
+  more work before it is removed.
+
 ### Your own runners do the jobs of Gitea and Forgejo
 
 - **`probaci runners connect gitea acme/widgets`** and **`connect forgejo`** add a private repository, or a private
@@ -28,7 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`probaci runners image build` makes the VM that jobs get a clone of.** It holds the runners of GitHub, GitLab, Gitea,
   Forgejo, Buildkite, Azure Pipelines and Woodpecker, Docker, and the checkers of the tools image. Each download has the
   checksum its makers published, and each runner is started once before the image counts as ready. Images are for arm64 or
-  x64. probaci hands jobs to the runners of GitHub, GitLab, Gitea and Forgejo so far.
+  x64. probaci hands jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far.
 - **`--system windows` and `--system macos`** make images of those systems, with every runner and tool there is for them.
   A pool that uses one gets jobs for that system. The pools together keep to the two macOS VMs a Mac runs at once.
 - **`image list`, `show`, `check`, `refresh` and `remove`** look after them. `refresh` makes the new one beside the old one,
@@ -43,6 +61,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed by a test on Windows and against a GitLab server
 
+- The random part of a run ID is longer, 10 characters and not 6, so two runs of the same second do not get the same one.
 - **Jobs run on Windows with nothing but Git for Windows installed.** probaci finds the shell that comes with Git, which
   its installer leaves off the PATH. Before, a job without a container ended with "host runner needs sh on PATH". A job
   also sees the `Path` of Windows, and the folders where programs there keep their caches and settings. `probaci doctor`

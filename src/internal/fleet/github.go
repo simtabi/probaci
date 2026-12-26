@@ -309,10 +309,11 @@ func Pace(asked, limit, connections int) time.Duration {
 }
 
 // serves reports whether a runner with the labels has gets a job that asks for wants. In
-// GitLab one without any gets the jobs without. GitLab and Forgejo tell labels apart by case.
+// GitLab one without any gets the jobs without, and in Woodpecker every runner gets those.
+// Only GitHub and Gitea take no notice of capitals.
 func (c Connection) serves(has, wants []string) bool {
 	same := strings.EqualFold
-	if c.Platform == "gitlab" || c.Platform == "forgejo" {
+	if c.Platform != "github" && c.Platform != "gitea" {
 		same = func(a, b string) bool { return a == b }
 	}
 	for _, w := range wants {
@@ -320,5 +321,5 @@ func (c Connection) serves(has, wants []string) bool {
 			return false
 		}
 	}
-	return len(wants) > 0 || c.Platform == "gitlab" && len(has) == 0
+	return len(wants) > 0 || c.Platform == "woodpecker" || c.Platform == "gitlab" && len(has) == 0
 }

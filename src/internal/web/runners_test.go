@@ -384,6 +384,27 @@ func TestAPoolOnGiteaOrForgejoIsDrawn(t *testing.T) {
 	}
 }
 
+func TestAPoolOnWoodpeckerIsDrawn(t *testing.T) {
+	testutil.Isolate(t)
+	t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))
+	on := strings.NewReplacer("platform: github", "platform: woodpecker", "token:", "api: 'https://127.0.0.1:1/api', agent: '127.0.0.1:1', token:").Replace(oneConnection)
+	setup(t, on+strings.NewReplacer("backend: container", "backend: vm", "self-hosted, linux", "size=small").Replace(onePool))
+	saw(t, running())
+	b := managing(t)
+	for path, want := range map[string][]string{
+		"/runners/pools/fast":        {"acme/widgets at Woodpecker", ".woodpecker", "size: &#34;small&#34;"},
+		"/runners/connections":       {"Woodpecker: acme/widgets", "--agent-address"},
+		"/runners/connections?ask=1": {"Woodpecker cannot be reached"},
+		"/runners/new-pool":          {"acme/widgets (Woodpecker)", "key=value"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(b.get(path).Body.String(), w) {
+				t.Errorf("%s: %q is missing", path, w)
+			}
+		}
+	}
+}
+
 func TestAPoolOnGitLabIsDrawnAndMade(t *testing.T) {
 	testutil.Isolate(t)
 	t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))

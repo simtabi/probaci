@@ -306,6 +306,29 @@ func Snippet(p Pool, c Connection) string {
     - make test
 `, tags, int(limit.Minutes()), GitLabFork)
 	}
+	if c.Platform == "woodpecker" {
+		labels, image := "", "docker.io/library/debian:stable"
+		for i, l := range p.Labels {
+			if i == 0 {
+				labels = "labels:\n"
+			}
+			key, value, _ := strings.Cut(l, "=")
+			labels += fmt.Sprintf("  %s: %q\n", key, value)
+		}
+		if base, _, _ := FindImage(p.Base()); base.Runs() == "macos" {
+			image = "bash" // steps run in the VM itself, and this names the shell
+		}
+		return labels + fmt.Sprintf(`when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+steps:
+  - name: test
+    image: %s
+    commands:
+      - make test
+`, image)
+	}
 	checkout := "actions/checkout@v7"
 	if c.Platform != "github" {
 		checkout = "https://github.com/" + checkout // else the server says where that is

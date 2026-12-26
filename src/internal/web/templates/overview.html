@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Data}}
-{{template "header" "Overview"}}
+{{template "header" "Project"}}
 <div class="page-body"><div class="container-xl">
 {{template "projects" .}}
 {{if .Err}}{{template "alert" dict "Title" "The configuration cannot be used" "Text" .Err}}{{end}}

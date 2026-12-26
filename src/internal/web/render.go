@@ -225,7 +225,7 @@ type failure struct {
 }
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, heading, text string) {
-	s.failLink(w, r, status, heading, text, "/", "Back to the overview")
+	s.failLink(w, r, status, heading, text, "/", "Back to the start")
 }
 
 func (s *Server) failLink(w http.ResponseWriter, r *http.Request, status int, heading, text, link, linkText string) {

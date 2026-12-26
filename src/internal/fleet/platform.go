@@ -8,7 +8,8 @@ import (
 	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
-// Platform is a server that hands out jobs: GitHub, GitLab, Gitea or Forgejo.
+// Platform is a server that hands out jobs: GitHub, GitLab, Gitea, Forgejo or
+// Woodpecker.
 type Platform interface {
 	// Usable says why the runners of this computer cannot serve the place: the token has
 	// no right to manage them, or strangers could send jobs.
@@ -46,6 +47,8 @@ func On(c Connection) (Platform, error) {
 		return GitLab{BaseURL: c.server(), Token: token}, nil
 	case "gitea", "forgejo":
 		return Forge{BaseURL: strings.TrimRight(c.API, "/"), Token: token, Forgejo: c.Platform == "forgejo"}, nil
+	case "woodpecker":
+		return Woodpecker{BaseURL: strings.TrimRight(c.API, "/"), Token: token}, nil
 	}
 	return nil, exitcode.New(exitcode.ConfigError, "%s: platform %q is not one probaci can use", c.Name, c.Platform) // checked when it was read
 }
@@ -59,6 +62,8 @@ func (c Connection) Site() string {
 		return "Gitea"
 	case "forgejo":
 		return "Forgejo"
+	case "woodpecker":
+		return "Woodpecker"
 	}
 	return "GitHub"
 }

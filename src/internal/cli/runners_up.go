@@ -10,13 +10,16 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/simtabi/probaci/src/internal/diag"
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/fleet"
 	"github.com/simtabi/probaci/src/internal/runner"
@@ -38,7 +41,24 @@ func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.On, Now: time.Now, Say: say}, nil
+	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.On, Now: time.Now, Say: say, Awake: awake}, nil
+}
+
+// awake keeps this Mac from going to sleep by itself until what it returns is called, or
+// this program ends.
+func awake() func() {
+	if runtime.GOOS != "darwin" {
+		return func() {}
+	}
+	c := exec.Command("/usr/bin/caffeinate", "-i", "-w", strconv.Itoa(os.Getpid()))
+	if err := c.Start(); err != nil {
+		diag.Log().Warn("runners", "awake", err)
+		return func() {}
+	}
+	return func() {
+		_ = c.Process.Kill()
+		_ = c.Wait()
+	}
 }
 
 func eventLine(w io.Writer, e fleet.Event) {
@@ -67,11 +87,13 @@ func eventPrinter(g *globals) func(fleet.Event) {
 
 func runnersUp(g *globals) *cobra.Command {
 	var pool string
-	var once, dry bool
+	var once, dry, service bool
 	c := &cobra.Command{
 		Use: "up", Short: "Start runners when jobs wait, until Ctrl-C",
 		Long: `up looks every 30 seconds for jobs that wait for one of your pools, starts a container or
 a clone of a VM for each, and removes it when its job is over. A runner takes one job.
+
+To keep it running without a terminal, and after a restart: probaci runners service install.
 
 Ctrl-C stops idle runners and waits for running jobs. A second Ctrl-C leaves those
 running; the next up finds them. probaci runners down does the same from elsewhere.
@@ -79,6 +101,9 @@ With --json each event is one line.`,
 		Example: "  probaci runners up\n  probaci runners up --pool fast --once\n  probaci runners up --dry-run",
 		Args:    cobra.NoArgs,
 		RunE: func(cc *cobra.Command, _ []string) error {
+			if service {
+				return upAsService(cc.Context())
+			}
 			s, err := supervisor(eventPrinter(g))
 			if err != nil {
 				return err
@@ -87,15 +112,66 @@ With --json each event is one line.`,
 			if dry {
 				return s.Preview(cc.Context())
 			}
-			return s.Up(cc.Context(), func() (context.Context, context.CancelFunc) {
-				return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			})
+			return s.Up(cc.Context(), hurry)
 		},
 	}
 	c.Flags().StringVar(&pool, "pool", "", "serve only this pool")
 	c.Flags().BoolVar(&once, "once", false, "start one runner, wait until it has done a job, and end")
+	c.Flags().BoolVar(&service, "service", false, "started by this computer")
+	_ = c.Flags().MarkHidden("service")
 	c.Flags().BoolVar(&dry, "dry-run", false, "look once, say what would be started and removed, and end")
 	return c
+}
+
+// hurry ends at the next signal.
+func hurry() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// upAsService is up without anyone to read what it prints: the events have it all, and why
+// it ended. Its exit code tells the computer whether to start it again.
+func upAsService(ctx context.Context) error {
+	if runtime.GOOS == "windows" && os.Getenv(watched) == "" {
+		self, err := os.Executable()
+		if err != nil {
+			return exitcode.New(exitcode.Environment, "find this program: %v", err)
+		}
+		return watch(ctx, time.Minute, func() error {
+			c := exec.CommandContext(ctx, self, "runners", "up", "--service")
+			c.Env = append(os.Environ(), watched+"=1")
+			return c.Run()
+		})
+	}
+	s, err := supervisor(nil)
+	if err == nil {
+		s.Service = true
+		err = s.Up(ctx, hurry)
+	}
+	if err == nil {
+		return nil
+	}
+	if last, _ := fleet.Last(); !last.Running() { // else one in a terminal does the work, until it ends
+		(&fleet.Supervisor{Now: time.Now}).Failed(err)
+	}
+	return codeErr{code: exitcode.Environment}
+}
+
+// watched is set for the probaci runners up that another probaci watches.
+const watched = "PROBACI_WATCHED"
+
+// watch runs up again, some time after it failed, until it ends well. launchd and systemd
+// do that themselves; the Task Scheduler does not for a program that crashed.
+func watch(ctx context.Context, wait time.Duration, up func() error) error {
+	for {
+		if err := up(); err == nil || ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
 }
 
 func runnersLogs(g *globals) *cobra.Command {
@@ -297,6 +373,9 @@ func runnersStatus(g *globals) *cobra.Command {
 					fmt.Fprintf(w, "running, but it has not looked since %s\n", st.Time)
 				default:
 					fmt.Fprintf(w, "running since %s\n", st.Started)
+					if st.Service {
+						fmt.Fprintln(w, "started by this computer; probaci runners service --help")
+					}
 				}
 				if !st.Running() {
 					return

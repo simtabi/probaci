@@ -27,7 +27,7 @@ computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersImage(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersDown(g), runnersStatus(g), runnersList(g), runnersShow(g), runnersLogs(g), runnersEvents(g), runnersDrain(g), runnersRemove(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersPins(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersImage(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersDown(g), runnersService(g), runnersStatus(g), runnersList(g), runnersShow(g), runnersLogs(g), runnersEvents(g), runnersUsage(g), runnersDrain(g), runnersRemove(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersPins(g), runnersSnippet(g))
 	return c
 }
 
@@ -40,7 +40,7 @@ func connectionName(place string) string {
 
 func runnersConnect(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets\n  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners"}
-	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"))
+	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"), connectWoodpecker(g))
 	return c
 }
 
@@ -114,6 +114,35 @@ be of someone who may administer the place. Only where it is gets kept, never th
 	c.Flags().BoolVar(&dry, "dry-run", false, "ask "+site+", but keep nothing")
 	_ = c.MarkFlagRequired("token-from")
 	_ = c.MarkFlagRequired("api-url")
+	return c
+}
+
+func connectWoodpecker(g *globals) *cobra.Command {
+	conn := fleet.Connection{Platform: "woodpecker"}
+	var org, dry bool
+	c := &cobra.Command{
+		Use: "woodpecker <OWNER/NAME>", Short: "Add a private repository of a Woodpecker server, or an organisation with --org",
+		Long: `woodpecker adds a private repository, or an organisation whose repositories in Woodpecker
+are all private, after asking the server. A place that is not private is refused,
+because people you did not invite could run code on this computer.
+
+The server has two addresses: that of its API, and the one where its agents ask for work,
+which has to use TLS with a certificate that the VMs trust. The token has to be of an
+admin of the server, because nobody else may see what waits. Only where it is gets kept,
+never the token.`,
+		Example: "  probaci runners connect woodpecker acme/widgets --api-url https://ci.example.com/api --agent-address grpc.example.com:443 --token-from keychain:acme-runners\n  probaci runners connect woodpecker acme --org --api-url https://ci.example.com/api --agent-address grpc.example.com:443 --token-from env:WOODPECKER_TOKEN",
+		Args:    cobra.ExactArgs(1),
+		RunE:    func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], org, dry) },
+	}
+	c.Flags().StringVar(&conn.Token, "token-from", "", "where the token is: env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
+	c.Flags().StringVar(&conn.API, "api-url", "", "API address of the server (https://HOST/api)")
+	c.Flags().StringVar(&conn.Agent, "agent-address", "", "where the server's agents ask for work (HOST:PORT)")
+	c.Flags().BoolVar(&org, "org", false, "it is an organisation, not a repository")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask Woodpecker, but keep nothing")
+	for _, needed := range []string{"token-from", "api-url", "agent-address"} {
+		_ = c.MarkFlagRequired(needed)
+	}
 	return c
 }
 
@@ -194,7 +223,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab, gitea or forgejo, adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab, gitea, forgejo or woodpecker, adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {

@@ -32,7 +32,7 @@ func TestTheAddressOpensATab(t *testing.T) {
 	saw(t, running())
 	b := signIn(t, newServer(t, false, project(t, conf)))
 	id := b.run(url.Values{})
-	pages := []string{"/runs/" + id, "/config", "/environment", "/licenses", "/runners", "/runners/pools/fast", "/runners/" + aRunner}
+	pages := []string{"/runs/" + id, "/config", "/environment", "/licenses", "/runners", "/runners/health", "/runners/pools/fast", "/runners/" + aRunner}
 	for _, path := range pages {
 		first := b.get(path).Body.String()
 		panes := ids(anyPane, first)

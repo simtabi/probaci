@@ -83,7 +83,7 @@ JSON document and then serves.`,
 			if err != nil {
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
-			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly, ManageRunners: manage, Hosts: hosts})
+			srv, err := web.New(ln, web.Options{Projects: projects, ReadOnly: readOnly, ManageRunners: manage, Hosts: hosts, Health: checkRunners})
 			if err != nil {
 				ln.Close()
 				return err

@@ -84,7 +84,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		d.Last = last
 	}
 	d.Recent = s.list([]string{p.Root}, 5)
-	s.page(w, r, http.StatusOK, "overview", "overview", "Overview", d)
+	s.page(w, r, http.StatusOK, "overview", "overview", "Project", d)
 }
 
 // start begins a run of what the form names: a project by number, a tier, jobs
