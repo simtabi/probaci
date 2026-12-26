@@ -139,6 +139,29 @@ func TestTheScriptChecksWhatItDownloads(t *testing.T) {
 	}
 }
 
+// One lost name lookup must not throw away an image that took ten minutes: curl's --retry
+// alone leaves that out.
+func TestEveryDownloadIsTriedAgain(t *testing.T) {
+	for _, guest := range []string{"linux", "macos", "windows"} {
+		script, err := Choice{Languages: true}.Script(guest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for line := range strings.Lines(script) {
+			if !strings.Contains(line, " -fsSL ") {
+				continue
+			}
+			if n++; !strings.Contains(line, " --retry 5 --retry-all-errors ") {
+				t.Errorf("%s: %s", guest, line)
+			}
+		}
+		if n == 0 {
+			t.Errorf("no download was found for %s", guest)
+		}
+	}
+}
+
 // The other two systems get what they download with its checksum too, and check it first.
 func TestTheOtherScriptsCheckWhatTheyDownload(t *testing.T) {
 	for guest, want := range map[string]struct {
