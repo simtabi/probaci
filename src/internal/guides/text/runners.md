@@ -104,6 +104,24 @@ probaci runners up
 
 `probaci runners up --dry-run` looks once and says what it would start and remove.
 
+### Keep it running
+
+```bash
+probaci runners service install
+```
+
+This computer then starts `up` now, whenever you log in, and again a minute after it fails: with launchd on macOS, systemd on Linux, and the Task Scheduler on Windows. It is yours alone and needs no administrator.
+
+- **`probaci runners service status`** says whether it is installed and running, and why not. `install --dry-run` prints the file it would write.
+- **`probaci runners down`** still ends `up`, after the running jobs, also when a server cannot be reached. It then stays down until you log in again or run `service install` again.
+- **An `up` in a terminal** keeps the work. The service takes over within a minute after it ends.
+- **After an update of probaci**, run `service install` again. Running jobs finish first.
+- **The service gets** the `PATH` of your terminal and the variables that say where probaci's settings are and how to reach the network. It never gets a token: one kept in a variable (`--token-from env:NAME`) is refused, so keep it in `gh`, the system's keychain or 1Password. On Windows it gets the variables of your account.
+- **On Linux** it stops when you log out, and starts only when you log in. `sudo loginctl enable-linger $USER` has it run without that.
+- **`probaci runners service uninstall`** lets running jobs finish and removes it. `probaci uninstall` asks for that first.
+
+While a job runs, `up` keeps a Mac from going to sleep by itself. Closing the lid still does that.
+
 ### Pause, resize and change
 
 ```bash
@@ -212,9 +230,19 @@ A clone of a VM also has none of your folders, and neither your clipboard nor th
 
 The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner 63 days after a newer one is out. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
 
+## What they did
+
+```bash
+probaci runners usage --days 30
+```
+
+adds up the jobs your runners did, how long they took and how many failed, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown.
+
+Jobs are counted from the first one done with this version. The times are those of the runner's log. Where it has none, they are those of the looks of `up`, so to about half a minute.
+
 ## In the browser
 
-[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask the servers, except when you press *Ask now* on the connections.
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. *Activity* lists all that `up` did, by kind and pool, *Usage* what the jobs came to, and *Health* what `probaci runners doctor` finds. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask the servers, except when you press *Ask now* on the connections or *Ask the servers too* on Health.
 
 The pages change nothing unless you allow it:
 
@@ -222,7 +250,7 @@ The pages change nothing unless you allow it:
 probaci serve --manage-runners
 ```
 
-Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, remove one runner, after its job or at once, and make, refresh and remove images. Work on an image ends when `probaci serve` does, and then leaves nothing half made. Everything else stays in the terminal: connections and tokens, container images, a VM that probaci has not readied, `host`, `up` itself, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
+Then a page can pause and resume a pool, change its size up to the limit of the terminal, add a pool of containers or VMs to a connection you already have, remove one runner, after its job or at once, and make, refresh and remove images. Work on an image ends when `probaci serve` does, and then leaves nothing half made. Everything else stays in the terminal: connections and tokens, container images, a VM that probaci has not readied, `host`, `up` itself and its service, and removing a pool. `--manage-runners` does not go with `--read-only` or `--allow-remote`.
 
 ## Check your workflows
 
@@ -249,7 +277,7 @@ In GitLab a merge request from a fork runs in the fork, on the fork's runners. I
 
 ## Where it is kept
 
-In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. What is in each image is written down in `images/` beside it. Events and the logs of ended runners are in `runners/`, beside probaci's own logs, as are the files of runners in VMs and `status.json`, what `up` last saw, with secrets it recognises replaced by `***`.
+In `runners.yml`, beside [your own settings](configuration.md#your-own-settings). A project cannot change it, so cloning a repository can never start a runner. What is in each image is written down in `images/` beside it. Events, the jobs that were done and the logs of ended runners are in `runners/`, beside probaci's own logs, as are the files of runners in VMs and `status.json`, what `up` last saw, with secrets it recognises replaced by `***`.
 
 ---
 

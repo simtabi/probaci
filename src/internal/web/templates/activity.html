@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data}}
+<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">Activity</h1>{{template "runnertabs" "activity"}}</div></div>
+<div class="page-body"><div class="container-xl">
+{{if .Err}}{{template "alert" dict "Title" "What happened cannot be read" "Text" .Err}}{{end}}
+<section class="card" aria-label="Events">
+  <div class="card-header"><form method="get" class="row g-2 align-items-end w-100">
+    <div class="col-6 col-sm-auto"><label class="form-label" for="kind">Kind</label><select class="form-select" id="kind" name="kind"><option value="">All</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Data.Kind}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <div class="col-6 col-sm-auto"><label class="form-label" for="pool">Pool</label><select class="form-select" id="pool" name="pool"><option value="">All</option>{{range .Pools}}<option value="{{.}}"{{if eq . $.Data.Pool}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <div class="col-auto"><button type="submit" class="btn">Show</button></div>
+  </form></div>
+  {{if .Events}}{{template "happened" .Events}}
+  <div class="card-footer d-flex align-items-center"><p class="m-0 text-secondary">{{add .From 1}} to {{add .From (len .Events)}} of {{.All}}</p><div class="ms-auto btn-list">{{if .Newer}}<a class="btn btn-sm" href="{{.Newer}}">Newer</a>{{end}}{{if .Older}}<a class="btn btn-sm" href="{{.Older}}">Older</a>{{end}}</div></div>
+  {{else}}<div class="empty"><div class="empty-icon">{{icon "history"}}</div><p class="empty-title">{{if or .Kind .Pool}}None of these{{else}}Nothing yet{{end}}</p><p class="empty-subtitle text-secondary">What <code>probaci runners up</code> does, and why, is listed here.</p></div>{{end}}
+</section>
+</div></div>
+{{end}}{{end}}

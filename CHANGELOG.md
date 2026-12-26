@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Your own runners stay up by themselves
+
+- **`probaci runners service install`** has this computer start `probaci runners up` now, whenever you log in, and again after a
+  failure: with launchd on macOS, systemd on Linux and the Task Scheduler on Windows. It needs no administrator, and refuses a
+  token kept in a variable. `service status` says how it is doing, `service uninstall` lets running jobs finish first.
+- While a job runs, `up` keeps a Mac from going to sleep by itself.
+- **`probaci runners usage`** adds up the jobs that were done, by pool and day, and what GitHub's own runners would have cost.
+- **New pages**: *Home* shows what needs a look, the projects and the runners; under *Runners* are *Activity*, *Usage* and
+  *Health*. The page of a project moved from `/` to `/project`, and old addresses with `?project=` lead there.
+
 ### Your own runners do the jobs of Gitea and Forgejo
 
 - **`probaci runners connect gitea acme/widgets`** and **`connect forgejo`** add a private repository, or a private

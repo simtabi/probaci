@@ -210,6 +210,7 @@ func TestPoolsArePausedAndResizedFromTheCommandLine(t *testing.T) {
 
 func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 	testutil.Isolate(t)
+	t.Setenv("HOME", t.TempDir()) // where a service would be
 	dir := t.TempDir()
 	testutil.Write(t, dir, map[string]string{"bin/docker": "#!/bin/sh\necho no daemon here\nexit 1\n", "bin/docker.bat": "@echo no daemon here\r\n@exit /b 1\r\n", "bin/vmpal": "#!/bin/sh\necho no such VM >&2\nexit 1\n", "bin/vmpal.bat": "@exit /b 1\r\n"})
 	for _, f := range []string{"docker", "vmpal"} {
@@ -233,7 +234,7 @@ func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 			t.Errorf("%v has no fix", c)
 		}
 	}
-	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn", "runner version": "warn"}
+	want := map[string]string{"container runtime": "fail", "connection widgets": "fail", "pool fast": "warn", "pool big": "ok", "VM probaci-base": "fail", "supervisor": "warn", "service": "ok", "runner version": "warn"}
 	delete(got, "disk") // as full as this machine is, and not looked at on Windows
 	if code != 4 || !maps.Equal(got, want) || strings.Contains(out, secret) || !strings.Contains(out, "no daemon here") {
 		t.Errorf("%d %s", code, out)

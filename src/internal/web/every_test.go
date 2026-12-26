@@ -18,7 +18,7 @@ func TestOneRunOverEveryProject(t *testing.T) {
 	broken := project(t, "version: 1\njobs: 3\n")
 	s := newServer(t, false, good, bad, broken)
 	b := signIn(t, s)
-	if page := b.get("/").Body.String(); !strings.Contains(page, `name="every"`) || !strings.Contains(page, `name="parallel"`) {
+	if page := b.get("/project").Body.String(); !strings.Contains(page, `name="every"`) || !strings.Contains(page, `name="parallel"`) {
 		t.Error("the form does not offer every project")
 	}
 	for name, form := range map[string]url.Values{
@@ -61,7 +61,7 @@ func TestOneRunOverEveryProject(t *testing.T) {
 		t.Errorf("jobs of two projects are mixed up: %v", names)
 	}
 	// With one project there is nothing to choose.
-	if page := signIn(t, newServer(t, false, good)).get("/").Body.String(); strings.Contains(page, `name="every"`) {
+	if page := signIn(t, newServer(t, false, good)).get("/project").Body.String(); strings.Contains(page, `name="every"`) {
 		t.Error("one project, yet the form offers every one")
 	}
 }

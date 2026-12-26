@@ -177,8 +177,8 @@ func TestEveryPageRendersWithTheFaviconAndTheHeaders(t *testing.T) {
 	b := signIn(t, s)
 	id := b.run(url.Values{})
 	pages := map[string]int{
-		"/": 200, "/?project=1": 200, "/runs": 200, "/runs/" + id: 200, "/runs/" + id + "/log?job=good": 200,
-		"/config": 200, "/config?project=1": 200, "/environment": 200, "/licenses": 200, "/nothing": 404, "/?project=9": 404, "/runs/x": 404,
+		"/": 200, "/project": 200, "/project?project=1": 200, "/runs": 200, "/runners/activity": 200, "/runners/usage": 200, "/runners/health": 200, "/runs/" + id: 200, "/runs/" + id + "/log?job=good": 200,
+		"/config": 200, "/config?project=1": 200, "/environment": 200, "/licenses": 200, "/nothing": 404, "/project?project=9": 404, "/runs/x": 404,
 	}
 	icon := `<link rel="icon" type="image/svg+xml" href="/assets/` + s.assets["favicon.svg"].hash + `/favicon.svg">`
 	external := regexp.MustCompile(`(?:src|href|action)="(?:https?:)?//([^"/]+)`)
@@ -329,7 +329,7 @@ func TestARunStartedHereIsARunLikeAnyOther(t *testing.T) {
 	if part := s.record0(t, b.run(url.Values{"job": {"good"}})); part.Status != "pass" || !part.Selection.Partial {
 		t.Errorf("one job: %s, partial %v", part.Status, part.Selection.Partial)
 	}
-	for _, page := range []string{"/", "/runs"} {
+	for _, page := range []string{"/project", "/runs"} {
 		if n := strings.Count(b.get(page).Body.String(), `<td><a href="/runs/`); n != 2 {
 			t.Errorf("%s lists %d runs", page, n)
 		}
@@ -377,7 +377,7 @@ func TestOneRunAtATimeAndCancel(t *testing.T) {
 	if w := b.post("/runs", url.Values{"tier": {"pre-push"}}); w.Code != 409 || !strings.Contains(w.Body.String(), `href="/runs/current"`) {
 		t.Errorf("a second run: %d", w.Code)
 	}
-	for _, path := range []string{"/", "/runs"} {
+	for _, path := range []string{"/project", "/runs"} {
 		if list := b.get(path).Body.String(); !strings.Contains(list, `<td><a href="/runs/current">`) || !strings.Contains(list, ">running</span>") {
 			t.Errorf("%s does not list the run in progress", path)
 		}
@@ -413,7 +413,7 @@ func TestReadOnlyHasNoRouteThatChangesAnything(t *testing.T) {
 	if s.ctx.Err() != nil {
 		t.Error("the server was stopped")
 	}
-	if page := b.get("/").Body.String(); strings.Contains(page, `method="post"`) || !strings.Contains(page, "Read-only") {
+	if page := b.get("/project").Body.String(); strings.Contains(page, `method="post"`) || !strings.Contains(page, "Read-only") {
 		t.Error("the page offers a change")
 	}
 }

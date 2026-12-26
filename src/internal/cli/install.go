@@ -160,6 +160,9 @@ key, the dependency caches ("probaci clean --caches") and everything in a projec
 				return exitcode.New(exitcode.Environment, "%v", err)
 			}
 			files := []string{filepath.Join(folder, programName())}
+			if m, err := serviceHere(); err == nil && !dry && m.Program() == files[0] {
+				return exitcode.New(exitcode.Usage, "the service of your runners starts this program; run probaci runners service uninstall first")
+			}
 			if purge {
 				if f, err := settings.UserFile(); err == nil {
 					copies, _ := filepath.Glob(f + ".*.bak")

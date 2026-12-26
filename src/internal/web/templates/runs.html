@@ -6,7 +6,7 @@
     {{template "linktab" $.Tab $open "all" "All" (len .All)}}{{template "linktab" $.Tab $open "failed" "Failed" .Failed}}{{template "linktab" $.Tab $open "passed" "Passed" .Passed}}
   </ul></div>
   {{if .Shown}}{{template "runlist" .Shown}}{{else}}
-  <div class="empty"><div class="empty-icon">{{icon "history"}}</div>{{if .All}}<p class="empty-title">None of these</p><p class="empty-subtitle text-secondary">No run in the list {{$open}}.</p>{{else}}<p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Runs from a terminal, a hook or this page are listed here.</p><div class="empty-action"><a href="/" class="btn btn-primary">Overview</a></div>{{end}}</div>{{end}}
+  <div class="empty"><div class="empty-icon">{{icon "history"}}</div>{{if .All}}<p class="empty-title">None of these</p><p class="empty-subtitle text-secondary">No run in the list {{$open}}.</p>{{else}}<p class="empty-title">No runs yet</p><p class="empty-subtitle text-secondary">Runs from a terminal, a hook or this page are listed here.</p><div class="empty-action"><a href="/project" class="btn btn-primary">Project</a></div>{{end}}</div>{{end}}
   {{if eq (len .All) .Most}}<div class="card-footer text-secondary">The newest {{.Most}} runs.</div>{{end}}
 </section>
 </div></div>

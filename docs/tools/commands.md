@@ -46,6 +46,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `runners vm prepare [vm]` | put the same into a VM that you made; `--only`, `--languages`, `--show` |
 | `runners import ci-vm` | make the connection and pool that ci-vm served; `--repo`, `--org`, `--on`, `--token-from`, `--dry-run` |
 | `runners up` | start runners when jobs wait, until Ctrl-C; `--pool`, `--once`, `--dry-run` |
+| `runners service install\|uninstall\|status` | have this computer keep `up` running, also after a restart; `--dry-run` |
 | `runners down` | let running jobs finish, remove every runner, and end `up` |
 | `runners drain <pool\|runner>`, `runners remove <runner>` | remove a runner after its job; `remove` leaves one with a job alone, unless `--force` (`--yes`) |
 | `runners show <runner>` | its stage, job, result, times and events |
@@ -53,6 +54,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `runners pause <pool>`, `runners resume <pool>` | take no new jobs, and take them again |
 | `runners scale <pool>` | `--min` and `--max` runners; `--max` is also the limit of the web pages |
 | `runners events`, `runners logs <runner>` | what `up` did (`--last`), and what a runner printed; `--follow` goes on |
+| `runners usage` | the jobs that were done, by pool and day, and what GitHub's runners would have cost; `--days` |
 | `runners pins` | versions and checksums that runners are made from; `--check` asks GitHub |
 | `runners clean` | remove what a killed `up` left; `--dry-run` |
 | `runners list [connection]` | every runner registered there, probaci's and others |

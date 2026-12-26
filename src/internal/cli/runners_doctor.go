@@ -29,7 +29,7 @@ and looks at each pool and at probaci runners up. It changes nothing. It exits 4
 			if err != nil {
 				return err
 			}
-			rep := doctor.Report{Checks: checkRunners(c.Context(), setup)}
+			rep := doctor.Report{Checks: checkRunners(c.Context(), setup, true)}
 			rep.OK = !slices.ContainsFunc(rep.Checks, func(ch doctor.Check) bool { return ch.Status == "fail" })
 			if err := showChecks(g, rep); err != nil {
 				return err
@@ -104,7 +104,9 @@ func imageDoctor(name string, images []fleet.ImageState) doctor.Check {
 	return c
 }
 
-func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
+// checkRunners looks at all that runners need. Only with ask does it send anything to
+// GitHub or to the servers of the connections, which uses their tokens.
+func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Check {
 	var out []doctor.Check
 	add := func(name, status, detail, fix string) {
 		out = append(out, doctor.Check{Name: name, Status: status, Detail: detail, Fix: fix})
@@ -151,7 +153,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			}
 		}
 	}
-	if pools := setup.PoolsOn("github"); len(pools) > 0 {
+	if pools := setup.PoolsOn("github"); ask && len(pools) > 0 {
 		u, err := fleet.Newest(ctx)
 		ours := slices.ContainsFunc(pools, func(p fleet.Pool) bool { return p.Image == "" })
 		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
@@ -159,7 +161,14 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 	if len(setup.Connections) == 0 {
 		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect gitlab, gitea or forgejo")
 	}
+	last, unread := fleet.Last()
 	for _, conn := range setup.Connections {
+		if !ask {
+			if why := last.Unread[conn.Name]; last.Running() && why != "" {
+				add("connection "+conn.Name, "fail", why, "give the token what it needs, or disconnect and connect "+conn.Place()+" again")
+			}
+			continue
+		}
 		client, err := fleet.On(conn)
 		if err == nil {
 			err = client.Usable(ctx, conn)
@@ -204,16 +213,20 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			add("pool "+p.Name, "ok", fmt.Sprintf("%d to %d runners", p.Min, p.Max), "")
 		}
 	}
-	last, err := fleet.Last()
 	switch {
-	case err != nil:
-		add("supervisor", "fail", err.Error(), "start probaci runners up again")
+	case unread != nil:
+		add("supervisor", "fail", unread.Error(), "start probaci runners up again")
 	case last.Quiet(time.Now()):
 		add("supervisor", "warn", "running, but it has not looked since "+last.Time, "read its terminal")
 	case last.Running():
 		add("supervisor", "ok", "running since "+last.Started, "")
 	case len(setup.Pools) > 0:
-		add("supervisor", "warn", "not running, so no job is taken", "probaci runners up")
+		add("supervisor", "warn", "not running, so no job is taken", "probaci runners up, or probaci runners service install to keep it running")
+	}
+	if len(setup.Pools) > 0 {
+		if c, err := serviceCheck(ctx); err == nil { // else this system has none
+			out = append(out, c)
+		}
 	}
 	return out
 }

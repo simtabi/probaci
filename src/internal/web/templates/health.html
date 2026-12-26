@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}{{$first := "all"}}{{if .Wrong}}{{$first = "fix"}}{{end}}{{$open := $.Open $first "fix" "all"}}
+<div class="page-header d-print-none"><div class="container-xl"><div class="row g-2 align-items-center"><div class="col"><h1 class="page-title">Health</h1></div><div class="col-auto"><a class="btn btn-primary" href="?ask=1">{{icon "stethoscope"}}Ask the servers too</a></div></div>{{template "runnertabs" "health"}}</div></div>
+<div class="page-body"><div class="container-xl">
+{{if .Err}}{{template "alert" dict "Title" "Your runners cannot be read" "Text" .Err}}{{else}}
+<p class="text-secondary">{{if .Asked}}This computer and the servers of your connections were asked, as <code>probaci runners doctor</code> does.{{else}}Only this computer was asked. The button also tries the token of each connection and compares the runner with GitHub's newest.{{end}}</p>
+<section class="card" aria-label="Checks">
+  <div class="card-header"><ul class="nav nav-tabs card-header-tabs" aria-label="Checks">
+    {{template "tab" $.Tab $open "fix" "To look at" (len .Wrong)}}{{template "tab" $.Tab $open "all" "All checks" (len .Checks)}}
+  </ul></div>
+  <div class="tab-content">
+    <div class="tab-pane{{if eq $open "fix"}} active{{end}}" id="fix">{{if .Wrong}}{{template "checks" .Wrong}}{{else}}<div class="empty"><p class="empty-title">Nothing to fix</p><p class="empty-subtitle text-secondary">{{if .Asked}}Your runners have all that they need.{{else}}Nothing is missing on this computer.{{end}}</p></div>{{end}}</div>
+    <div class="tab-pane{{if eq $open "all"}} active{{end}}" id="all">{{if .Checks}}{{template "checks" .Checks}}{{else}}<div class="card-body text-secondary">None.</div>{{end}}</div>
+  </div>
+</section>
+{{end}}
+</div></div>
+{{end}}{{end}}

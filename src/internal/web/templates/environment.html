@@ -13,6 +13,3 @@
 </section>
 </div></div>
 {{end}}{{end}}
-{{define "checks"}}<div class="list-group list-group-flush">
-  {{range .}}<div class="list-group-item"><div class="row g-2 align-items-start"><div class="col"><h2 class="h4 mb-0">{{plain .Name}}</h2><div class="text-secondary text-break">{{plain .Detail}}</div>{{if .Fix}}<div class="text-break mt-1">{{plain .Fix}}</div>{{end}}</div><div class="col-auto">{{template "status" .Status}}</div></div></div>{{end}}
-</div>{{end}}

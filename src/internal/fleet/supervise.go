@@ -33,8 +33,7 @@ import (
 const Image = "ghcr.io/actions/actions-runner@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f"
 
 const (
-	poll      = 30 * time.Second
-	drainPoll = 3 * time.Second
+	poll = 30 * time.Second
 	// settle is how long a runner may take to appear at GitHub, or an idle one that
 	// nothing waits for any more is kept.
 	settle      = 2 * time.Minute
@@ -72,6 +71,10 @@ type Supervisor struct {
 	Client func(Connection) (Platform, error)
 	Now    func() time.Time
 	Say    func(Event)
+	// Awake keeps this computer from going to sleep until what it returns is called. It is
+	// called while a job runs; nil where nothing does that.
+	Awake   func() func()
+	Service bool // this computer started it, not a person
 
 	id       string
 	clients  map[string]Platform
@@ -92,6 +95,7 @@ type Supervisor struct {
 	stop     context.Context   // ends when no more work is wanted; nil outside Up
 	sole     string            // the one runner End looks after
 	wanted   string            // of it
+	rested   func()            // ends Awake; nil while no job runs
 }
 
 // look is the last time the waiting jobs of a connection were read.
@@ -203,6 +207,9 @@ func (s *Supervisor) pools(setup *Setup) ([]Pool, error) {
 	return out, nil
 }
 
+// drainPoll is how often a supervisor that ends looks; shorter in tests.
+var drainPoll = 3 * time.Second
+
 // Up keeps the pools at the size they need until ctx ends. Then idle runners go at once and
 // running jobs are waited for, until hurry ends; what still runs then is found by the next Up.
 func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, context.CancelFunc)) error {
@@ -224,7 +231,7 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	defer end()
 	defer answered(askDown)
 	s.stop = ctx
-	s.seen = &Status{Started: s.Now().UTC().Format(time.RFC3339), PID: os.Getpid(), Only: s.Only}
+	s.seen = &Status{Started: s.Now().UTC().Format(time.RFC3339), PID: os.Getpid(), Only: s.Only, Service: s.Service}
 	if last, err := Last(); err == nil { // what an earlier one left is there until a look says otherwise
 		for _, r := range last.Runners {
 			r.Stage = "unknown"
@@ -232,6 +239,7 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 		}
 	}
 	defer func() {
+		s.wake(false)
 		s.seen.Ended = true
 		s.publish()
 	}()
@@ -244,7 +252,11 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 			return err
 		}
 	}
-	s.say("up", "", "", fmt.Sprintf("serving %d pool(s); press Ctrl-C to stop", len(pools)))
+	how := "press Ctrl-C to stop"
+	if s.Service {
+		how = "started by this computer"
+	}
+	s.say("up", "", "", fmt.Sprintf("serving %d pool(s); %s", len(pools), how))
 	for ctx.Err() == nil {
 		read := settingsTime()
 		// Not ctx: a signal must not cut a registration off half way.
@@ -269,12 +281,17 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	s.seen.Draining = true
 	last, stop := hurry()
 	defer stop()
-	for {
+	for unsure := 1; ; unsure++ {
 		alive, err := s.step(context.WithoutCancel(ctx), true)
 		if err != nil {
 			s.problem("probaci", err)
 		} else if len(alive) == 0 && !s.blind {
 			s.say("down", "", "", "no runner is left")
+			return nil
+		} else if len(alive) > 0 {
+			unsure = 0
+		} else if s.Service && unsure >= missingBusy { // nobody is there to press Ctrl-C again
+			s.say("down", "", "", "no runner is left here; what could not be asked is looked at by the next probaci runners up")
 			return nil
 		}
 		if pause(last, drainPoll); last.Err() != nil {
@@ -444,8 +461,34 @@ func (s *Supervisor) step(ctx context.Context, drain bool) ([]machine, error) {
 			s.seen.Problems[pool] = why
 		}
 		s.publish()
+		// A job goes on while the server that gave it cannot be reached.
+		s.wake(slices.ContainsFunc(alive, func(m machine) bool { return !s.busy[m.name].IsZero() }))
 	}
 	return alive, nil
+}
+
+// wake keeps the computer from sleeping while a job runs.
+func (s *Supervisor) wake(busy bool) {
+	switch {
+	case s.Awake == nil:
+	case busy && s.rested == nil:
+		s.rested = s.Awake()
+	case !busy && s.rested != nil:
+		s.rested()
+		s.rested = nil
+	}
+}
+
+// Failed writes down why a supervisor that this computer started has ended. It is tried again
+// every minute, so what the last event says already is not said again.
+func (s *Supervisor) Failed(err error) {
+	if last, _ := Events(1); len(last) == 1 && last[0].Kind == "problem" && last[0].Text == clean(err.Error()) {
+		return
+	}
+	if dir, err := Dir(); err == nil { // it may have failed before there was a folder
+		_ = os.MkdirAll(dir, 0o700)
+	}
+	s.say("problem", "", "", err.Error())
 }
 
 // glance is what one look knows about one connection.
@@ -938,9 +981,9 @@ func (s *Supervisor) finish(ctx context.Context, g Platform, c Connection, m mac
 		s.say("removed", m.pool, m.name, "would remove what is left of it")
 		return nil
 	}
-	kept, last := "its log could not be kept", ""
+	kept, last, text := "its log could not be kept", "", ""
 	if dir, err := Dir(); err == nil {
-		text, err := Log(ctx, s.Bin, m.name)
+		text, err = Log(ctx, s.Bin, m.name)
 		if last = short(lastLine(text)); err == nil && store.WriteFileAtomic(filepath.Join(dir, m.name+".log"), []byte(text)) == nil {
 			kept = "probaci runners logs " + m.name + " shows its log"
 		}
@@ -966,6 +1009,7 @@ func (s *Supervisor) finish(ctx context.Context, g Platform, c Connection, m mac
 		return err
 	}
 	answered(askPrefix + m.name)
+	s.did(c, m, text)
 	halted := s.halted[m.name]
 	delete(s.busy, m.name)
 	delete(s.halted, m.name)
@@ -1017,7 +1061,8 @@ func (s *Supervisor) say(kind, pool, name, text string) {
 	}
 }
 
-func keep(file string, e Event) error {
+// keep adds one line to a file, which begins anew when it is long. The one before stays.
+func keep(file string, e any) error {
 	if fi, err := os.Stat(file); err == nil && fi.Size() > eventsLimit {
 		if err := os.Rename(file, file+".old"); err != nil {
 			return err
@@ -1100,7 +1145,9 @@ func Events(n int) ([]Event, error) {
 	return out[max(0, len(out)-n):], nil
 }
 
-func readEvents(file string) ([]Event, error) {
+func readEvents(file string) ([]Event, error) { return readLines[Event](file) }
+
+func readLines[E any](file string) ([]E, error) {
 	f, err := os.Open(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -1108,12 +1155,12 @@ func readEvents(file string) ([]Event, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	var out []Event
+	var out []E
 	lines := bufio.NewReader(f)
 	for err == nil {
 		var line []byte
 		line, err = lines.ReadBytes('\n') // of any length
-		var e Event
+		var e E
 		if json.Unmarshal(line, &e) == nil { // a line cut off by a crash is passed over
 			out = append(out, e)
 		}

@@ -27,7 +27,7 @@ computer.
 
 What it keeps is yours, not the project's: a cloned repository cannot change it.`,
 	}
-	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersImage(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersDown(g), runnersStatus(g), runnersList(g), runnersShow(g), runnersLogs(g), runnersEvents(g), runnersDrain(g), runnersRemove(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersPins(g), runnersSnippet(g))
+	c.AddCommand(runnersConnect(g), runnersConnections(g), runnersDisconnect(g), runnersPool(g), runnersPools(g), runnersImage(g), runnersVM(g), runnersImport(g), runnersPause(g), runnersResume(g), runnersScale(g), runnersUp(g), runnersDown(g), runnersService(g), runnersStatus(g), runnersList(g), runnersShow(g), runnersLogs(g), runnersEvents(g), runnersUsage(g), runnersDrain(g), runnersRemove(g), runnersClean(g), runnersCheck(g), runnersDoctor(g), runnersPins(g), runnersSnippet(g))
 	return c
 }
 

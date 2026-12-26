@@ -15,6 +15,9 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/fleet"
 )
 
 // Options configure a Server.
@@ -23,7 +26,10 @@ type Options struct {
 	ReadOnly bool     // show runs, but start and stop nothing
 	// ManageRunners lets the browser change the pools of this person's own runners.
 	ManageRunners bool
-	Hosts         []string // more names it is reached by, as a proxy's
+	// Health looks at all that the runners need. With ask it also asks the servers that jobs
+	// come from, which uses their tokens.
+	Health func(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Check
+	Hosts  []string // more names it is reached by, as a proxy's
 }
 
 // Server is the web UI on one listener.
@@ -79,7 +85,8 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /assets/{hash}/{path...}", s.serveAsset)
 	mux.HandleFunc("GET /favicon.ico", s.serveFavicon)
-	mux.HandleFunc("GET /{$}", s.overview)
+	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /project", s.overview)
 	mux.HandleFunc("GET /runs", s.runs)
 	mux.HandleFunc("GET /runs/current", s.current)
 	mux.HandleFunc("GET /runs/current/events", s.events)
@@ -93,6 +100,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /runners/events", s.runnersChanged)
 	mux.HandleFunc("GET /runners/connections", s.connections)
 	mux.HandleFunc("GET /runners/images", s.images)
+	mux.HandleFunc("GET /runners/activity", s.activity)
+	mux.HandleFunc("GET /runners/usage", s.usage)
+	mux.HandleFunc("GET /runners/health", s.healthPage)
 	mux.HandleFunc("GET /runners/check", s.workflowCheck)
 	mux.HandleFunc("GET /runners/pools/{name}", s.pool)
 	mux.HandleFunc("GET /runners/{name}", s.oneRunner)

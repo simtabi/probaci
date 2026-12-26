@@ -23,7 +23,9 @@ func runnersDown(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "down", Short: "Let running jobs finish, remove every runner, and end probaci runners up",
 		Long: `down ends a probaci runners up that runs elsewhere, as Ctrl-C there does: idle runners go,
-running jobs finish, then it ends. down waits for that; Ctrl-C here only stops the wait.`,
+running jobs finish, then it ends. down waits for that; Ctrl-C here only stops the wait.
+One that the service started stays down until you log in again, or run
+probaci runners service install.`,
 		Example: "  probaci runners down",
 		Args:    cobra.NoArgs,
 		RunE: func(cc *cobra.Command, _ []string) error {

@@ -48,7 +48,7 @@ func TestServePrintsOneDocumentAndServes(t *testing.T) {
 	}
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "Overview") {
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "What your runners did") {
 		t.Errorf("the address answered %d", resp.StatusCode)
 	}
 	if runtime.GOOS == "windows" {

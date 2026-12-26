@@ -8,9 +8,10 @@ probaci ui                        # the same command
 
 prints an address, opens it in your browser and shows:
 
-- **Overview**: the last run, recent runs with those in progress, and a form to start one;
+- **Home**: what needs a look, each project with its last run, and what your runners do;
+- **Project**: the last run, recent runs with those in progress, and a form to start one;
 - **Runs**: the newest 100 runs of the projects, from a terminal, a hook, an agent or this page, all of them or only those that failed or passed. A run's page opens with what there is to read, beside tabs for its jobs and details, and links each job's log;
-- **Runners**: [your own runners](../runners.md#in-the-browser), their pools and logs, the connections and the workflow check;
+- **Runners**: [your own runners](../runners.md#in-the-browser), their pools and logs, what they did and what that would have cost at GitHub, their health, the connections and the workflow check;
 - **Configuration**: the jobs and the settings a run uses, defaults included and secrets masked, the address of this server and the folder of the runs;
 - **Environment**: what `probaci doctor` finds, such as the languages, the container runtime and missing tools, with what needs a look first.
 

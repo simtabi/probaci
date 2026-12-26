@@ -43,7 +43,8 @@
       <div class="collapse navbar-collapse" id="menu">
         <nav aria-label="Main">
           <ul class="navbar-nav">
-            <li class="nav-item{{if eq .Nav "overview"}} active{{end}}"><a class="nav-link" href="/"{{if eq .Nav "overview"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "layout-dashboard"}}</span><span class="nav-link-title">Overview</span></a></li>
+            <li class="nav-item{{if eq .Nav "home"}} active{{end}}"><a class="nav-link" href="/"{{if eq .Nav "home"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "home"}}</span><span class="nav-link-title">Home</span></a></li>
+            <li class="nav-item{{if eq .Nav "overview"}} active{{end}}"><a class="nav-link" href="/project"{{if eq .Nav "overview"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "layout-dashboard"}}</span><span class="nav-link-title">Project</span></a></li>
             <li class="nav-item{{if eq .Nav "runs"}} active{{end}}"><a class="nav-link" href="/runs"{{if eq .Nav "runs"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "history"}}</span><span class="nav-link-title">Runs</span></a></li>
             <li class="nav-item{{if eq .Nav "runners"}} active{{end}}"><a class="nav-link" href="/runners"{{if eq .Nav "runners"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "server"}}</span><span class="nav-link-title">Runners</span></a></li>
             <li class="nav-item{{if eq .Nav "config"}} active{{end}}"><a class="nav-link" href="/config"{{if eq .Nav "config"}} aria-current="page"{{end}}><span class="nav-link-icon">{{icon "adjustments"}}</span><span class="nav-link-title">Configuration</span></a></li>
@@ -100,8 +101,11 @@
 {{define "runnertabs"}}
 <div class="page-header-tabs"><ul class="nav nav-bordered flex-nowrap overflow-x-auto overflow-y-hidden text-nowrap" aria-label="Runners">
   <li class="nav-item"><a class="nav-link{{if eq . "all"}} active{{end}}"{{if eq . "all"}} aria-current="page"{{end}} href="/runners">Now</a></li>
+  <li class="nav-item"><a class="nav-link{{if eq . "activity"}} active{{end}}"{{if eq . "activity"}} aria-current="page"{{end}} href="/runners/activity">Activity</a></li>
+  <li class="nav-item"><a class="nav-link{{if eq . "usage"}} active{{end}}"{{if eq . "usage"}} aria-current="page"{{end}} href="/runners/usage">Usage</a></li>
   <li class="nav-item"><a class="nav-link{{if eq . "images"}} active{{end}}"{{if eq . "images"}} aria-current="page"{{end}} href="/runners/images">Images</a></li>
   <li class="nav-item"><a class="nav-link{{if eq . "connections"}} active{{end}}"{{if eq . "connections"}} aria-current="page"{{end}} href="/runners/connections">Connections</a></li>
+  <li class="nav-item"><a class="nav-link{{if eq . "health"}} active{{end}}"{{if eq . "health"}} aria-current="page"{{end}} href="/runners/health">Health</a></li>
   <li class="nav-item"><a class="nav-link{{if eq . "check"}} active{{end}}"{{if eq . "check"}} aria-current="page"{{end}} href="/runners/check">Workflow check</a></li>
 </ul></div>
 {{end}}
@@ -150,3 +154,7 @@
   </table>
 </div>
 {{end}}
+
+{{define "checks"}}<div class="list-group list-group-flush">
+  {{range .}}<div class="list-group-item"><div class="row g-2 align-items-start"><div class="col"><h2 class="h4 mb-0">{{plain .Name}}</h2><div class="text-secondary text-break">{{plain .Detail}}</div>{{if .Fix}}<div class="text-break mt-1">{{plain .Fix}}</div>{{end}}</div><div class="col-auto">{{template "status" .Status}}</div></div></div>{{end}}
+</div>{{end}}

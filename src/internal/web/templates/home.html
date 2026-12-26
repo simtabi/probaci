@@ -1,0 +1,27 @@
+{{define "content"}}{{with .Data}}
+{{template "header" "Home"}}
+<div class="page-body"><div class="container-xl">
+<div class="visually-hidden" role="status" id="runners-said"></div>
+<div id="runners" data-events="/runners/events" data-summary="{{.Summary}}">
+<div class="row row-deck row-cards">
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "server"}}</span></div><div class="col"><div class="text-secondary">Runners</div><div class="h3 mb-0">{{if not .Up}}{{template "label" dict "Class" "status-secondary" "Text" "not running"}}{{else if .Last.Draining}}{{template "label" dict "Class" "status-yellow" "Text" "draining"}}{{else}}{{template "label" dict "Class" "status-green" "Text" "running"}}{{end}}</div><div class="text-secondary small text-truncate">{{if .Up}}{{if .Last.Service}}started by this computer{{else}}in a terminal{{end}}{{else}}no job is taken{{end}}</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "player-play"}}</span></div><div class="col"><div class="text-secondary">Working now</div><div class="h3 mb-0">{{.Busy}}</div><div class="text-secondary small text-truncate">{{jobs .Waiting}} waiting</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "clock"}}</span></div><div class="col"><div class="text-secondary">Today</div><div class="h3 mb-0">{{jobs .Today.Jobs}}</div><div class="text-secondary small text-truncate">{{.Today.Minutes}} minutes, {{.Today.Failed}} failed</div></div></div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="row align-items-center g-3"><div class="col-auto d-none d-sm-block"><span class="avatar">{{icon "folder"}}</span></div><div class="col"><div class="text-secondary">Projects</div><div class="h3 mb-0">{{len .Projects}}</div><div class="text-secondary small text-truncate">{{len .Pools}} pool{{if ne (len .Pools) 1}}s{{end}}</div></div></div></div></div></div>
+  <div class="col-12"><section class="card" aria-labelledby="look">
+    <div class="card-header"><h2 class="card-title" id="look">To look at</h2></div>
+    {{if .Matters}}<div class="list-group list-group-flush">{{range .Matters}}<div class="list-group-item"><div class="row g-2 align-items-center"><div class="col"><h3 class="h4 mb-0">{{.Title}}</h3><div class="text-secondary text-break">{{.Text}}</div></div><div class="col-auto"><a class="btn btn-sm" href="{{.Link}}">{{.LinkText}}</a></div></div></div>{{end}}</div>
+    {{else}}<div class="card-body text-secondary">Nothing. The last runs passed{{if .Pools}} and your runners take jobs{{end}}.</div>{{end}}
+  </section></div>
+  <div class="col-lg-6"><section class="card" aria-labelledby="projects">
+    <div class="card-header"><h2 class="card-title" id="projects">Projects</h2><div class="card-actions"><a class="btn btn-sm" href="/runs">All runs</a></div></div>
+    <div class="list-group list-group-flush list-group-hoverable">{{range .Projects}}<div class="list-group-item"><div class="row g-2 align-items-center"><div class="col text-break"><a class="text-reset fw-medium" href="/project?project={{.Index}}">{{base .Root}}</a><div class="text-secondary small">{{with .Last}}{{plain .Tier}}, <a class="link-secondary" href="/runs/{{.ID}}">{{stamp .Started}}</a>{{else}}no run yet{{end}}</div></div>{{with .Last}}<div class="col-auto">{{template "status" .Status}}</div>{{end}}</div></div>{{end}}</div>
+  </section></div>
+  <div class="col-lg-6"><section class="card" aria-labelledby="recent">
+    <div class="card-header"><h2 class="card-title" id="recent">What your runners did</h2><div class="card-actions"><a class="btn btn-sm" href="/runners/activity">All of it</a></div></div>
+    {{if .Events}}{{template "happened" .Events}}{{else}}<div class="card-body text-secondary">Nothing yet. {{if .Connections}}They start when a job waits.{{else}}<a href="/runners">Your own runners</a> can do the jobs of GitHub, GitLab, Gitea and Forgejo.{{end}}</div>{{end}}
+  </section></div>
+</div>
+</div>
+</div></div>
+{{end}}{{end}}
