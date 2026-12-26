@@ -2,7 +2,9 @@ package fleet
 
 import (
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -188,11 +190,49 @@ func TestTheOtherScriptsCheckWhatTheyDownload(t *testing.T) {
 	if gone := strings.Index(script, `rm -f "$HOME/probaci-password"`); gone < 0 || gone > strings.Index(script, "curl ") {
 		t.Error("the password stays in the VM")
 	}
-	// What only shows a setting does not change it: macOS has no "softwareupdate --schedule off".
-	if !strings.Contains(script, "AutomaticCheckEnabled") || !strings.Contains(script, `*" off"*`) || strings.Contains(script, "--schedule off") {
-		t.Error("nothing makes sure that macOS updates are off")
-	}
 	if _, err := (Choice{}).Script("plan9"); err == nil {
 		t.Error("there is a script for another system")
+	}
+}
+
+// macOS 27 says it looks for updates whatever is set, so the script has to go by the
+// settings that fetch and install them, and stop when macOS keeps one of them on.
+func TestTheMacOSScriptTurnsUpdatesOff(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Log("there is no bash here")
+		return
+	}
+	script, _ := Choice{}.Script("macos")
+	_, part, begins := strings.Cut(script, "\nupdates=")
+	part, _, ends := strings.Cut(part, "\ndone\n")
+	if !begins || !ends {
+		t.Fatal("the script does not turn updates off")
+	}
+	// A stand-in for sudo and defaults: it keeps the setting $stubborn on.
+	const mac = `set -euo pipefail
+sudo() { "$@"; }
+defaults() {
+  case "$1" in
+    write) [ "$3" = "$stubborn" ] || echo "$3" >>"$settings" ;;
+    read) if grep -qx "$3" "$settings"; then echo 0; else echo 1; fi ;;
+  esac
+}
+softwareupdate() { echo "Automatic checking for updates is turned on"; }
+`
+	for _, stubborn := range []string{"", "AutomaticDownload", "AutomaticallyInstallMacOSUpdates", "ConfigDataInstall", "CriticalUpdateInstall"} {
+		settings := filepath.Join(t.TempDir(), "settings")
+		if err := os.WriteFile(settings, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(bash, "-c", mac+"updates="+part+"\ndone")
+		c.Env = append(os.Environ(), "settings="+settings, "stubborn="+stubborn)
+		out, err := c.CombinedOutput()
+		if stubborn == "" && err != nil {
+			t.Errorf("updates are off, and the script stops: %v\n%s", err, out)
+		}
+		if stubborn != "" && (err == nil || !strings.Contains(string(out), stubborn)) {
+			t.Errorf("macOS keeps %s on, and the script goes on: %v\n%s", stubborn, err, out)
+		}
 	}
 }

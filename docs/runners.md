@@ -152,8 +152,9 @@ Each download is checked against the checksum its makers published, and each run
 - **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
 - **It needs space** while it is made: 15 GB for Ubuntu on arm64, 21 GB for Ubuntu on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
+- **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
 - **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system windows` or `macos`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
-- **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system.
+- **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
 

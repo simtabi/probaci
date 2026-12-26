@@ -27,14 +27,13 @@ sudo -n true 2>/dev/null || {
 sudo /bin/sh -c "$write"
 sudo visudo -c -f /etc/sudoers.d/90-probaci >/dev/null
 
-# An update of macOS would begin in every clone anew.
-for what in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates; do
-  sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate "$what" -bool false
+# An update of macOS would begin in every clone anew. That macOS 27 looks for one cannot be
+# turned off: it deletes AutomaticCheckEnabled. It must not fetch or install what it finds.
+updates=/Library/Preferences/com.apple.SoftwareUpdate
+for what in AutomaticDownload AutomaticallyInstallMacOSUpdates ConfigDataInstall CriticalUpdateInstall; do
+  sudo defaults write "$updates" "$what" -bool false
+  [ "$(sudo defaults read "$updates" "$what")" = 0 ] || { echo "macOS keeps $what on, so it would update itself in every clone" >&2; exit 1; }
 done
-case "$(softwareupdate --schedule 2>&1)" in
-  *" off"*) ;;
-  *) echo "macOS still looks for updates by itself" >&2; exit 1 ;;
-esac
 sudo systemsetup -setcomputersleep Never >/dev/null 2>&1 || true
 
 # Git, make and the compilers come with Apple's command line tools. Without this file
