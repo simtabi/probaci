@@ -3,6 +3,7 @@ package fleet_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/simtabi/probaci/src/internal/fleet"
 	"github.com/simtabi/probaci/src/internal/testutil"
@@ -99,6 +102,70 @@ func TestWhatCannotBeAConnectionOrAPool(t *testing.T) {
 	must(t, err)
 	if len(s.Pools) != 0 || len(s.Connections) != 1 {
 		t.Errorf("a refused change was kept: %+v", s)
+	}
+}
+
+func TestWhatCannotBeAConnectionOrAPoolOnGitLab(t *testing.T) {
+	testutil.Isolate(t)
+	good := fleet.Connection{Name: "widgets", Platform: "gitlab", Repo: "acme/apps/widgets", Token: "env:SOME_NAME"}
+	secret := fmt.Sprintf("glpat-%s", testutil.Hex(t, 18))
+	for name, change := range map[string]func(*fleet.Connection){
+		"the GitHub CLI's token": func(c *fleet.Connection) { c.Token = "gh" },
+		"a token itself":         func(c *fleet.Connection) { c.Token = secret },
+		"no place":               func(c *fleet.Connection) { c.Repo = "" },
+		"two places":             func(c *fleet.Connection) { c.Org = "acme" },
+		"a group as a project":   func(c *fleet.Connection) { c.Repo = "acme" },
+		"a way out":              func(c *fleet.Connection) { c.Repo = "acme/../other" },
+		"a question":             func(c *fleet.Connection) { c.Repo = "acme/widgets?x=1" },
+		"an address not https":   func(c *fleet.Connection) { c.API = "http://git.example.com/api/v4" },
+		"an address of GitHub's": func(c *fleet.Connection) { c.API = "https://git.example.com/api/v3" },
+		"an address with a name": func(c *fleet.Connection) { c.API = "https://someone@git.example.com/api/v4" },
+	} {
+		c := good
+		change(&c)
+		if err := save(t, func(s *fleet.Setup) error { return s.Connect(c) }); err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("%s was accepted, or the error shows the token: %v", name, err != nil)
+		}
+	}
+	must(t, save(t, func(s *fleet.Setup) error { return s.Connect(good) }))
+	again := good
+	again.Name, again.API = "again", "https://GitLab.com/api/v4/"
+	if save(t, func(s *fleet.Setup) error { return s.Connect(again) }) == nil {
+		t.Error("the same project was connected twice")
+	}
+	// The same path elsewhere is another place.
+	must(t, save(t, func(s *fleet.Setup) error {
+		return errors.Join(
+			s.Connect(fleet.Connection{Name: "small", Platform: "gitlab", Repo: "acme/widgets", Token: "env:SOME_NAME"}),
+			s.Connect(fleet.Connection{Name: "hub", Platform: "github", Repo: "acme/widgets", Token: "gh"}),
+			s.Connect(fleet.Connection{Name: "own", Platform: "gitlab", Repo: good.Repo, API: "https://git.example.com/api/v4", Token: "env:SOME_NAME"}))
+	}))
+	pool := fleet.Pool{Name: "fast", On: "widgets", Backend: "vm", Max: 1, CPUs: 1, Labels: []string{"ubuntu-latest"}} // nobody's there
+	for _, backend := range []string{"container", "host"} {
+		p := pool
+		p.Backend = backend
+		if err := save(t, func(s *fleet.Setup) error { return s.AddPool(p) }); err == nil || !strings.Contains(err.Error(), "in VMs only") {
+			t.Errorf("%s: %v", backend, err)
+		}
+	}
+	must(t, save(t, func(s *fleet.Setup) error { return s.AddPool(pool) }))
+	s, err := fleet.Load()
+	must(t, err)
+	if got := strings.Join(s.Pools[0].Labels, ","); got != "ubuntu-latest" {
+		t.Errorf("labels are %s", got)
+	}
+	if len(s.PoolsOn("gitlab")) != 1 || len(s.PoolsOn("github")) != 0 {
+		t.Error("the pool is not on GitLab")
+	}
+	c, _ := s.Connection("widgets")
+	p := s.Pools[0]
+	with := fleet.Snippet(p, c)
+	p.Labels = nil
+	for text, want := range map[string]string{with: "  tags: [ubuntu-latest]\n  timeout: 180 minutes\n", fleet.Snippet(p, c): "test:\n  timeout: 180 minutes\n"} {
+		var job map[string]any
+		if err := yaml.Unmarshal([]byte(text), &job); err != nil || !strings.Contains(text, want) || !strings.Contains(text, fleet.GitLabFork+"\n      when: never") {
+			t.Errorf("%v %s", err, text)
+		}
 	}
 }
 

@@ -277,7 +277,7 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 	bin := filepath.Join(w.dir, "vmpal")
 	check := func(want string) {
 		t.Helper()
-		if err := CheckBase(context.Background(), bin, "base"); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+		if err := CheckBase(context.Background(), bin, "base", "github"); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%v, not %q", err, want)
 		}
 	}
@@ -301,9 +301,9 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 }
 
 func TestACloneGetsNothingOfThisComputer(t *testing.T) {
-	args := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "linux", "n", "/f")
+	args := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "github", "linux", "n", "/f")
 	i := slices.Index(args, "--")
-	windows := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "windows", "n", "/f")
+	windows := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "github", "windows", "n", "/f")
 	if !slices.Equal(args[:i+1], windows[:i+1]) || args[i+1] != "/bin/sh" || windows[i+1] != "powershell.exe" {
 		t.Errorf("%v\n%v", args, windows)
 	}

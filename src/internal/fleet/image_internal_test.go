@@ -130,7 +130,7 @@ func TestAnImageIsBuiltAndWrittenDown(t *testing.T) {
 	if err != nil || work.Running() || work.Ended == "" || work.Error != "" || work.Doing != "build" || !slices.Equal(work.Steps, w.said) || len(work.Steps) < 4 {
 		t.Errorf("%+v %v", work, err)
 	}
-	if err := CheckBase(context.Background(), w.shop.VMPal, "probaci-base"); err != nil {
+	if err := CheckBase(context.Background(), w.shop.VMPal, "probaci-base", "github"); err != nil {
 		t.Error(err)
 	}
 	argv, _ := os.ReadFile(filepath.Join(w.dir, "argv"))
@@ -276,7 +276,7 @@ func TestOnlyItsOwnUnusedImageIsRemoved(t *testing.T) {
 func TestAnImageWithoutGitHubsRunnerIsNotCloned(t *testing.T) {
 	w := newShop(t)
 	w.build("base", Choice{Only: []string{"gitlab"}})
-	if err := CheckBase(context.Background(), w.shop.VMPal, "base"); err == nil || !strings.Contains(err.Error(), "GitHub's runner is not in") {
+	if err := CheckBase(context.Background(), w.shop.VMPal, "base", "github"); err == nil || !strings.Contains(err.Error(), "GitHub's runner is not in") {
 		t.Error(err)
 	}
 }
@@ -388,7 +388,7 @@ func TestImagesOfWindowsAndMacOS(t *testing.T) {
 				t.Errorf("%s: %q is there in\n%s", system, n, argv)
 			}
 		}
-		if err := CheckBase(context.Background(), w.shop.VMPal, "one"); err != nil {
+		if err := CheckBase(context.Background(), w.shop.VMPal, "one", "github"); err != nil {
 			t.Errorf("%s: %v", system, err)
 		}
 		if system == "macos" { // the password is on this computer only while it is needed
@@ -529,7 +529,7 @@ func TestANoteAboutAnotherVMIsNotBelieved(t *testing.T) {
 	if _, err := w.shop.Build(context.Background(), "one", "windows", "arm64", Choice{}); err != nil {
 		t.Fatal(err)
 	}
-	check := func() error { return CheckBase(context.Background(), w.shop.VMPal, "one") }
+	check := func() error { return CheckBase(context.Background(), w.shop.VMPal, "one", "github") }
 	if err := check(); err != nil {
 		t.Fatal(err)
 	}

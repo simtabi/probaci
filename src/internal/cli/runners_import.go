@@ -54,7 +54,7 @@ It changes nothing of ci-vm's. Stop ci-vm before probaci runners up, or both tak
 				return exitcode.New(exitcode.Usage, "%v", err)
 			}
 			if made != nil {
-				client, err := fleet.OnGitHub(*made)
+				client, err := fleet.On(*made)
 				if err != nil {
 					return err
 				}

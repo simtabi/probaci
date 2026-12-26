@@ -12,14 +12,14 @@
         <div class="tab-pane{{if eq $open "about"}} active{{end}}" id="about"><div class="card-body"><dl class="datagrid mb-0">
         <div class="datagrid-item"><dt class="datagrid-title">State</dt><dd class="datagrid-content d-flex align-items-center gap-2">{{template "label" dict "Class" .Class "Text" .State}}{{if $.Manage}}{{template "pausebutton" dict "Pool" .Row "CSRF" $.CSRF}}{{end}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Running</dt><dd class="datagrid-content">{{.Here}} of {{.Max}}, at least {{.Min}}</dd></div>
-        <div class="datagrid-item"><dt class="datagrid-title">Serves</dt><dd class="datagrid-content text-break">{{.Place}}</dd></div>
+        <div class="datagrid-item"><dt class="datagrid-title">Serves</dt><dd class="datagrid-content text-break">{{.Place}} at {{.Site}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Runs in</dt><dd class="datagrid-content">{{if eq .Backend "container"}}a new container for each job{{else if eq .Backend "vm"}}a new clone of the VM {{.Base}} for each job{{else}}{{.Backend}}{{end}}</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Labels</dt><dd class="datagrid-content"><div class="badges-list">{{range .Labels}}<span class="badge">{{.}}</span>{{end}}</div></dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Each runner</dt><dd class="datagrid-content">{{.CPUs}} processors, {{.Memory}} memory</dd></div>
         <div class="datagrid-item"><dt class="datagrid-title">Longest job</dt><dd class="datagrid-content">{{.Timeout}}</dd></div>
       </dl>{{if .Why}}<p class="text-break mt-3 mb-0">{{.Why}}</p>{{end}}</div></div>
         <div class="tab-pane{{if eq $open "here"}} active{{end}}" id="here">{{if .Runners}}{{template "runners" .Runners}}{{else}}<div class="card-body text-secondary">None.</div>{{end}}</div>
-        <div class="tab-pane{{if eq $open "use"}} active{{end}}" id="use"><div class="card-body"><p class="text-secondary">Put this in a workflow. The <code>if</code> line keeps pull requests from forks away from this computer.</p><pre class="mb-0" tabindex="0" role="region" aria-label="Workflow"><code>{{.Snippet}}</code></pre></div></div>
+        <div class="tab-pane{{if eq $open "use"}} active{{end}}" id="use"><div class="card-body"><p class="text-secondary">{{if eq .Site "GitLab"}}Put this in <code>.gitlab-ci.yml</code>. The first rule keeps merge requests from forks away from this computer.{{else}}Put this in a workflow. The <code>if</code> line keeps pull requests from forks away from this computer.{{end}}</p><pre class="mb-0" tabindex="0" role="region" aria-label="Workflow"><code>{{.Snippet}}</code></pre></div></div>
       </div>
     </section>
   </div>

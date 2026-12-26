@@ -363,6 +363,47 @@ func TestAChangeOfTheRunnersReachesTheBrowser(t *testing.T) {
 	}
 }
 
+func TestAPoolOnGitLabIsDrawnAndMade(t *testing.T) {
+	testutil.Isolate(t)
+	t.Setenv("PBC_TEST_RUNNERS", testutil.Hex(t, 20))
+	lab := strings.NewReplacer("platform: github", "platform: gitlab", "acme/widgets", "acme/apps/widgets", "token:", "api: 'https://127.0.0.1:1/api/v4', token:").Replace(oneConnection)
+	pool := strings.NewReplacer("backend: container", "backend: vm", "self-hosted, ", "").Replace(onePool)
+	setup(t, lab+pool)
+	st := running()
+	st.Unread = map[string]string{"widgets": "the token has expired"}
+	saw(t, st)
+	b := managing(t)
+	for path, want := range map[string][]string{
+		"/runners":                   {"GitLab not asked"},
+		"/runners/pools/fast":        {"acme/apps/widgets at GitLab", ".gitlab-ci.yml", "tags: [linux]"},
+		"/runners/connections":       {"GitLab: acme/apps/widgets"},
+		"/runners/connections?ask=1": {"GitLab cannot be reached"},
+		"/runners/new-pool":          {"acme/apps/widgets (GitLab)"},
+	} {
+		body := b.get(path).Body.String()
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: %q is missing", path, w)
+			}
+		}
+	}
+	form := url.Values{"name": {"more"}, "on": {"widgets"}, "labels": {""}, "min": {"0"}, "max": {"1"}, "cpus": {"1"}, "memory": {"1"}, "minutes": {"60"}, "vm": {""}, "backend": {"container"}}
+	if w := b.post("/runners/new-pool", form); w.Code != 400 || !strings.Contains(w.Body.String(), "in VMs only") {
+		t.Errorf("a container: %d", w.Code)
+	}
+	form.Set("backend", "vm")
+	if w := b.post("/runners/new-pool", form); w.Code != 303 {
+		t.Errorf("a VM: %d %s", w.Code, w.Body.String())
+	}
+	got, err := fleet.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := got.Pool("more"); !ok || len(p.Labels) != 0 {
+		t.Errorf("%+v %v", p, ok)
+	}
+}
+
 func TestConnectionsAskOnlyWhenTold(t *testing.T) {
 	testutil.Isolate(t)
 	secret := testutil.Hex(t, 20)

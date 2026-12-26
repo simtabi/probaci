@@ -77,7 +77,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/p
 - [Go and Python](docs/tools/api.md) — run the checks from your own program
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
-- [Your own runners](docs/runners.md) — run GitHub's jobs on this computer, in containers, and keep strangers out
+- [Your own runners](docs/runners.md) — run the jobs of GitHub and GitLab on this computer, in VMs or containers, and keep strangers out
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
 - [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it
 - [Sandbox](docs/sandbox.md) — the agent image as a sandbox

@@ -20,7 +20,7 @@ func runnersDoctor(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "doctor", Short: "Check all that your own runners need, and say how to fix each",
 		Long: `doctor checks the container runtime and the VMs to clone, the free space and the clock of
-this computer, and whether GitHub still accepts the runner probaci uses. It asks GitHub about each connection,
+this computer, and whether GitHub still accepts the runner probaci uses. It asks each connection's server,
 and looks at each pool and at probaci runners up. It changes nothing. It exits 4 when something fails.`,
 		Example: "  probaci runners doctor --json",
 		Args:    cobra.NoArgs,
@@ -127,15 +127,19 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 	}
 	checked := map[string]bool{}
 	for _, p := range setup.Pools {
-		if p.Backend != "vm" || checked[p.Base()] {
+		conn, _ := setup.Connection(p.On)
+		if p.Backend != "vm" || checked[conn.Platform+" "+p.Base()] {
 			continue
 		}
-		checked[p.Base()] = true
-		if err := fleet.CheckBase(ctx, vmpal, p.Base()); err != nil {
+		again := checked["github "+p.Base()] || checked["gitlab "+p.Base()]
+		checked[conn.Platform+" "+p.Base()] = true
+		if err := fleet.CheckBase(ctx, vmpal, p.Base(), conn.Platform); err != nil {
 			add("VM "+p.Base(), "fail", err.Error(), "probaci runners image --help")
 			continue
 		}
-		out = append(out, imageDoctor(p.Base(), images))
+		if !again {
+			out = append(out, imageDoctor(p.Base(), images))
+		}
 	}
 	if err := setup.FitGuests(nil); err != nil {
 		add("pools", "fail", err.Error(), "probaci runners pool edit NAME --max N --memory 4g")
@@ -146,15 +150,17 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 				out = append(out, spaceCheck(free))
 			}
 		}
+	}
+	if pools := setup.PoolsOn("github"); len(pools) > 0 {
 		u, err := fleet.Newest(ctx)
-		ours := slices.ContainsFunc(setup.Pools, func(p fleet.Pool) bool { return p.Image == "" })
+		ours := slices.ContainsFunc(pools, func(p fleet.Pool) bool { return p.Image == "" })
 		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {
-		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME")
+		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect gitlab GROUP/PROJECT")
 	}
 	for _, conn := range setup.Connections {
-		client, err := fleet.OnGitHub(conn)
+		client, err := fleet.On(conn)
 		if err == nil {
 			err = client.Usable(ctx, conn)
 		}
@@ -172,14 +178,18 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			limit, err = client.Limit(ctx)
 		}
 		if err != nil {
-			add("connection "+conn.Name, "fail", err.Error(), "give the token the right to read the organisation's private repositories")
+			add("connection "+conn.Name, "fail", err.Error(), "give the token the right to read what is private in "+conn.Place())
 			continue
 		}
-		every := fleet.Pace(1+2*len(repos), limit, len(setup.Connections)).Round(time.Second)
-		add("connection "+conn.Name, "ok", fmt.Sprintf("the token may manage the runners of %s; its %d private repositories are looked at every %s", conn.Place(), len(repos), every), "")
+		each, what := 2, "repositories" // GitHub is asked for the queued and for the running
+		if conn.Platform == "gitlab" {
+			each, what = 1, "projects"
+		}
+		every := fleet.Pace(1+each*len(repos), limit, len(setup.Connections)).Round(time.Second)
+		add("connection "+conn.Name, "ok", fmt.Sprintf("the token may manage the runners of %s; its %d private %s are looked at every %s", conn.Place(), len(repos), what, every), "")
 	}
 	if len(setup.Connections) > 0 && len(setup.Pools) == 0 {
-		add("pools", "warn", "none yet", "probaci runners pool add NAME --on "+setup.Connections[0].Name+" --backend container")
+		add("pools", "warn", "none yet", "probaci runners pool add NAME --on "+setup.Connections[0].Name)
 	}
 	for _, p := range setup.Pools {
 		switch why := setup.Obstacle(p); {

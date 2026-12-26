@@ -61,7 +61,7 @@ type Event struct {
 
 // Supervisor starts runners in containers and VMs and clears up after them. Nothing else
 // starts one. What runs is asked of the container runtime, of the lock each VM's runner
-// holds, and of GitHub each time, so a supervisor that was killed leaves nothing the next
+// holds, and of the platform each time, so a supervisor that was killed leaves nothing the next
 // one cannot find.
 type Supervisor struct {
 	Bin    string // the container runtime, or "" where there is none
@@ -69,12 +69,12 @@ type Supervisor struct {
 	Only   string // one pool, or every one
 	Once   bool   // start one runner, wait for it to end, and stop
 	Dry    bool   // only say what would be done
-	Client func(Connection) (GitHub, error)
+	Client func(Connection) (Platform, error)
 	Now    func() time.Time
 	Say    func(Event)
 
 	id       string
-	clients  map[string]GitHub
+	clients  map[string]Platform
 	looks    map[string]look      // by connection
 	busy     map[string]time.Time // since when, by runner
 	quiet    map[string]time.Time // no new runner before, by pool
@@ -86,7 +86,7 @@ type Supervisor struct {
 	refused  error             // why Once could not start it
 	seen     *Status           // what this look saw, for the pages; nil outside Up
 	why      map[string]string // the last failure, by pool
-	missing  map[string]int    // looks in a row in which GitHub did not list it, by runner
+	missing  map[string]int    // looks in a row in which the platform did not list it, by runner
 	blind    bool              // the last look could not see everything
 	unseen   error             // why it could not see the runner End looks after
 	stop     context.Context   // ends when no more work is wanted; nil outside Up
@@ -148,7 +148,7 @@ func (s *Supervisor) open(ctx context.Context) (*store.Lock, error) {
 		lock.Release()
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	s.clients, s.busy, s.quiet = map[string]GitHub{}, map[string]time.Time{}, map[string]time.Time{}
+	s.clients, s.busy, s.quiet = map[string]Platform{}, map[string]time.Time{}, map[string]time.Time{}
 	s.failures, s.said, s.images = map[string]int{}, map[string]string{}, map[string]bool{}
 	s.halted, s.why, s.looks, s.missing = map[string]bool{}, map[string]string{}, map[string]look{}, map[string]int{}
 	return lock, nil
@@ -237,7 +237,8 @@ func (s *Supervisor) Up(ctx context.Context, hurry func() (context.Context, cont
 	}()
 	s.publish() // a download can take minutes, and runners down has to find this supervisor
 	for _, p := range pools {
-		if err := s.fetch(ctx, p); ctx.Err() != nil {
+		c, _ := setup.Connection(p.On)
+		if err := s.fetch(ctx, c, p); ctx.Err() != nil {
 			break // it was told to stop, which is no failure
 		} else if err != nil {
 			return err
@@ -486,9 +487,11 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			}
 		}
 	}
+	// GitLab calls a runner online for two hours after it was last heard of, so there that
+	// says nothing; whether it has a job is asked before it goes.
 	for _, r := range listed {
 		part := runnerRe.FindStringSubmatch(r.Name)
-		if part == nil || part[2] != s.id || s.Only != "" && part[1] != s.Only || r.Status != "offline" || r.Busy || s.sole != "" ||
+		if part == nil || part[2] != s.id || s.Only != "" && part[1] != s.Only || r.Status != "offline" && c.Platform != "gitlab" || r.Busy || s.sole != "" ||
 			l.hidden(part[1]) || slices.ContainsFunc(l.all, func(m machine) bool { return m.name == r.Name }) {
 			continue
 		}
@@ -581,7 +584,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 					return alive, err
 				}
 			}
-			s.say("stopped", m.pool, m.name, "GitHub no longer knows it")
+			s.say("stopped", m.pool, m.name, c.Site()+" no longer knows it")
 		default:
 			idle[m.pool] = append(idle[m.pool], m)
 			if stage[m.name] = "starting"; r.Status == "online" {
@@ -600,7 +603,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 		if m.place == "" && at[m.name].ID != m.runner {
 			return nil // started by an earlier version, so its number may be another's
 		}
-		// GitHub decides whether it is still idle, so no job is cut off.
+		// The platform is asked whether it is still idle, so no job is cut off.
 		gone, err := g.Remove(ctx, c, m.runner)
 		if err != nil || !gone {
 			return err
@@ -620,6 +623,8 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				err = retire(m, "someone asked for that")
 			case i >= 0 && !m.started.After(pools[i].changed()):
 				err = retire(m, "its pool was changed since it started")
+			case at[m.name].Paused: // by a removal that was cut off, or by someone
+				err = retire(m, "it was paused at "+c.Site())
 			}
 			if err != nil {
 				return alive, err
@@ -689,7 +694,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 			}
 		} else {
 			for _, job := range s.looks[c.Name].jobs {
-				if serves(p.Labels, job) {
+				if c.serves(p.Labels, job) {
 					waiting++
 				}
 			}
@@ -736,7 +741,7 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 }
 
 // look reads the jobs that wait, unless it is too soon for that, and says whether it did.
-func (s *Supervisor) look(ctx context.Context, g GitHub, c Connection, connections int) (bool, error) {
+func (s *Supervisor) look(ctx context.Context, g Platform, c Connection, connections int) (bool, error) {
 	last := s.looks[c.Name]
 	if s.Now().Before(last.next) {
 		return false, nil
@@ -758,7 +763,7 @@ func (s *Supervisor) look(ctx context.Context, g GitHub, c Connection, connectio
 }
 
 // start registers a runner and starts its container.
-func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) (machine, error) {
+func (s *Supervisor) start(ctx context.Context, g Platform, c Connection, p Pool) (machine, error) {
 	// Asked each time: a repository can become public.
 	if err := g.Usable(ctx, c); err != nil {
 		return machine{}, err
@@ -767,7 +772,7 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 		s.say("started", p.Name, "", "would start a runner")
 		return machine{}, nil
 	}
-	if err := s.fetch(ctx, p); err != nil {
+	if err := s.fetch(ctx, c, p); err != nil {
 		return machine{}, err
 	}
 	name := prefix + p.Name + "-" + s.id + "-" + random(3)
@@ -777,7 +782,7 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 	}
 	limit, _ := time.ParseDuration(p.Timeout) // checked when the pool was read
 	m := machine{name: name, pool: p.Name, on: c.Name, place: c.where(), limit: limit, alive: true, vm: p.Backend == "vm", runner: id, started: s.Now()}
-	if err := s.launch(ctx, p, m, registration); err != nil {
+	if err := s.launch(ctx, c, p, m, registration); err != nil {
 		_ = s.remove(ctx, m)
 		_, removed := g.Remove(ctx, c, id)
 		return machine{}, errors.Join(err, removed)
@@ -786,9 +791,9 @@ func (s *Supervisor) start(ctx context.Context, g GitHub, c Connection, p Pool) 
 	return m, nil
 }
 
-func (s *Supervisor) launch(ctx context.Context, p Pool, m machine, registration string) error {
+func (s *Supervisor) launch(ctx context.Context, c Connection, p Pool, m machine, registration string) error {
 	if m.vm {
-		return s.launchVM(p, m, registration)
+		return s.launchVM(c, p, m, registration)
 	}
 	dir, err := Dir()
 	if err != nil {
@@ -823,9 +828,9 @@ func Args(p Pool, name, on, place, id string, number int64, started time.Time, e
 }
 
 // fetch makes sure that there is something to start a runner from.
-func (s *Supervisor) fetch(ctx context.Context, p Pool) error {
+func (s *Supervisor) fetch(ctx context.Context, c Connection, p Pool) error {
 	if p.Backend == "vm" {
-		return CheckBase(ctx, s.VMPal, p.Base())
+		return CheckBase(ctx, s.VMPal, p.Base(), c.Platform)
 	}
 	if s.Bin == "" {
 		return exitcode.New(exitcode.Environment, "pool %s needs a container runtime, and none was found; install Docker or Podman", p.Name)
@@ -927,8 +932,8 @@ func (s *Supervisor) containers(ctx context.Context) ([]machine, error) {
 }
 
 // finish keeps the log of an ended runner and removes the rest of it. listed is what
-// GitHub said of it in this look.
-func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machine, listed Runner) error {
+// the platform said of it in this look.
+func (s *Supervisor) finish(ctx context.Context, g Platform, c Connection, m machine, listed Runner) error {
 	if s.Dry {
 		s.say("removed", m.pool, m.name, "would remove what is left of it")
 		return nil
@@ -940,6 +945,13 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 			kept = "probaci runners logs " + m.name + " shows its log"
 		}
 	}
+	unused := s.busy[m.name].IsZero() && listed.Name == m.name && !listed.Busy
+	if unused { // asked first: the answer goes with the runner
+		var err error
+		if unused, err = g.Unused(ctx, m.runner); err != nil {
+			return err
+		}
+	}
 	gone := true
 	if m.place != "" || listed.ID == m.runner { // else its number may be another's
 		var err error
@@ -948,13 +960,11 @@ func (s *Supervisor) finish(ctx context.Context, g GitHub, c Connection, m machi
 		}
 	}
 	if !gone {
-		kept += "; GitHub still counts a job on it, and will drop it"
+		kept += "; " + c.Site() + " still counts a job on it; it goes once that ends"
 	}
 	if err := s.remove(ctx, m); err != nil {
 		return err
 	}
-	// GitHub drops a runner once it has done its job.
-	unused := s.busy[m.name].IsZero() && listed.Name == m.name && !listed.Busy
 	answered(askPrefix + m.name)
 	halted := s.halted[m.name]
 	delete(s.busy, m.name)

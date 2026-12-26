@@ -38,7 +38,7 @@ func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.OnGitHub, Now: time.Now, Say: say}, nil
+	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.On, Now: time.Now, Say: say}, nil
 }
 
 func eventLine(w io.Writer, e fleet.Event) {

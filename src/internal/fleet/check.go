@@ -33,6 +33,10 @@ type Report struct {
 	Findings []Finding `json:"findings"`
 }
 
+// GitLabFork is true for a merge request from a fork. GitLab runs those in the fork, but
+// a member can start one in the project itself.
+const GitLabFork = `$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID`
+
 // Guard keeps a job that others could start with a fork's pull request off the runner.
 const Guard = "github.event_name != 'pull_request' || " + sameRepo
 
@@ -279,8 +283,23 @@ func bare(s string) string {
 }
 
 // Snippet is a job that uses the pool.
-func Snippet(p Pool) string {
+func Snippet(p Pool, c Connection) string {
 	limit, _ := time.ParseDuration(p.Timeout) // checked when the pool was read
+	if c.Platform == "gitlab" {
+		tags := ""
+		if len(p.Labels) > 0 {
+			tags = fmt.Sprintf("  tags: [%s]\n", strings.Join(p.Labels, ", "))
+		}
+		return fmt.Sprintf(`test:
+%s  timeout: %d minutes
+  rules:
+    - if: %s
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - make test
+`, tags, int(limit.Minutes()), GitLabFork)
+	}
 	return fmt.Sprintf(`jobs:
   test:
     if: %s
