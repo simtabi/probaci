@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can run your GitHub Actions, GitLab, Gitea and Forgejo jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
+probaci can run your GitHub Actions, GitLab, Gitea, Forgejo and Woodpecker jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ## Connect a repository
 
@@ -59,6 +59,23 @@ Everything works as for GitHub, with these differences:
 - **An organisation has to be private itself.** Its members then are the only ones who see its repositories.
 - **For Forgejo use a pool with Ubuntu**: it has a runner for Linux only. Actions written in JavaScript run with the Node.js of the image, or with the one that comes with GitHub's runner, which `image build --only forgejo` leaves out.
 - **`uses: actions/checkout@v7`** means what the server's settings say, which is not always GitHub. The job that `probaci runners snippet` prints has the whole address.
+
+### Connect Woodpecker
+
+```bash
+probaci runners connect woodpecker acme/widgets --api-url https://ci.example.com/api --agent-address grpc.example.com:443 --token-from keychain:acme-runners
+probaci runners connect woodpecker acme --org --api-url https://ci.example.com/api --agent-address grpc.example.com:443 --token-from keychain:acme-runners
+```
+
+A Woodpecker server has two addresses, and both are needed: `--api-url` is that of its pages with `/api` after it, and `--agent-address` is where its agents connect, as `HOST:PORT`. The agents' one has to use TLS, with a certificate that the VM trusts. `--token-from` takes any value of the first table except `gh`. The token is the personal one from your user settings in Woodpecker, and has to be of an admin of the server, because only admins see which jobs wait. The repository has to be turned on in Woodpecker.
+
+Everything works as for GitHub, with these differences:
+
+- **Jobs run in a VM only.** In one with Ubuntu each step runs in the container its `image` names, `services:` too. In one with macOS the steps run in the VM itself, and `image` names the shell. Windows is not supported yet.
+- **Labels are `KEY=VALUE`**, such as `--labels size=small`, and a workflow asks for them with `labels:`. A pool needs none: workflows without labels go to any runner. A pool says its `platform` and `backend` by itself.
+- **One runner does one workflow**, with all of its steps. `usage` and the logs name it by repository and pipeline number.
+- **An organisation is refused while one of its repositories that is turned on is not private.** A runner for one repository takes the jobs of that one only.
+- **`probaci runners check` does not read Woodpecker's files.** Look in the repository's settings in Woodpecker at which pull requests need an approval.
 
 ## Public repositories are refused
 
@@ -160,7 +177,7 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 
 ### How often GitHub is asked
 
-This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below. Gitea and Forgejo are asked every 30 seconds: one or two requests list the waiting jobs of a whole organisation, and neither limits them.
+This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below. Gitea, Forgejo and Woodpecker are asked every 30 seconds: one or two requests list the waiting jobs of a whole organisation, and none of them limits that.
 
 GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended (more for a run of over 100 jobs), so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
 
@@ -199,7 +216,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to the runners of GitHub, GitLab, Gitea and Forgejo so far. The others are in the image, ready for when it can use them too.
+> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. The others are in the image, ready for when it can use them too.
 
 | To | Command |
 |---|---|
@@ -236,7 +253,7 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 probaci runners usage --days 30
 ```
 
-adds up the jobs your runners did, how long they took and how many failed, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown.
+adds up the jobs your runners did, how long they took and how many failed, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown. A workflow of Woodpecker counts as failed when one of its steps failed, one with `failure: ignore` too.
 
 Jobs are counted from the first one done with this version. The times are those of the runner's log. Where it has none, they are those of the looks of `up`, so to about half a minute.
 

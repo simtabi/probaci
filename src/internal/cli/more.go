@@ -139,7 +139,7 @@ func cmdVerify(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:     "verify <record.json>",
 		Short:   "Verify a run record's hash and ed25519 signature",
-		Example: "  probaci verify .probaci/runs/20261104T101500Z-a1b2c3/record.json --json",
+		Example: "  probaci verify .probaci/runs/20261104T101500Z-a1b2c3d4e5/record.json --json",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			var r report.Record

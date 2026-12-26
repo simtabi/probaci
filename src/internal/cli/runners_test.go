@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,44 @@ func TestGiteaAndForgejoFromTheCommandLine(t *testing.T) {
 		if out, _ := pbc(t, dir, "runners", "doctor"); !strings.Contains(out, site+" cannot be reached") || strings.Contains(out, "runner version") {
 			t.Errorf("doctor: %s", out)
 		}
+	}
+}
+
+func TestWoodpeckerFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir, secret := t.TempDir(), testutil.Hex(t, 20)
+	file := filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "runners.yml")
+	t.Setenv("PBC_TEST_RUNNERS", secret)
+	connect := []string{"runners", "connect", "woodpecker", "acme", "--org", "--json", "--token-from", "env:PBC_TEST_RUNNERS"}
+	for want, more := range map[string][]string{
+		"api-url":       {"--agent-address", "127.0.0.1:1"},
+		"agent-address": {"--api-url", "https://127.0.0.1:1/api"},
+	} {
+		if out, code := pbc(t, dir, append(slices.Clone(connect), more...)...); code != 2 || !strings.Contains(out, want) {
+			t.Errorf("without %s: %d %s", want, code, out)
+		}
+	}
+	if out, code := pbc(t, dir, append(slices.Clone(connect), "--api-url", "https://127.0.0.1:1/api", "--agent-address", "127.0.0.1:1")...); code != 4 || !strings.Contains(out, "Woodpecker cannot be reached") || strings.Contains(out, secret) {
+		t.Errorf("%d %s", code, out)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a connection that failed was kept")
+	}
+	testutil.Write(t, filepath.Dir(file), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: woodpecker, org: acme, api: 'https://127.0.0.1:1/api', agent: '127.0.0.1:1', token: 'env:PBC_TEST_RUNNERS'}\n"})
+	add := []string{"runners", "pool", "add", "fast", "--on", "widgets", "--cpus", "1", "--memory", "1g", "--json", "--backend"}
+	for want, more := range map[string][]string{"in VMs only": {"container"}, "like KEY=VALUE": {"vm", "--labels", "linux"}} {
+		if out, code := pbc(t, dir, append(slices.Clone(add), more...)...); code != 2 || !strings.Contains(out, want) {
+			t.Errorf("%v: %d %s", more, code, out)
+		}
+	}
+	if out, code := pbc(t, dir, append(add, "vm", "--labels", "size=small")...); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "snippet", "fast"); code != 0 || !strings.Contains(out, `size: "small"`) {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, _ := pbc(t, dir, "runners", "doctor"); !strings.Contains(out, "Woodpecker cannot be reached") || strings.Contains(out, "runner version") {
+		t.Errorf("doctor: %s", out)
 	}
 }
 

@@ -19,7 +19,7 @@
         <div class="datagrid-item"><dt class="datagrid-title">Longest job</dt><dd class="datagrid-content">{{.Timeout}}</dd></div>
       </dl>{{if .Why}}<p class="text-break mt-3 mb-0">{{.Why}}</p>{{end}}</div></div>
         <div class="tab-pane{{if eq $open "here"}} active{{end}}" id="here">{{if .Runners}}{{template "runners" .Runners}}{{else}}<div class="card-body text-secondary">None.</div>{{end}}</div>
-        <div class="tab-pane{{if eq $open "use"}} active{{end}}" id="use"><div class="card-body"><p class="text-secondary">{{if eq .Site "GitLab"}}Put this in <code>.gitlab-ci.yml</code>. The first rule keeps merge requests from forks away from this computer.{{else}}Put this in a workflow. The <code>if</code> line keeps pull requests from forks away from this computer.{{end}}</p><pre class="mb-0" tabindex="0" role="region" aria-label="Workflow"><code>{{.Snippet}}</code></pre></div></div>
+        <div class="tab-pane{{if eq $open "use"}} active{{end}}" id="use"><div class="card-body"><p class="text-secondary">{{if eq .Site "GitLab"}}Put this in <code>.gitlab-ci.yml</code>. The first rule keeps merge requests from forks away from this computer.{{else if eq .Site "Woodpecker"}}Put this in a file in <code>.woodpecker/</code>. Pull requests from forks wait for an approval, unless the settings of the repository in Woodpecker say otherwise.{{else}}Put this in a workflow. The <code>if</code> line keeps pull requests from forks away from this computer.{{end}}</p><pre class="mb-0" tabindex="0" role="region" aria-label="Workflow"><code>{{.Snippet}}</code></pre></div></div>
       </div>
     </section>
   </div>

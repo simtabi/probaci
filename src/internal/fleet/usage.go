@@ -18,7 +18,7 @@ import (
 type Done struct {
 	Runner    string `json:"runner"`
 	Pool      string `json:"pool"`
-	Site      string `json:"site"` // GitHub, GitLab, Gitea or Forgejo
+	Site      string `json:"site"` // GitHub, GitLab, Gitea, Forgejo or Woodpecker
 	Place     string `json:"place"`
 	Hosted    bool   `json:"hosted"` // at github.com, where GitHub's own runners could have done it
 	System    string `json:"system,omitempty"`
@@ -44,9 +44,10 @@ func (d Done) Failed() bool { return d.Result != "" && d.Result != "Succeeded" }
 
 var (
 	forgejoJobRe = regexp.MustCompile(`(?m)^time="[^"]+" level=info msg="task \d+ repo is `)
-	// GitHub's runner writes the first form, those of Gitea and Forgejo the second.
-	jobBeganRe = regexp.MustCompile(`(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ): Running job: |^time="([^"]+)" level=info msg="(?:task started"|task \d+ repo is )`)
-	jobEndedRe = regexp.MustCompile(`(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ): Job .+ completed with result: |^time="([^"]+)" `)
+	// GitHub's runner writes the first form, those of Gitea and Forgejo the second, and
+	// Woodpecker's agent the third.
+	jobBeganRe = regexp.MustCompile(`(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ): Running job: |^time="([^"]+)" level=info msg="(?:task started"|task \d+ repo is )|^\{.*"time":"([^"]+)".*"message":"received execution"`)
+	jobEndedRe = regexp.MustCompile(`(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ): Job .+ completed with result: |^time="([^"]+)" |^\{.*"time":"([^"]+)".*"message":"workflow finished"`)
 )
 
 // stampIn is the time in the last match of re, or the zero time.
@@ -59,7 +60,7 @@ func stampIn(re *regexp.Regexp, log string) time.Time {
 	if at, err := time.Parse("2006-01-02 15:04:05Z", m[1]); err == nil {
 		return at
 	}
-	at, _ := time.Parse(time.RFC3339, m[2])
+	at, _ := time.Parse(time.RFC3339, cmp.Or(m[2], m[3]))
 	return at
 }
 

@@ -736,8 +736,9 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 				s.once = idle[p.Name][i].name
 			}
 		} else {
+			offers := c.offers(p)
 			for _, job := range s.looks[c.Name].jobs {
-				if c.serves(p.Labels, job) {
+				if c.serves(offers, job) {
 					waiting++
 				}
 			}

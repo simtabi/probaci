@@ -59,9 +59,9 @@ func (s *Store) base() string {
 // RunsDir is the folder with the project's runs.
 func (s *Store) RunsDir() string { return filepath.Join(s.base(), "runs") }
 
-// NewRunID returns a sortable, unique ID: UTC timestamp plus 6 random hex chars.
+// NewRunID returns a sortable, unique ID: UTC timestamp plus 10 random hex chars.
 func NewRunID() string {
-	b := make([]byte, 3)
+	b := make([]byte, 5)
 	_, _ = rand.Read(b)
 	return time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b)
 }

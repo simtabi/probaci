@@ -107,6 +107,21 @@ d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/config.yaml" || exi
 { printf '%s\n' "$t" >"$d/config.yaml"; rm -f "$d/config.yaml"; } >/dev/null 2>&1 &
 unset t; SHLVL=1; export SHLVL; cd "$HOME" && exec "$r" --config "$d/config.yaml" one-job --wait`
 
+// inCloneWoodpecker does the same for Woodpecker's agent, which reads its token from a file
+// and takes the name of that out of its environment before a step starts. On Linux each
+// step runs in the container image that the workflow names; macOS has none, so there the
+// steps run in the clone. By itself the agent would not check the server's certificate.
+const inCloneWoodpecker = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/woodpecker/woodpecker-agent
+{ read -r t; read -r a; read -r n; read -r l; } <"$j"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no Woodpecker agent in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
+case "$(uname -s)" in Darwin) b=local ;; *) b=docker ;; esac
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/token" || exit 78
+{ printf '%s\n' "$t" >"$d/token"; rm -f "$d/token"; } >/dev/null 2>&1 &
+unset t; cd "$HOME" && exec env WOODPECKER_AGENT_SECRET_FILE="$d/token" WOODPECKER_SERVER="$a" WOODPECKER_HOSTNAME="$n" WOODPECKER_AGENT_LABELS="$l" \
+  WOODPECKER_GRPC_SECURE=true WOODPECKER_GRPC_SKIP_VERIFY=false WOODPECKER_BACKEND="$b" WOODPECKER_AGENT_SINGLE_WORKFLOW=true WOODPECKER_AGENT_CONFIG_FILE= \
+  WOODPECKER_HEALTHCHECK=false WOODPECKER_LOG_LEVEL=debug WOODPECKER_DEBUG_PRETTY=false "$r"`
+
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
 const around = `echo $$ >&3; exit=$1 jit=$2; shift 2
 "$@"
@@ -142,6 +157,8 @@ func VMArgs(p Pool, platform, guest, name, jit string) []string {
 		unix, windows = inCloneGitea, inWindowsGitea
 	case "forgejo":
 		unix, windows = inCloneForgejo, "" // there is none for Windows, so no image has it
+	case "woodpecker":
+		unix, windows = inCloneWoodpecker, "" // CheckBase refuses Windows
 	}
 	start := []string{"/bin/sh", "-c", unix}
 	if guest == "windows" {
@@ -193,6 +210,9 @@ func CheckBase(ctx context.Context, bin, name, platform string) error {
 	known = known && i.VM == vm.ID
 	if known && !i.Has(platform) {
 		return exitcode.New(exitcode.Environment, "%s's runner is not in the image %s", Connection{Platform: platform}.Site(), name)
+	}
+	if platform == "woodpecker" && vm.Guest == "windows" {
+		return exitcode.New(exitcode.Environment, "%s has Windows, where probaci cannot run Woodpecker's jobs yet; use a VM with Linux or macOS", name)
 	}
 	if !known && (vm.Guest != "linux" || platform != "github") { // ci-vm made only Linux ones for GitHub
 		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)

@@ -552,7 +552,7 @@ func cmdFailures(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:     "failures [path]",
 		Short:   "Re-print the last run's failures without re-running",
-		Example: "  probaci failures --json\n  probaci failures --run 20261104T101500Z-a1b2c3",
+		Example: "  probaci failures --json\n  probaci failures --run 20261104T101500Z-a1b2c3d4e5",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			in.Path = pathArg(args)
