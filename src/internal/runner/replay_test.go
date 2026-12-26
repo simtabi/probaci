@@ -24,8 +24,8 @@ import (
 // A stand-in runtime makes the request an SDK in the container would make, through
 // the proxy variables on the command line.
 func TestAContainerJobReachesTheReplayServerThroughTheProxy(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
-	testutil.Isolate(t)
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName: "version: 1\nproject: demo\nimages: {base: 'alpine:3'}\nai: {mode: offline}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], network: registry, run: 'true'}\n",
 		".gitignore":    ignored,
@@ -84,6 +84,7 @@ func TestAContainerJobReachesTheReplayServerThroughTheProxy(t *testing.T) {
 // Jobs with no route at all still replay: the stand-in runtime runs the relay
 // itself, on a free port that plays the job's own loopback.
 func TestAJobWithNoNetworkReachesOnlyTheReplayServer(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	for _, tc := range []struct {
 		name, job, network string
@@ -94,7 +95,6 @@ func TestAJobWithNoNetworkReachesOnlyTheReplayServer(t *testing.T) {
 		{"no tools image", "network: none, ", "none", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testutil.Isolate(t)
 			dir := testutil.Repo(t, map[string]string{
 				config.FileName: "version: 1\nproject: demo\nimages: {base: 'alpine:3'}\nservices: {db: {image: 'postgres:17'}}\nai: {mode: offline}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], " + tc.job + "run: 'true'}\n",
 				".gitignore":    ignored,

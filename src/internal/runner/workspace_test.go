@@ -18,7 +18,7 @@ const wsHead = "version: 1\nproject: demo\nrunner: {isolation: host, parallel: 1
 // A job that rewrites a script, adds a file or deletes one must not change what a
 // later job of the same run tests.
 func TestAJobCannotChangeWhatALaterJobTests(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for workspace, want := range map[string]string{"": report.StatusFail, ", workspace: isolated": report.StatusFail, ", workspace: shared": report.StatusPass} {
 		dir := testutil.Repo(t, map[string]string{
 			"check.sh": "test ! -e planted && test -e kept || exit 0\nexit 1\n", "kept": "x\n",
@@ -41,8 +41,8 @@ func TestAJobCannotChangeWhatALaterJobTests(t *testing.T) {
 
 // Dependencies are installed once and every job sees them.
 func TestEveryJobSeesTheInstall(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
-	testutil.Isolate(t)
 	counter := filepath.Join(t.TempDir(), "installs")
 	dir := testutil.Repo(t, map[string]string{"a.txt": "a\n", config.FileName: strings.Replace(wsHead, "WORKSPACE", "", 1) + `jobs:
   - {name: a, kind: lint, tiers: [pre-commit], install: "echo x >> '` + counter + `'; mkdir -p deps/bin; echo hi > deps/lib; ln -s ../lib deps/bin/l", run: "grep -q hi deps/bin/l && rm -r deps"}
@@ -62,7 +62,7 @@ func TestEveryJobSeesTheInstall(t *testing.T) {
 // A report, coverage file or model output that came with the project says nothing
 // about this run. Written again, even with the same content, it counts.
 func TestOnlyReportsOfThisRunCount(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	const junit = `<testsuites><testsuite name="s"><testcase name="t"/></testsuite></testsuites>`
 	files := map[string]string{
 		"r.xml": junit, "coverage.out": "mode: set\nx.go:1.1,2.2 1 1\n",
@@ -91,7 +91,7 @@ jobs:
 }
 
 func TestAReportWithoutTestsIsPointedOut(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for cases, want := range map[string]int{"": 1, `<testcase name="t"/>`: 0} {
 		dir := testutil.Repo(t, map[string]string{"in.txt": `<testsuites><testsuite name="s">` + cases + `</testsuite></testsuites>`,
 			config.FileName: strings.Replace(wsHead, "WORKSPACE", "", 1) + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], parser: junit, junit: r.xml, run: cp in.txt r.xml}\n"})
@@ -104,8 +104,8 @@ func TestAReportWithoutTestsIsPointedOut(t *testing.T) {
 // Every setting refuses the call and records it. They differ in what the run says,
 // and none depends on the config having an egress job.
 func TestAPaidCallIsJudgedByTheEgressSetting(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
-	testutil.Isolate(t)
 	if _, err := os.Stat("/usr/bin/curl"); err != nil {
 		t.Fatal("this test calls curl")
 	}
@@ -133,7 +133,7 @@ func TestAPaidCallIsJudgedByTheEgressSetting(t *testing.T) {
 
 // With one shared folder a job may merge what others wrote, and the last state counts.
 func TestInASharedFolderTheMergedReportCounts(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{"a.txt": "a\n", config.FileName: strings.Replace(wsHead, "WORKSPACE", ", workspace: shared", 1) + `coverage: {min: 80, report: coverage.out, format: go}
 ai: {mode: offline, goldens: {outputs: out, expect: goldens}}
 jobs:
@@ -151,7 +151,7 @@ jobs:
 }
 
 func TestReadOnlyFoldersAreRemovedWithTheRun(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{"a.txt": "a\n", config.FileName: strings.Replace(wsHead, "WORKSPACE", "", 1) +
 		"jobs:\n  - {name: t, kind: lint, tiers: [pre-commit], run: 'mkdir -p cache/mod/x && echo a > cache/mod/x/f && chmod 555 cache/mod/x cache/mod'}\n"})
 	res := run(t, dir, "pre-commit", nil)

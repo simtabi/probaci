@@ -13,7 +13,6 @@ import (
 
 func sparse(t *testing.T, files map[string]string, keep ...string) string {
 	t.Helper()
-	testutil.Isolate(t)
 	repo := testutil.Repo(t, files)
 	testutil.Git(t, repo, append([]string{"sparse-checkout", "set", "--no-cone"}, keep...)...)
 	return repo
@@ -21,6 +20,7 @@ func sparse(t *testing.T, files map[string]string, keep ...string) string {
 
 // A run says that a commit was tested, so it has every file of that commit.
 func TestARunHasTheFilesThatASparseCheckoutLeavesOut(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		".gitattributes": "*.bat text eol=crlf\n", "app/a.go": "package a\n",
 		"app/left out/ü.go": "package b\n", "app/left out/run.bat": "one\ntwo\n", "other/c.go": "package c\n",
@@ -68,6 +68,7 @@ func TestARunHasTheFilesThatASparseCheckoutLeavesOut(t *testing.T) {
 }
 
 func TestLeftOutFilesStayInsideTheCopy(t *testing.T) {
+	t.Parallel()
 	repo := sparse(t, map[string]string{"a.go": "package a\n", "sub/b.go": "package b\n"}, "/a.go")
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(repo, "sub")); err != nil {

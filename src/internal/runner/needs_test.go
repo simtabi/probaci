@@ -17,11 +17,11 @@ const needsHead = "version: 1\nrunner: {isolation: host, parallel: 3}\nguardrail
 
 func needsRepo(t *testing.T, jobs string) string {
 	t.Helper()
-	testutil.Isolate(t)
 	return testutil.Repo(t, map[string]string{".probaci.yml": needsHead + jobs})
 }
 
 func TestAJobStartsAfterWhatItNeeds(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "log")
 	say := func(name string) string { return "echo " + name + " >> '" + log + "'" }
 	// Listed before what it needs, with slots free for everything at once.
@@ -40,6 +40,7 @@ func TestAJobStartsAfterWhatItNeeds(t *testing.T) {
 }
 
 func TestAJobWhoseNeedFailedIsSkipped(t *testing.T) {
+	t.Parallel()
 	dir := needsRepo(t, "  - {name: bad, kind: custom, tiers: [full], run: 'exit 1'}\n"+
 		"  - {name: next, kind: custom, tiers: [full], needs: [bad], run: 'true'}\n"+
 		"  - {name: after, kind: custom, tiers: [full], needs: [next], run: 'true'}\n"+
@@ -85,6 +86,7 @@ func TestAJobWhoseNeedFailedIsSkipped(t *testing.T) {
 
 // A job that is not part of the run has nothing to say about it.
 func TestANeedOutsideTheRunDoesNotHoldAJobBack(t *testing.T) {
+	t.Parallel()
 	dir := needsRepo(t, "  - {name: slow, kind: custom, tiers: [full], run: 'exit 1'}\n"+
 		"  - {name: quick, kind: custom, tiers: [pre-push, full], needs: [slow], run: 'true'}\n")
 	began := time.Now()

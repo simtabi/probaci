@@ -21,7 +21,6 @@ import (
 // runtime, and returns the record and the images whose containers were started.
 func runWithRules(t *testing.T, rules, image string) (*report.Record, []string) {
 	t.Helper()
-	testutil.Isolate(t)
 	job := ", kind: test, tiers: [pre-commit], image: '" + image + "', run: 'true'}\n"
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName: "version: 1\nproject: demo\nrunner: {" + rules + "}\njobs:\n  - {name: a" + job + "  - {name: b" + job,

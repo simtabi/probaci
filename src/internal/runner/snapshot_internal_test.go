@@ -10,7 +10,7 @@ import (
 
 // A staged snapshot is the project's part of the index, laid out from the project root.
 func TestStagedSnapshotOfASubdirectoryProject(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	repo := testutil.Repo(t, map[string]string{"app/x.go": "package x\n", "app/sub/z.go": "package z\n", "other/y.go": "package y\n"})
 	testutil.Write(t, repo, map[string]string{"app/x.go": "package x // staged\n"})
 	testutil.Git(t, repo, "add", "-A")

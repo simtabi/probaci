@@ -29,7 +29,6 @@ func trustCfg(guardrails, jobs string) string {
 
 func trustRepo(t *testing.T, cfg string) string {
 	t.Helper()
-	testutil.Isolate(t)
 	return testutil.Repo(t, map[string]string{config.FileName: cfg, ".gitignore": ignored, "a_test.go": "package a\n"})
 }
 
@@ -53,6 +52,7 @@ func weaken(t *testing.T, dir, branch, cfg string) {
 }
 
 func TestGuardrailsRunWhateverTheConfigDeclares(t *testing.T) {
+	t.Parallel()
 	other := "  - {name: guardrails, kind: lint, tiers: [pre-push], run: 'true'}\n"
 	for name, jobs := range map[string]string{
 		"job removed":      runJob,
@@ -81,6 +81,7 @@ func TestGuardrailsRunWhateverTheConfigDeclares(t *testing.T) {
 }
 
 func TestAChangeCannotPickItsOwnBase(t *testing.T) {
+	t.Parallel()
 	jobs := runJob + rulesJob
 	for name, base := range map[string]string{"its own branch": "feat", "a missing branch": "nope", "a branch it made": "decoy"} {
 		t.Run(name, func(t *testing.T) {
@@ -150,6 +151,7 @@ func TestNoBaseFailsAPostableTierAndSaysNotCheckedElsewhere(t *testing.T) {
 
 // One commit drops the agent from the list and approves its own weakening.
 func TestAChangeCannotRelaxTheRulesItIsJudgedBy(t *testing.T) {
+	t.Parallel()
 	jobs := runJob + rulesJob
 	dir := trustRepo(t, trustCfg("agent_identities: [agent@example.test]", jobs))
 	testutil.Git(t, dir, "switch", "-q", "-c", "feat")

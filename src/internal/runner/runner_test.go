@@ -24,7 +24,6 @@ import (
 
 func gitRepoFromFixture(t *testing.T, name string) string {
 	t.Helper()
-	testutil.Isolate(t)
 	dir := testutil.CopyFixture(t, name)
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
 	testutil.Git(t, dir, "add", "-A")
@@ -76,6 +75,7 @@ func gitPath(t *testing.T) string {
 // The agent loop: run, read a precise failure, fix, re-run only what failed,
 // then run the whole tier.
 func TestFixAndRetryLoop(t *testing.T) {
+	t.Parallel()
 	needGo(t)
 	dir := gitRepoFromFixture(t, "go-app")
 	res := run(t, dir, "pre-push", nil)
@@ -145,7 +145,7 @@ func TestFixAndRetryLoop(t *testing.T) {
 }
 
 func TestCheatingRunFails(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	src := testutil.Fixture(t, "cheating")
 	dir := t.TempDir()
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
@@ -253,7 +253,7 @@ jobs:
 }
 
 func TestConcurrentRunsAreIsolated(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: lint, tiers: [pre-commit], run: 'echo $PROBACI_OUT > \"$PROBACI_OUT/where\"; sleep 0.3'}\n")
 	var wg sync.WaitGroup
@@ -283,7 +283,7 @@ func TestConcurrentRunsAreIsolated(t *testing.T) {
 }
 
 func TestCancelStopsRun(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: test, tiers: [pre-push], run: sleep 90}\n")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -299,6 +299,7 @@ func TestCancelStopsRun(t *testing.T) {
 }
 
 func TestLLMAppRunsOfflineFromRecordings(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not on PATH")
@@ -443,7 +444,7 @@ func TestNoRuntimeIsEnvironmentError(t *testing.T) {
 }
 
 func TestNetworkFailureIsEnvironment(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := cfgFor(t, dir, `version: 1
 runner: {isolation: host}
