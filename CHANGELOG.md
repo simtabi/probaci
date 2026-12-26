@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Your own runners do the jobs of Gitea and Forgejo
+
+- **`probaci runners connect gitea acme/widgets`** and **`connect forgejo`** add a private repository, or a private
+  organisation with `--org`, on a server you name with `--api-url`. Pools, `up`, `doctor`, the logs and the web pages work as
+  they do for GitLab, and each job runs in a new clone of a VM.
+- The runner's registration is gone from the clone before the job begins, and an idle runner is removed only once it is sure
+  to have no job; for Forgejo, [as far as it can say](docs/limitations.md).
+- `runners check` reads `.gitea/workflows` and `.forgejo/workflows` too.
+
 ### Your own runners do GitLab's jobs
 
 - **`probaci runners connect gitlab acme/widgets`** adds a private GitLab project, or a group with `--group`, on gitlab.com or
@@ -19,7 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`probaci runners image build` makes the VM that jobs get a clone of.** It holds the runners of GitHub, GitLab, Gitea,
   Forgejo, Buildkite, Azure Pipelines and Woodpecker, Docker, and the checkers of the tools image. Each download has the
   checksum its makers published, and each runner is started once before the image counts as ready. Images are for arm64 or
-  x64. probaci hands jobs to the runners of GitHub and GitLab so far.
+  x64. probaci hands jobs to the runners of GitHub, GitLab, Gitea and Forgejo so far.
 - **`--system windows` and `--system macos`** make images of those systems, with every runner and tool there is for them.
   A pool that uses one gets jobs for that system. The pools together keep to the two macOS VMs a Mac runs at once.
 - **`image list`, `show`, `check`, `refresh` and `remove`** look after them. `refresh` makes the new one beside the old one,

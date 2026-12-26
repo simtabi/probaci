@@ -18,7 +18,7 @@ import (
 )
 
 // The runner pages show what probaci runners up wrote down. They ask neither the
-// container runtime nor, unless someone presses the button on Connections, GitHub or GitLab.
+// container runtime nor, unless someone presses the button on Connections, the servers that jobs come from.
 
 // manages reports whether the pools can be changed from here.
 func (s *Server) manages() bool { return s.opts.ManageRunners && !s.opts.ReadOnly }
@@ -28,7 +28,7 @@ const eventsShown = 15
 type poolRow struct {
 	fleet.Pool
 	Place   string
-	Site    string // GitHub or GitLab
+	Site    string // GitHub, GitLab, Gitea or Forgejo
 	Here    int
 	Waiting int
 	State   string
@@ -307,7 +307,7 @@ func (s *Server) workflowCheck(w http.ResponseWriter, r *http.Request) {
 	d := checkData{picker: p}
 	setup, err := fleet.Load()
 	if err == nil {
-		d.Report, err = fleet.CheckWorkflows(p.Root, setup.PoolsOn("github"))
+		d.Report, err = fleet.CheckWorkflows(p.Root, setup.PoolsOn("github", "gitea", "forgejo"))
 	}
 	switch {
 	case errors.Is(err, fleet.ErrNoWorkflows):

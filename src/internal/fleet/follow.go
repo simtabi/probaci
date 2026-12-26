@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -207,6 +208,7 @@ var (
 
 	// GitLab's runner prints these; what the job itself prints goes to GitLab only.
 	gitLabJobRe    = regexp.MustCompile(`(?m)^Checking for jobs\.\.\. *received .*?\bjob_name=(.+?) job_url=`)
+	giteaJobRe     = regexp.MustCompile(`(?m) msg="task started" .*?\bjob=("(?:[^"\\]|\\.)*"|\S+) job_id=`)
 	gitLabResultRe = regexp.MustCompile(`(?m)^(?:WARNING: |ERROR: )?Job (succeeded|failed)\b`)
 )
 
@@ -222,6 +224,11 @@ func JobIn(log string) (job, result string) {
 		job = m[1]
 		if m := gitLabResultRe.FindStringSubmatch(log); m != nil {
 			result = strings.ToUpper(m[1][:1]) + m[1][1:] // as GitHub's runner writes it
+		}
+	}
+	if m := giteaJobRe.FindStringSubmatch(log); job == "" && m != nil { // how it ended is at Gitea only
+		if job = m[1]; job[0] == '"' {
+			job, _ = strconv.Unquote(job)
 		}
 	}
 	return job, result

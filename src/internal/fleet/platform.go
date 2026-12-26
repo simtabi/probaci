@@ -2,11 +2,13 @@ package fleet
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
 )
 
-// Platform is a server that hands out jobs: GitHub or GitLab.
+// Platform is a server that hands out jobs: GitHub, GitLab, Gitea or Forgejo.
 type Platform interface {
 	// Usable says why the runners of this computer cannot serve the place: the token has
 	// no right to manage them, or strangers could send jobs.
@@ -42,23 +44,30 @@ func On(c Connection) (Platform, error) {
 		return GitHub{BaseURL: c.API, Token: token}, nil
 	case "gitlab":
 		return GitLab{BaseURL: c.server(), Token: token}, nil
+	case "gitea", "forgejo":
+		return Forge{BaseURL: strings.TrimRight(c.API, "/"), Token: token, Forgejo: c.Platform == "forgejo"}, nil
 	}
 	return nil, exitcode.New(exitcode.ConfigError, "%s: platform %q is not one probaci can use", c.Name, c.Platform) // checked when it was read
 }
 
 // Site is the platform's name for people.
 func (c Connection) Site() string {
-	if c.Platform == "gitlab" {
+	switch c.Platform {
+	case "gitlab":
 		return "GitLab"
+	case "gitea":
+		return "Gitea"
+	case "forgejo":
+		return "Forgejo"
 	}
 	return "GitHub"
 }
 
-// PoolsOn lists the pools whose jobs come from a platform.
-func (s *Setup) PoolsOn(platform string) []Pool {
+// PoolsOn lists the pools whose jobs come from one of the platforms.
+func (s *Setup) PoolsOn(platforms ...string) []Pool {
 	var out []Pool
 	for _, p := range s.Pools {
-		if c, ok := s.Connection(p.On); ok && c.Platform == platform {
+		if c, ok := s.Connection(p.On); ok && slices.Contains(platforms, c.Platform) {
 			out = append(out, p)
 		}
 	}

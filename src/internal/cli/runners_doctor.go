@@ -131,7 +131,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 		if p.Backend != "vm" || checked[conn.Platform+" "+p.Base()] {
 			continue
 		}
-		again := checked["github "+p.Base()] || checked["gitlab "+p.Base()]
+		again := slices.ContainsFunc([]string{"github", "gitlab", "gitea", "forgejo"}, func(at string) bool { return checked[at+" "+p.Base()] })
 		checked[conn.Platform+" "+p.Base()] = true
 		if err := fleet.CheckBase(ctx, vmpal, p.Base(), conn.Platform); err != nil {
 			add("VM "+p.Base(), "fail", err.Error(), "probaci runners image --help")
@@ -157,7 +157,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {
-		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect gitlab GROUP/PROJECT")
+		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect gitlab, gitea or forgejo")
 	}
 	for _, conn := range setup.Connections {
 		client, err := fleet.On(conn)
@@ -182,8 +182,11 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 			continue
 		}
 		each, what := 2, "repositories" // GitHub is asked for the queued and for the running
-		if conn.Platform == "gitlab" {
+		switch conn.Platform {
+		case "gitlab":
 			each, what = 1, "projects"
+		case "gitea", "forgejo":
+			each = 0 // one answer has the jobs of all
 		}
 		every := fleet.Pace(1+each*len(repos), limit, len(setup.Connections)).Round(time.Second)
 		add("connection "+conn.Name, "ok", fmt.Sprintf("the token may manage the runners of %s; its %d private %s are looked at every %s", conn.Place(), len(repos), what, every), "")
