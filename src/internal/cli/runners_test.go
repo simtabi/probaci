@@ -349,7 +349,7 @@ func TestOneRunnerFromTheCommandLine(t *testing.T) {
 	if out, code = pbc(t, dir, "runners", "logs", gone, "--follow"); code != 0 || !strings.Contains(out, "Running job: build") {
 		t.Errorf("%d %s", code, out)
 	}
-	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 33 { // the container image, and 16 items for two processors
+	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 86 { // the container image; for arm64 and x64 16 and 16 items for Ubuntu, 18 and 19 for Windows; 16 for macOS
 		t.Errorf("%d %s", code, out)
 	}
 }
@@ -409,6 +409,6 @@ func TestDoctorSaysWhatIsInAnImage(t *testing.T) {
 		}
 	}
 	says("no note of what is in it", `probaci runners vm prepare "my lab"`)
-	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"my lab.json": `{"name":"my lab","vm":"ID-1","made":true,"only":["github"],"parts":[{"kind":"runner","id":"github","version":"1.0.0"}]}`})
+	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"my lab.json": `{"name":"my lab","vm":"ID-1","processor":"arm64","made":true,"only":["github"],"parts":[{"kind":"runner","id":"github","version":"1.0.0"}]}`})
 	says("GitHub Actions 1.0.0, now ", `probaci runners image refresh "my lab"`)
 }

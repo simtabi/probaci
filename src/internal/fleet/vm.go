@@ -39,7 +39,14 @@ const inClone = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/github
 [ -x "$r/run.sh" ] || r="$HOME/actions-runner" # where ci-vm and the first probaci put it
 ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat "$j")"; rm -f "$j"; export ACTIONS_RUNNER_INPUT_JITCONFIG
 [ -x "$r/run.sh" ] || { echo "the VM has no runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH" ;; esac
 cd "$r" && exec ./run.sh`
+
+// inWindows does the same there. The account's home is where the command starts.
+const inWindows = `$ErrorActionPreference = 'Stop'; $j = Join-Path $HOME 'probaci-jit'
+$env:ACTIONS_RUNNER_INPUT_JITCONFIG = (Get-Content -Raw $j).Trim(); Remove-Item -Force $j
+if (-not (Test-Path C:\probaci\runners\github\run.cmd)) { [Console]::Error.WriteLine('the VM has no runner in it; run: probaci runners image build, or vm prepare for a VM of yours'); exit 78 }
+Set-Location C:\probaci\runners\github; & .\run.cmd; exit $LASTEXITCODE`
 
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
 const around = `echo $$ >&3; exit=$1 jit=$2; shift 2
@@ -67,14 +74,18 @@ func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
 // VMArgs is the command that does one job in a clone. Exposed for tests: it is the
 // security boundary. --isolated keeps this computer's folders, ports and clipboard, and
 // the network of its VMs, out of the clone.
-func VMArgs(p Pool, name, jit string) []string {
-	return []string{
+func VMArgs(p Pool, guest, name, jit string) []string {
+	start := []string{"/bin/sh", "-c", inClone}
+	if guest == "windows" {
+		start = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", inWindows}
+	}
+	return append([]string{
 		"run", p.Base(), "--name", name, "--isolated", "--in-background",
 		"--cpus", strconv.Itoa(p.CPUs), "--memory", strings.ToUpper(p.Memory),
 		"--timeout", "24h", // the most it takes, counted from the start; see cloneLimit
 		"--copy-in", jit + ":probaci-jit",
-		"--", "/bin/sh", "-c", inClone,
-	}
+		"--",
+	}, start...)
 }
 
 // vmpal runs one command of VMPal's and returns what it prints.
@@ -108,8 +119,12 @@ func CheckBase(ctx context.Context, bin, name string) error {
 	if err != nil {
 		return err
 	}
-	if known && i.VM == vm.ID && !i.Has("github") {
+	known = known && i.VM == vm.ID
+	if known && !i.Has("github") {
 		return exitcode.New(exitcode.Environment, "GitHub's runner is not in the image %s", name)
+	}
+	if !known && vm.Guest != "linux" { // ci-vm made only Linux ones
+		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)
 	}
 	return nil
 }
@@ -123,9 +138,10 @@ func checkBase(ctx context.Context, bin, name string) (vmInfo, error) {
 	if err := json.Unmarshal([]byte(out), &vm); err != nil {
 		return vm, exitcode.New(exitcode.Environment, "vmpal describes %s in a form probaci does not know", name)
 	}
+	vm.Guest = strings.ToLower(vm.Guest)
 	switch {
-	case vm.Guest != "linux":
-		return vm, exitcode.New(exitcode.Environment, "%s is a %s VM; probaci can use Linux ones", name, clean(vm.Guest))
+	case !slices.ContainsFunc(Systems, func(s System) bool { return s.Guest == vm.Guest }):
+		return vm, exitcode.New(exitcode.Environment, "%s is a %s VM; probaci can use those with Linux, macOS and Windows", name, clean(vm.Guest))
 	case vm.State != "stopped":
 		return vm, exitcode.New(exitcode.Environment, "%s is %s, and only a VM that is shut down can be cloned; vmpal stop %q shuts it down", name, clean(vm.State), name)
 	}
@@ -149,7 +165,11 @@ func (s *Supervisor) launchVM(p Pool, m machine, registration string) error {
 	if err := os.WriteFile(file+"jit", []byte(registration), 0o600); err != nil {
 		return err
 	}
-	args := append([]string{"-c", around, "sh", file + "exit", file + "jit", s.VMPal}, VMArgs(p, m.name, file+"jit")...)
+	image, _, err := FindImage(p.Base())
+	if err != nil {
+		return err
+	}
+	args := append([]string{"-c", around, "sh", file + "exit", file + "jit", s.VMPal}, VMArgs(p, image.Runs(), m.name, file+"jit")...)
 	return detach(file+"lock", file+"raw", "/bin/sh", args...)
 }
 

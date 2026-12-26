@@ -22,12 +22,28 @@ type imageRow struct {
 	Why   string
 }
 
+// systemOption is one thing an image can be made of, for one processor.
+type systemOption struct{ Value, Label, System, Processor string }
+
+func systemOptions() []systemOption {
+	var all []systemOption
+	for _, s := range fleet.Systems {
+		for _, p := range fleet.Processors {
+			if s.From[p] != "" {
+				all = append(all, systemOption{s.Name + "-" + p, s.Label + " for " + p, s.Name, p})
+			}
+		}
+	}
+	return all
+}
+
 type imagesData struct {
 	Err     string
 	VMPal   bool // its command is here, so images can be made
 	Rows    []imageRow
 	Work    fleet.Work
 	Runners []fleet.Item
+	Systems []systemOption
 	Form    map[string]string
 	Bad     string // why the form was refused
 	Summary string
@@ -67,6 +83,7 @@ func (s *Server) imagesNow(ctx context.Context) imagesData {
 			d.Runners = append(d.Runners, it)
 		}
 	}
+	d.Systems = systemOptions()
 	switch {
 	case d.Work.Running() && len(d.Work.Steps) > 0:
 		d.Summary = report.Plain(d.Work.Steps[len(d.Work.Steps)-1])
@@ -79,7 +96,7 @@ func (s *Server) imagesNow(ctx context.Context) imagesData {
 }
 
 func (s *Server) images(w http.ResponseWriter, r *http.Request) {
-	form := map[string]string{"name": fleet.BaseVM, "processor": "arm64"}
+	form := map[string]string{"name": fleet.BaseVM, "system": "ubuntu-arm64"}
 	if _, taken, _ := fleet.FindImage(fleet.BaseVM); taken { // what cannot be read is said on the page
 		form["name"] = ""
 	}
@@ -131,7 +148,7 @@ func (s *Server) atImages(w http.ResponseWriter, r *http.Request, do func(contex
 }
 
 func (s *Server) buildImage(w http.ResponseWriter, r *http.Request) {
-	known := []string{"name", "processor", "languages"}
+	known := []string{"name", "system", "languages"}
 	var runners []string
 	for _, it := range fleet.Catalog() {
 		if it.Kind == "runner" {
@@ -142,9 +159,15 @@ func (s *Server) buildImage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name, processor := strings.TrimSpace(form.Get("name")), form.Get("processor")
+	name := strings.TrimSpace(form.Get("name"))
+	var of systemOption
+	bad := "Choose one of the systems."
+	for _, o := range systemOptions() {
+		if o.Value == form.Get("system") {
+			of, bad = o, ""
+		}
+	}
 	only := slices.DeleteFunc(slices.Clone(runners), func(id string) bool { return form.Get("with-"+id) != "on" })
-	bad := ""
 	if len(only) == 0 {
 		bad = "Choose at least one runner."
 	}
@@ -152,7 +175,7 @@ func (s *Server) buildImage(w http.ResponseWriter, r *http.Request) {
 	if len(only) == len(runners) {
 		choice.Only = nil // all, also those that probaci learns later
 	}
-	if err := errors.Join(fleet.Possible(name, "ubuntu", processor, choice), fleet.Room(processor)); bad == "" && err != nil {
+	if err := errors.Join(fleet.Possible(name, of.System, of.Processor, choice), fleet.Room(of.System, of.Processor)); bad == "" && err != nil {
 		bad = err.Error()
 	}
 	if bad != "" {
@@ -160,7 +183,7 @@ func (s *Server) buildImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.atImages(w, r, func(ctx context.Context, shop fleet.Workshop) error {
-		_, err := shop.Build(ctx, name, "ubuntu", processor, choice)
+		_, err := shop.Build(ctx, name, of.System, of.Processor, choice)
 		return err
 	})
 }

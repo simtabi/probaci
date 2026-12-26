@@ -92,10 +92,10 @@ func TestImagesAreChangedFromTheirPage(t *testing.T) {
 		t.Error("a VM of the user's can be replaced or removed")
 	}
 	for name, form := range map[string]url.Values{
-		"cannot be the name":         {"name": {"--force"}, "processor": {"arm64"}, "with-github": {"on"}},
-		"for &#34;riscv&#34;":        {"name": {"one"}, "processor": {"riscv"}, "with-github": {"on"}},
-		"Choose at least one runner": {"name": {"one"}, "processor": {"arm64"}},
-		"the browser may not set":    {"name": {"one"}, "processor": {"arm64"}, "with-github": {"on"}, "system": {"ubuntu"}},
+		"cannot be the name":         {"name": {"--force"}, "system": {"ubuntu-arm64"}, "with-github": {"on"}},
+		"Choose one of the systems":  {"name": {"one"}, "system": {"macos-x64"}, "with-github": {"on"}},
+		"Choose at least one runner": {"name": {"one"}, "system": {"ubuntu-arm64"}},
+		"the browser may not set":    {"name": {"one"}, "system": {"ubuntu-arm64"}, "with-github": {"on"}, "processor": {"x64"}},
 	} {
 		if w := b.post("/runners/images", form); w.Code != 400 || !strings.Contains(w.Body.String(), name) {
 			t.Errorf("%v: %d, not %q", form, w.Code, name)
@@ -110,11 +110,11 @@ func TestImagesAreChangedFromTheirPage(t *testing.T) {
 		}
 	}
 
-	if w := b.post("/runners/images", url.Values{"name": {"one"}, "processor": {"x64"}, "with-gitlab": {"on"}, "with-github": {"on"}}); w.Code != 303 {
+	if w := b.post("/runners/images", url.Values{"name": {"one"}, "system": {"windows-x64"}, "with-gitlab": {"on"}, "with-github": {"on"}}); w.Code != 303 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	b.s.live.wg.Wait()
-	if !strings.Contains(asked(), "create download:ubuntuIntel --name one ") {
+	if !strings.Contains(asked(), "create download:windowsIntel --name one ") {
 		t.Errorf("%s", asked())
 	}
 	if work, err := fleet.LastWork(); err != nil || work.Image != "one" || !strings.Contains(work.Error, "no network") {

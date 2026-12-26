@@ -23,22 +23,24 @@ d=$(dirname "$0")
 cmd=$1; shift
 echo "$cmd $*" >> "$d/argv"
 [ ! -f "$d/fail-$cmd" ] || { echo "$cmd went wrong" >&2; exit 1; }
-json() { printf '{"id":"%s","name":"%s","guest":"linux","state":"%s"}' "$(cat "$1/id")" "$(basename "$1")" "$(cat "$1/state")"; }
+json() { printf '{"id":"%s","name":"%s","guest":"%s","state":"%s"}' "$(cat "$1/id")" "$(basename "$1")" "$(cat "$1/guest" 2>/dev/null || echo linux)" "$(cat "$1/state")"; }
 case "$cmd" in
 create)
   n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/count"
-  name=$3; mkdir "$d/v/$name"; echo "ID-$n" > "$d/v/$name/id"; echo running > "$d/v/$name/state" ;;
+  name=$3; mkdir "$d/v/$name"; echo "ID-$n" > "$d/v/$name/id"; echo running > "$d/v/$name/state"
+  case "$1" in *windows*) echo windows > "$d/v/$name/guest" ;; *macOS*) echo macOS > "$d/v/$name/guest" ;; esac
+  while [ $# -gt 0 ]; do [ "$1" != --password-file ] || echo made-by-vmpal > "$2"; shift; done ;;
 list) printf '{"vms":['; s=; for v in "$d"/v/*; do [ -d "$v" ] || continue; printf '%s' "$s"; json "$v"; s=,; done; echo ']}' ;;
 info) [ -d "$d/v/$1" ] || { echo "no VM is named $1" >&2; exit 1; }; json "$d/v/$1" ;;
 start) echo running > "$d/v/$1/state" ;;
 stop) echo stopped > "$d/v/$1/state" ;;
-cp) cp "$1" "$d/script" ;;
+cp) case "$2" in *password) cp "$1" "$d/password" ;; *) cp "$1" "$d/script" ;; esac ;;
 set) mv "$d/v/$1" "$d/v/$3" ;;
 delete) mv "$d/v/$1" "$d/gone/$(cat "$d/v/$1/id")" ;;
 exec)
   echo "apt says something else"
   echo "probaci has processor - arm64"
-  awk '$1 == "arm64)" { on=1 } $1 == ";;" { on=0 } on && $1 == "add" { print "probaci has " $2 " " $3 " " $4 }' "$d/script" | grep -v "$(cat "$d/lose" 2>/dev/null || echo nothing-is-lost)"
+  awk '$1 == "arm64)" || /-eq .arm64./ { on=1 } $1 == ";;" || $1 == "}" { on=0 } on && $1 == "add" { print "probaci has " $2 " " $3 " " $4 }' "$d/script" | grep -v "$(cat "$d/lose" 2>/dev/null || echo nothing-is-lost)"
   echo "probaci has package git 1:2.51" ;;
 esac
 `
@@ -175,7 +177,9 @@ func TestAnImageIsRefusedBeforeAnythingStarts(t *testing.T) {
 	}
 	try("../x", "ubuntu", "arm64", Choice{}, "cannot be the name")
 	try("--force", "ubuntu", "arm64", Choice{}, "cannot be the name")
-	try("one", "windows", "arm64", Choice{}, "ubuntu")
+	try("one", "fedora", "arm64", Choice{}, "of macos for arm64")
+	try("one", "macos", "x64", Choice{}, "of macos for arm64")
+	try("one", "windows", "arm64", Choice{Only: []string{"woodpecker"}}, "woodpecker")
 	try("one", "ubuntu", "riscv", Choice{}, "x64")
 	try("one", "ubuntu", "arm64", Choice{Only: []string{"jenkins"}}, "jenkins")
 	doctor.FreeBytes = func(string) (uint64, bool) { return 11 << 30, true }
@@ -335,15 +339,114 @@ func TestWorkEndsBeforeTheDiskIsFull(t *testing.T) {
 
 // A build that may start must have what it takes before the watcher ends it.
 func TestAnImageStartsOnlyWithTheSpaceItMayUse(t *testing.T) {
-	if len(room) != 2 {
-		t.Fatalf("%d processors, not 2", len(room))
-	}
-	for processor, takes := range room {
-		if err := enough(processor, takes+spare); err != nil {
-			t.Errorf("%s: %v", processor, err)
+	n := 0
+	for _, s := range Systems {
+		for processor := range s.From {
+			n++
+			takes := room[s.Name+"-"+processor]
+			if takes < 12<<30 {
+				t.Errorf("%s for %s takes %d", s.Name, processor, takes)
+			}
+			if err := enough(s.Name, processor, takes+spare); err != nil {
+				t.Errorf("%s for %s: %v", s.Name, processor, err)
+			}
+			if err := enough(s.Name, processor, takes+spare-1); err == nil {
+				t.Errorf("%s for %s may start although it would be stopped", s.Name, processor)
+			}
 		}
-		if err := enough(processor, takes+spare-1); err == nil {
-			t.Errorf("%s may start although it would be stopped", processor)
+	}
+	if n != 5 || len(room) != n {
+		t.Errorf("%d systems, and room for %d", n, len(room))
+	}
+}
+
+// Each system is filled in its own way, and what is written down says which it is.
+func TestImagesOfWindowsAndMacOS(t *testing.T) {
+	for system, want := range map[string]struct {
+		runners  int
+		has, not []string
+	}{
+		"windows": {5, []string{"create download:windows ", `--admin --timeout 2h -- powershell.exe `, `-File C:\Users\Public\probaci-prepare.ps1`}, []string{"--terminal-only", "password"}},
+		"macos":   {6, []string{"create download:macOS ", "--password-file ", "exec one --timeout 2h -- /bin/bash probaci-prepare.sh", "one:probaci-password"}, []string{"--terminal-only", "--admin"}},
+	} {
+		w := newShop(t)
+		made, err := w.shop.Build(context.Background(), "one", system, "arm64", Choice{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if made.Guest != system || made.Runs() != system || made.System != system || len(made.Of("runner")) != want.runners || made.Has("forgejo") || w.state("one") != "ready" {
+			t.Errorf("%s: %+v %s", system, made, w.state("one"))
+		}
+		argv, _ := os.ReadFile(filepath.Join(w.dir, "argv"))
+		for _, h := range want.has {
+			if !strings.Contains(string(argv), h) {
+				t.Errorf("%s: %q is missing in\n%s", system, h, argv)
+			}
+		}
+		for _, n := range want.not {
+			if strings.Contains(string(argv), n) {
+				t.Errorf("%s: %q is there in\n%s", system, n, argv)
+			}
+		}
+		if err := CheckBase(context.Background(), w.shop.VMPal, "one"); err != nil {
+			t.Errorf("%s: %v", system, err)
+		}
+		if system == "macos" { // the password is on this computer only while it is needed
+			line := string(argv)[strings.Index(string(argv), "--password-file ")+len("--password-file "):]
+			if _, err := os.Stat(strings.Fields(line)[0]); !os.IsNotExist(err) {
+				t.Errorf("the password is still there: %v", err)
+			}
+			if raw, _ := os.ReadFile(filepath.Join(w.dir, "password")); string(raw) != "made-by-vmpal\n" {
+				t.Errorf("the VM was given %q", raw)
+			}
+		}
+		if _, err := w.shop.Build(context.Background(), "two", system, "arm64", Choice{Only: []string{"forgejo"}}); err == nil || !strings.Contains(err.Error(), `no runner "forgejo" for `+system) {
+			t.Errorf("%s: %v", system, err)
+		}
+	}
+	if err := Possible("one", "macos", "x64", Choice{}); err == nil {
+		t.Error("an image of macOS for x64 is possible")
+	}
+}
+
+func TestANoteWithoutAProcessorIsNotUpToDate(t *testing.T) {
+	if n := (VMImage{Name: "one", Guest: "linux"}).newer(); len(n) != 1 || !strings.Contains(n[0], "no processor") {
+		t.Errorf("%v", n)
+	}
+}
+
+func TestPoolsKeepToWhatVMPalRuns(t *testing.T) {
+	w := newShop(t)
+	for name, system := range map[string]string{"mac": "macos", "win": "windows", "lin": "ubuntu"} {
+		if _, err := w.shop.Build(context.Background(), name, system, "arm64", Choice{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(name, vm, memory string, most int) error {
+		return Update(context.Background(), func(s *Setup) error {
+			if len(s.Connections) == 0 {
+				s.Connections = []Connection{{Name: "one", Platform: "github", Repo: "a/b", Token: "gh"}}
+			}
+			s.Pools = append(s.Pools, Pool{Name: name, On: "one", Backend: "vm", VM: vm, Labels: []string{name}, Max: most, CPUs: 1, Memory: memory, Timeout: "1h"})
+			return nil
+		})
+	}
+	for _, c := range []struct {
+		name, vm, memory string
+		most             int
+		why              string
+	}{
+		{"a", "mac", "4g", 3, "at once"},
+		{"a", "mac", "2g", 1, "4g"},
+		{"a", "win", "2g", 1, "4g"},
+		{"a", "lin", "1g", 3, ""},
+		{"b", "win", "4g", 1, ""},
+		{"c", "mac", "4g", 1, ""},
+		{"d", "mac", "4g", 2, "would want 3"},
+		{"d", "mac", "4g", 1, ""},
+	} {
+		if err := add(c.name, c.vm, c.memory, c.most); c.why == "" && err != nil || c.why != "" && (err == nil || !strings.Contains(err.Error(), c.why)) {
+			t.Errorf("%+v: %v", c, err)
 		}
 	}
 }

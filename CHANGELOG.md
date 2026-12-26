@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Forgejo, Buildkite, Azure Pipelines and Woodpecker, Docker, and the checkers of the tools image. Each download has the
   checksum its makers published, and each runner is started once before the image counts as ready. Images are for arm64 or
   x64. probaci hands jobs to GitHub's runner so far.
+- **`--system windows` and `--system macos`** make images of those systems, with every runner and tool there is for them.
+  A pool that uses one gets jobs for that system. The pools together keep to the two macOS VMs a Mac runs at once.
 - **`image list`, `show`, `check`, `refresh` and `remove`** look after them. `refresh` makes the new one beside the old one,
   so jobs go on, and a failure changes nothing. Work on an image stops, and tidies up, before the disk is full. `remove` uses the Trash, and only for images that probaci made.
 - **Images have a page of their own**, with what is in each, the pools that use it and how work on one goes. With

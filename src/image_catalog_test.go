@@ -16,13 +16,13 @@ func TestBothKindsOfImagesHaveTheSameTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
-	for _, it := range fleet.Catalog() {
+	for _, it := range (fleet.Choice{}).Items("linux", "arm64") {
 		if it.Kind != "tool" {
 			continue
 		}
 		seen++
-		for _, want := range []string{strings.ToUpper(it.ID) + "=" + it.Version, it.Files["arm64"].SHA256, it.Files["x64"].SHA256} {
-			if !strings.Contains(string(raw), want) {
+		for _, want := range []string{strings.ToUpper(it.ID) + "=" + it.Version, it.Files["linux-arm64"].SHA256, it.Files["linux-x64"].SHA256} {
+			if want == "" || !strings.Contains(string(raw), want) {
 				t.Errorf("image/Dockerfile does not have %s", want)
 			}
 		}

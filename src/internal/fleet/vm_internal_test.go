@@ -44,6 +44,7 @@ run)
   exit "$(cat "$d/done/$name")" ;;
 exec)
   echo "a warning" >&2; [ ! -f "$d/refuse" ] || { echo "E: no such package" >&2; exit 100; }
+  echo "probaci has processor - arm64"
   awk '$1 == "add" { print "probaci has " $2 " " $3 " " $4 }' "$d/copied" | sort -u ;;
 cp) cp "$1" "$d/copied" ;;
 esac
@@ -271,7 +272,7 @@ func TestACloneThatCannotStartSaysWhy(t *testing.T) {
 	}
 }
 
-func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
+func TestOnlyAKnownVMThatIsShutDownIsCloned(t *testing.T) {
 	w := vmWorld(t, "min: 0, max: 1")
 	bin := filepath.Join(w.dir, "vmpal")
 	check := func(want string) {
@@ -281,8 +282,12 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 		}
 	}
 	check("")
-	w.base("macOS", "stopped")
-	check("macOS")
+	w.base("plan9", "stopped")
+	check("plan9")
+	for _, guest := range []string{"macOS", "windows"} { // of these nothing is known
+		w.base(guest, "stopped")
+		check("vm prepare")
+	}
 	w.base("linux", "running")
 	check("vmpal stop")
 	w.waiting = [][]string{{"self-hosted", "linux"}}
@@ -296,8 +301,15 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 }
 
 func TestACloneGetsNothingOfThisComputer(t *testing.T) {
-	args := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "n", "/f")
+	args := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "linux", "n", "/f")
 	i := slices.Index(args, "--")
+	windows := VMArgs(Pool{Name: "fast", CPUs: 2, Memory: "4g"}, "windows", "n", "/f")
+	if !slices.Equal(args[:i+1], windows[:i+1]) || args[i+1] != "/bin/sh" || windows[i+1] != "powershell.exe" {
+		t.Errorf("%v\n%v", args, windows)
+	}
+	if read, gone, ran := strings.Index(inWindows, "Get-Content"), strings.Index(inWindows, "Remove-Item"), strings.Index(inWindows, "run.cmd; exit"); read < 0 || gone < read || ran < gone {
+		t.Error("in Windows the registration is there when the job begins")
+	}
 	line := strings.Join(args[:i], " ")
 	for _, want := range []string{"run " + BaseVM + " ", "--name n ", "--isolated ", "--cpus 2 ", "--memory 4G ", "--copy-in /f:probaci-jit"} {
 		if !strings.Contains(line, want) {
@@ -359,7 +371,7 @@ func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 		t.Errorf("%v", did)
 	}
 	script := w.read("copied")
-	if want, err := (Choice{}).Script(); err != nil || script != want {
+	if want, err := (Choice{}).Script("linux"); err != nil || script != want {
 		t.Errorf("%v\n%s", err, script)
 	}
 	w.ok(os.WriteFile(filepath.Join(w.dir, "refuse"), nil, 0o600))
