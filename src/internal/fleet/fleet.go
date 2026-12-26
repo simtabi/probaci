@@ -38,17 +38,22 @@ import (
 type Connection struct {
 	Name     string `yaml:"name" json:"name"`
 	Platform string `yaml:"platform" json:"platform"`
-	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"` // OWNER/NAME
-	Org      string `yaml:"org,omitempty" json:"org,omitempty"`
-	API      string `yaml:"api,omitempty" json:"api,omitempty"` // of a server of one's own
-	Token    string `yaml:"token" json:"token_from"`            // where the token is, never the token
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"` // OWNER/NAME, or GitLab's GROUP/PROJECT
+	Org      string `yaml:"org,omitempty" json:"org,omitempty"`   // or GitLab's group
+	API      string `yaml:"api,omitempty" json:"api,omitempty"`   // of a server of one's own
+	Token    string `yaml:"token" json:"token_from"`              // where the token is, never the token
 }
 
-// Place is the repository or organisation.
+// Place is the repository or organisation, or the project or group.
 func (c Connection) Place() string { return c.Repo + c.Org }
 
 // where is the place and its server, as a runner started for it remembers them.
-func (c Connection) where() string { return sameWhere(c.API + " " + c.Place()) }
+func (c Connection) where() string {
+	if c.Platform == "gitlab" {
+		return sameWhere(c.server() + " " + c.Place()) // always with its server: no server means GitHub
+	}
+	return sameWhere(c.API + " " + c.Place())
+}
 
 // sameWhere writes a server and a place in the one way they are compared in.
 func sameWhere(text string) string {
@@ -90,6 +95,7 @@ var (
 	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+	groupRe  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
 	vmRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
@@ -269,8 +275,12 @@ func (s *Setup) check() error {
 		if err := p.check(); err != nil {
 			return err
 		}
-		if !seen[p.On] {
+		c, ok := s.Connection(p.On)
+		if !ok {
 			return fmt.Errorf("pool %s is on %q, which is not a connection", p.Name, p.On)
+		}
+		if err := p.suits(c); err != nil {
+			return err
 		}
 		if pools[p.Name] {
 			return fmt.Errorf("two pools are called %s", p.Name)
@@ -284,8 +294,10 @@ func (c Connection) check() error {
 	switch {
 	case !nameRe.MatchString(c.Name):
 		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", c.Name)
+	case c.Platform == "gitlab":
+		return c.checkGitLab()
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github is", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github and gitlab are", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
@@ -299,6 +311,39 @@ func (c Connection) check() error {
 	if c.API != "" {
 		if u, err := url.Parse(c.API); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 			return fmt.Errorf("%s: the API address must be like https://HOST/api/v3", c.Name)
+		}
+	}
+	return nil
+}
+
+func (c Connection) checkGitLab() error {
+	switch {
+	case (c.Repo == "") == (c.Org == ""):
+		return fmt.Errorf("%s needs either a project or a group", c.Name)
+	case c.Repo != "" && (!groupRe.MatchString(c.Repo) || !strings.Contains(c.Repo, "/")):
+		return fmt.Errorf("%q is not a project (GROUP/PROJECT)", c.Repo)
+	case c.Org != "" && !groupRe.MatchString(c.Org):
+		return fmt.Errorf("%q is not the path of a group", c.Org)
+	case !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		return fmt.Errorf("%s: that does not say where the token is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	}
+	if u, err := url.Parse(c.server()); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || !strings.HasSuffix(u.Path, "/api/v4") {
+		return fmt.Errorf("%s: the API address must be like https://HOST/api/v4", c.Name)
+	}
+	return nil
+}
+
+// suits says why a pool cannot serve the place it is on.
+func (p Pool) suits(c Connection) error {
+	if c.Platform == "gitlab" {
+		if p.Backend != "vm" {
+			return fmt.Errorf("%s: jobs of GitLab run in VMs only; use --backend vm", p.Name)
+		}
+		return nil
+	}
+	for _, l := range p.Labels {
+		if hostedRe.MatchString(l) {
+			return fmt.Errorf("%s: %q is a label of GitHub's own runners, so jobs meant for those would come here", p.Name, l)
 		}
 	}
 	return nil
@@ -334,9 +379,6 @@ func (p Pool) check() error {
 	for _, l := range p.Labels {
 		if !labelRe.MatchString(l) {
 			return fmt.Errorf("%s: %q cannot be a label: letters, digits, dots, dashes and underscores", p.Name, l)
-		}
-		if hostedRe.MatchString(l) {
-			return fmt.Errorf("%s: %q is a label of GitHub's own runners, so jobs meant for those would come here", p.Name, l)
 		}
 	}
 	return nil
@@ -376,9 +418,9 @@ func (s *Setup) Disconnect(name string) error {
 	return nil
 }
 
-// AddPool adds a pool, with GitHub's own label for a runner that is not theirs.
+// AddPool adds a pool. One for GitHub has GitHub's own label for a runner that is not theirs.
 func (s *Setup) AddPool(p Pool) error {
-	p.Labels = withOwn(p.Labels)
+	p.Labels = s.withOwn(p)
 	if p.Memory == "" {
 		p.Memory = "8g"
 	}
@@ -389,11 +431,11 @@ func (s *Setup) AddPool(p Pool) error {
 	return s.check()
 }
 
-func withOwn(labels []string) []string {
-	if slices.Contains(labels, "self-hosted") {
-		return labels
+func (s *Setup) withOwn(p Pool) []string {
+	if c, _ := s.Connection(p.On); c.Platform == "gitlab" || slices.Contains(p.Labels, "self-hosted") {
+		return p.Labels
 	}
-	return append([]string{"self-hosted"}, labels...)
+	return append([]string{"self-hosted"}, p.Labels...)
 }
 
 // EditPool changes what a pool is. Its idle runners are replaced, and running jobs go on.
@@ -401,7 +443,8 @@ func (s *Setup) EditPool(name string, now time.Time, edit func(*Pool)) error {
 	return s.change(name, func(p *Pool) {
 		before := *p
 		edit(p)
-		p.Name, p.Labels = name, withOwn(p.Labels)
+		p.Name = name
+		p.Labels = s.withOwn(*p)
 		if !reflect.DeepEqual(before, *p) {
 			p.Changed = now.UTC().Format(time.RFC3339)
 		}

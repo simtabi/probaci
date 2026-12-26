@@ -39,10 +39,15 @@ func connectionName(place string) string {
 }
 
 func runnersConnect(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets"}
-	var conn fleet.Connection
+	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets\n  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners"}
+	c.AddCommand(connectGitHub(g), connectGitLab(g))
+	return c
+}
+
+func connectGitHub(g *globals) *cobra.Command {
+	conn := fleet.Connection{Platform: "github"}
 	var org, dry bool
-	gh := &cobra.Command{
+	c := &cobra.Command{
 		Use: "github <OWNER/NAME>", Short: "Add a private GitHub repository, or an organisation with --org",
 		Long: `github adds a private repository, or an organisation, after asking GitHub whether the
 token may manage its runners. A public repository is refused, because anyone could
@@ -51,47 +56,73 @@ run code on this computer with a pull request.
 Only where the token is gets kept, never the token.`,
 		Example: "  probaci runners connect github acme/widgets\n  probaci runners connect github acme --org --token-from keychain:acme-runners",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cc *cobra.Command, args []string) error {
-			conn.Platform = "github"
-			if org {
-				conn.Org = args[0]
-			} else {
-				conn.Repo = args[0]
-			}
-			if conn.Name == "" {
-				conn.Name = connectionName(args[0])
-			}
-			s, err := fleet.Load()
-			if err != nil {
-				return err
-			}
-			if err := s.Connect(conn); err != nil { // before anything is asked of GitHub
-				return exitcode.New(exitcode.Usage, "%v", err)
-			}
-			client, err := fleet.OnGitHub(conn)
-			if err != nil {
-				return err
-			}
-			if err := client.Usable(cc.Context(), conn); err != nil {
-				return err
-			}
-			if !dry {
-				if err := fleet.Update(cc.Context(), func(s *fleet.Setup) error { return s.Connect(conn) }); err != nil {
-					return err
-				}
-			}
-			return printer(g).Emit(map[string]any{"connection": conn, "dry_run": dry}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s as %s; its token stays in %s\n", did(dry, "connect", "connected"), conn.Place(), conn.Name, conn.Token)
-			})
-		},
+		RunE:    func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], org, dry) },
 	}
-	gh.Flags().StringVar(&conn.Token, "token-from", "gh", "where the token is: gh, env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
-	gh.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
-	gh.Flags().StringVar(&conn.API, "api-url", "", "API address of a GitHub Enterprise server (https://HOST/api/v3)")
-	gh.Flags().BoolVar(&org, "org", false, "it is an organisation, not a repository")
-	gh.Flags().BoolVar(&dry, "dry-run", false, "ask GitHub, but keep nothing")
-	c.AddCommand(gh)
+	c.Flags().StringVar(&conn.Token, "token-from", "gh", "where the token is: gh, env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
+	c.Flags().StringVar(&conn.API, "api-url", "", "API address of a GitHub Enterprise server (https://HOST/api/v3)")
+	c.Flags().BoolVar(&org, "org", false, "it is an organisation, not a repository")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask GitHub, but keep nothing")
 	return c
+}
+
+func connectGitLab(g *globals) *cobra.Command {
+	conn := fleet.Connection{Platform: "gitlab"}
+	var group, dry bool
+	c := &cobra.Command{
+		Use: "gitlab <GROUP/PROJECT>", Short: "Add a private GitLab project, or a group with --group",
+		Long: `gitlab adds a private project, or a private group with all its projects, on gitlab.com or a
+server of your own, after asking GitLab whether the token may manage its runners. A
+place that is not private is refused, because people you did not invite could run
+code on this computer.
+
+The token needs the scopes create_runner, manage_runner and read_api, and the Owner role.
+Only where it is gets kept, never the token.`,
+		Example: "  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners\n  probaci runners connect gitlab acme/apps --group --token-from env:GITLAB_TOKEN --api-url https://git.example.com/api/v4",
+		Args:    cobra.ExactArgs(1),
+		RunE:    func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], group, dry) },
+	}
+	c.Flags().StringVar(&conn.Token, "token-from", "", "where the token is: env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its path)")
+	c.Flags().StringVar(&conn.API, "api-url", "", "API address of a server of your own (https://HOST/api/v4)")
+	c.Flags().BoolVar(&group, "group", false, "it is a group, not a project")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask GitLab, but keep nothing")
+	_ = c.MarkFlagRequired("token-from")
+	return c
+}
+
+// connect adds a place once its platform has said that the token will do.
+func connect(cc *cobra.Command, g *globals, conn fleet.Connection, place string, whole, dry bool) error {
+	if whole {
+		conn.Org = place
+	} else {
+		conn.Repo = place
+	}
+	if conn.Name == "" {
+		conn.Name = connectionName(place)
+	}
+	s, err := fleet.Load()
+	if err != nil {
+		return err
+	}
+	if err := s.Connect(conn); err != nil { // before anything is asked of the platform
+		return exitcode.New(exitcode.Usage, "%v", err)
+	}
+	client, err := fleet.On(conn)
+	if err != nil {
+		return err
+	}
+	if err := client.Usable(cc.Context(), conn); err != nil {
+		return err
+	}
+	if !dry {
+		if err := fleet.Update(cc.Context(), func(s *fleet.Setup) error { return s.Connect(conn) }); err != nil {
+			return err
+		}
+	}
+	return printer(g).Emit(map[string]any{"connection": conn, "dry_run": dry}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s %s as %s; its token stays in %s\n", did(dry, "connect", "connected"), conn.Place(), conn.Name, conn.Token)
+	})
 }
 
 func did(dry bool, would, done string) string {
@@ -124,7 +155,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			}
 			rows := []row{}
 			for _, conn := range s.Connections {
-				client, err := fleet.OnGitHub(conn)
+				client, err := fleet.On(conn)
 				if err == nil {
 					err = client.Usable(c.Context(), conn)
 				}
@@ -137,7 +168,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab GROUP/PROJECT, adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {
@@ -145,7 +176,7 @@ func runnersConnections(g *globals) *cobra.Command {
 						if !r.Usable {
 							state = r.Problem
 						}
-						fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Name, r.Place(), r.Token, state)
+						fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Site(), r.Place(), r.Token, state)
 					}
 				})
 			})
@@ -165,7 +196,7 @@ func runnersConnections(g *globals) *cobra.Command {
 func runnersDisconnect(g *globals) *cobra.Command {
 	var dry bool
 	c := &cobra.Command{
-		Use: "disconnect <name>", Short: "Remove a place that has no pool; nothing changes at GitHub",
+		Use: "disconnect <name>", Short: "Remove a place that has no pool; nothing changes at its server",
 		Example: "  probaci runners disconnect widgets",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -206,7 +237,7 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	f, p := c.Flags(), &v.p
 	f.StringVar(&p.On, "on", "", "the connection it serves")
 	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container or host")
-	f.StringSliceVar(&p.Labels, "labels", nil, "labels a job asks for (self-hosted is always one)")
+	f.StringSliceVar(&p.Labels, "labels", nil, "labels a job asks for, or tags in GitLab (at GitHub self-hosted is always one)")
 	f.IntVar(&p.Min, "min", 0, "how many wait for work")
 	f.IntVar(&p.Max, "max", 1, "how many run at once")
 	f.IntVar(&p.CPUs, "cpus", 2, "processors for each")
@@ -256,7 +287,8 @@ func poolAdd(g *globals) *cobra.Command {
 		Use: "add <name>", Short: "Describe a pool: where jobs run, how many at once, and their limits",
 		Long: `add describes a pool of equal runners. Each job gets a new VM or container; a VM keeps a
 job further from this computer than a container does. Without --backend it is a VM
-where vmpal is installed, else a container.`,
+where vmpal is installed, else a container. Jobs of GitLab run in VMs only; a pool without
+labels takes its jobs without tags.`,
 		Example: "  probaci runners pool add fast --on widgets --max 2\n  probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 16g --labels linux,arm64,big",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
@@ -409,7 +441,7 @@ func runnersList(g *globals) *cobra.Command {
 			}
 			rows := []row{}
 			for _, conn := range from {
-				client, err := fleet.OnGitHub(conn)
+				client, err := fleet.On(conn)
 				if err != nil {
 					return err
 				}
@@ -444,7 +476,7 @@ func runnersList(g *globals) *cobra.Command {
 
 func runnersCheck(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use: "check [path]", Short: "Check workflows for jobs a fork could send to your own runners",
+		Use: "check [path]", Short: "Check GitHub workflows for jobs a fork could send to your own runners",
 		Long: `check reads .github/workflows and reports, for each job that can reach a runner of your
 own: no condition that keeps a fork's pull request away, labels no pool of yours has,
 no time limit, and calls to workflows elsewhere. It knows the usual forms of the condition and reports any other.
@@ -456,7 +488,7 @@ The first two make it exit 1.`,
 			if err != nil {
 				return err
 			}
-			rep, err := fleet.CheckWorkflows(pathArg(args), s.Pools)
+			rep, err := fleet.CheckWorkflows(pathArg(args), s.PoolsOn("github"))
 			if err != nil {
 				return err
 			}
@@ -486,7 +518,7 @@ The first two make it exit 1.`,
 
 func runnersSnippet(g *globals) *cobra.Command {
 	return &cobra.Command{
-		Use: "snippet <pool>", Short: "Print a workflow job that uses a pool and keeps forks away",
+		Use: "snippet <pool>", Short: "Print a job for GitHub or GitLab that uses a pool and keeps forks away",
 		Example: "  probaci runners snippet fast",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -496,7 +528,8 @@ func runnersSnippet(g *globals) *cobra.Command {
 			}
 			for _, p := range s.Pools {
 				if p.Name == args[0] {
-					text := fleet.Snippet(p)
+					conn, _ := s.Connection(p.On)
+					text := fleet.Snippet(p, conn)
 					return printer(g).Emit(map[string]string{"workflow": text}, func(w io.Writer) { fmt.Fprint(w, text) })
 				}
 			}

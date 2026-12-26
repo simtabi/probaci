@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
@@ -203,6 +204,10 @@ func Show(ctx context.Context, bin, name string) (Shown, error) {
 var (
 	jobRe    = regexp.MustCompile(`(?m)Running job: (.+?)\s*$`)
 	resultRe = regexp.MustCompile(`(?m)Job .+ completed with result: (\w+)`)
+
+	// GitLab's runner prints these; what the job itself prints goes to GitLab only.
+	gitLabJobRe    = regexp.MustCompile(`(?m)^Checking for jobs\.\.\. *received .*?\bjob_name=(.+?) job_url=`)
+	gitLabResultRe = regexp.MustCompile(`(?m)^(?:WARNING: |ERROR: )?Job (succeeded|failed)\b`)
 )
 
 // JobIn finds in the log of a runner which job it had and how that ended.
@@ -212,6 +217,12 @@ func JobIn(log string) (job, result string) {
 	}
 	if m := resultRe.FindStringSubmatch(log); m != nil {
 		result = m[1]
+	}
+	if m := gitLabJobRe.FindStringSubmatch(log); job == "" && m != nil {
+		job = m[1]
+		if m := gitLabResultRe.FindStringSubmatch(log); m != nil {
+			result = strings.ToUpper(m[1][:1]) + m[1][1:] // as GitHub's runner writes it
+		}
 	}
 	return job, result
 }

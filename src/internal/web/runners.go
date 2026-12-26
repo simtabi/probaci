@@ -18,7 +18,7 @@ import (
 )
 
 // The runner pages show what probaci runners up wrote down. They ask neither the
-// container runtime nor, unless someone presses the button on Connections, GitHub.
+// container runtime nor, unless someone presses the button on Connections, GitHub or GitLab.
 
 // manages reports whether the pools can be changed from here.
 func (s *Server) manages() bool { return s.opts.ManageRunners && !s.opts.ReadOnly }
@@ -28,6 +28,7 @@ const eventsShown = 15
 type poolRow struct {
 	fleet.Pool
 	Place   string
+	Site    string // GitHub or GitLab
 	Here    int
 	Waiting int
 	State   string
@@ -52,7 +53,7 @@ type runnersData struct {
 // row says how a pool is doing.
 func row(setup *fleet.Setup, last fleet.Status, up bool, p fleet.Pool) poolRow {
 	c, _ := setup.Connection(p.On)
-	r := poolRow{Pool: p, Place: c.Place(), State: "ready", Class: "status-green"}
+	r := poolRow{Pool: p, Place: c.Place(), Site: c.Site(), State: "ready", Class: "status-green"}
 	if up {
 		r.Waiting = last.Waiting[p.Name]
 		for _, one := range last.Runners {
@@ -72,7 +73,7 @@ func row(setup *fleet.Setup, last fleet.Status, up bool, p fleet.Pool) poolRow {
 	case last.Draining:
 		r.State, r.Class = "draining", "status-yellow"
 	case unread != "":
-		r.State, r.Class, r.Why = "GitHub not asked", "status-red", unread
+		r.State, r.Class, r.Why = c.Site()+" not asked", "status-red", unread
 	case failure != "":
 		r.State, r.Class, r.Why = "failing", "status-red", failure
 	case r.Here > 0:
@@ -185,7 +186,8 @@ func (s *Server) pool(w http.ResponseWriter, r *http.Request) {
 		s.failLink(w, r, http.StatusNotFound, "No such pool", cmp.Or(d.Err, "There is no pool with this name."), "/runners", "Back to the runners")
 		return
 	}
-	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Snippet: fleet.Snippet(p), Err: d.Err}
+	c, _ := setup.Connection(p.On)
+	out := poolData{poolRow: row(setup, d.Last, d.Up, p), Snippet: fleet.Snippet(p, c), Err: d.Err}
 	out.Row = out.poolRow
 	for _, one := range d.Last.Runners {
 		if one.Pool == p.Name {
@@ -275,7 +277,7 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request) {
 	for i := range out.Rows {
 		if one := &out.Rows[i]; one.Asked {
 			asking.Go(func() {
-				g, err := fleet.OnGitHub(one.Connection)
+				g, err := fleet.On(one.Connection)
 				if err == nil {
 					err = g.Usable(ctx, one.Connection)
 				}
@@ -305,7 +307,7 @@ func (s *Server) workflowCheck(w http.ResponseWriter, r *http.Request) {
 	d := checkData{picker: p}
 	setup, err := fleet.Load()
 	if err == nil {
-		d.Report, err = fleet.CheckWorkflows(p.Root, setup.Pools)
+		d.Report, err = fleet.CheckWorkflows(p.Root, setup.PoolsOn("github"))
 	}
 	switch {
 	case errors.Is(err, fleet.ErrNoWorkflows):
@@ -415,7 +417,7 @@ func (s *Server) removeRunner(w http.ResponseWriter, r *http.Request) { s.endRun
 type newPoolData struct {
 	Err         string
 	Connections []fleet.Connection
-	Images      []fleet.VMImage // with GitHub's runner
+	Images      []fleet.VMImage // with the runner of a platform that is connected
 	Form        map[string]string
 }
 
@@ -425,17 +427,19 @@ func (s *Server) newPool(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) poolForm(w http.ResponseWriter, r *http.Request, status int, problem string, form map[string]string) {
 	setup, d := s.seeRunners()
-	images, err := usableImages()
+	images, err := usableImages(setup.Connections)
 	if err != nil && problem == "" {
 		problem = err.Error()
 	}
 	s.page(w, r, status, "new-pool", "runners", "New pool", newPoolData{Err: cmp.Or(report.Plain(problem), d.Err), Connections: setup.Connections, Images: images, Form: form})
 }
 
-// usableImages are those that a pool can be given from here.
-func usableImages() ([]fleet.VMImage, error) {
+// usableImages are those that a pool on one of the connections can be given from here.
+func usableImages(on []fleet.Connection) ([]fleet.VMImage, error) {
 	all, err := fleet.Images()
-	return slices.DeleteFunc(all, func(i fleet.VMImage) bool { return !i.Has("github") }), err
+	return slices.DeleteFunc(all, func(i fleet.VMImage) bool {
+		return !slices.ContainsFunc(on, func(c fleet.Connection) bool { return i.Has(c.Platform) })
+	}), err
 }
 
 func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
@@ -462,10 +466,16 @@ func (s *Server) addPool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if vm := form.Get("vm"); p.Backend == "vm" && vm != "" {
-		images, unread := usableImages()
-		if !slices.ContainsFunc(images, func(i fleet.VMImage) bool { return i.Name == vm }) {
-			err = cmp.Or(err, unread, errors.New("choose one of the images")) // another VM only from the terminal
+		setup, unread := fleet.Load()
+		if unread == nil {
+			c, _ := setup.Connection(p.On)
+			var images []fleet.VMImage
+			images, unread = usableImages([]fleet.Connection{c})
+			if !slices.ContainsFunc(images, func(i fleet.VMImage) bool { return i.Name == vm }) && unread == nil {
+				unread = errors.New("choose one of the images that has the runner of " + c.Site()) // another VM only from the terminal
+			}
 		}
+		err = cmp.Or(err, unread)
 		p.VM = vm
 	}
 	if p.Backend != "vm" && p.Backend != "container" { // the host only from the terminal

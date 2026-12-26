@@ -198,7 +198,7 @@ func (w *world) ok(err error) {
 func (w *world) supervisor() *Supervisor {
 	return &Supervisor{
 		Bin: filepath.Join(w.dir, "docker"), Now: func() time.Time { return w.now }, Say: func(e Event) { w.events = append(w.events, e) },
-		Client: func(c Connection) (GitHub, error) {
+		Client: func(c Connection) (Platform, error) {
 			token, err := c.Secret()
 			return GitHub{BaseURL: w.url, Token: token}, err
 		},

@@ -19,7 +19,7 @@ import (
 // prefix begins the name of every runner probaci registers.
 const prefix = "probaci-"
 
-// Runner is one registered at the platform.
+// Runner is one registered at a platform.
 type Runner struct {
 	ID     int64    `json:"id"`
 	Name   string   `json:"name"`
@@ -27,7 +27,8 @@ type Runner struct {
 	Status string   `json:"status"` // online | offline
 	Busy   bool     `json:"busy"`
 	Labels []string `json:"labels"`
-	Ours   bool     `json:"ours"` // probaci registered it
+	Ours   bool     `json:"ours"`             // probaci registered it
+	Paused bool     `json:"paused,omitempty"` // GitLab gives it no job
 }
 
 // GitHub asks GitHub about runners.
@@ -35,12 +36,6 @@ type GitHub struct {
 	BaseURL string
 	Token   string
 	HTTP    *http.Client
-}
-
-// OnGitHub is the client for a connection.
-func OnGitHub(c Connection) (GitHub, error) {
-	token, err := c.Secret()
-	return GitHub{BaseURL: c.API, Token: token}, err
 }
 
 const answerLimit = 4 << 20
@@ -196,6 +191,9 @@ func (g GitHub) Remove(ctx context.Context, c Connection, id int64) (bool, error
 	return err == nil, err
 }
 
+// Unused is always so: GitHub drops a runner once it has done its job.
+func (g GitHub) Unused(context.Context, int64) (bool, error) { return true, nil }
+
 // Repos lists the repositories an organisation's runners can serve: its private ones that
 // are still in use. For a repository it is that one.
 func (g GitHub) Repos(ctx context.Context, c Connection) ([]string, error) {
@@ -310,12 +308,17 @@ func Pace(asked, limit, connections int) time.Duration {
 	return max(poll, time.Duration(asked*connections*2)*time.Hour/time.Duration(limit))
 }
 
-// serves reports whether a runner with the labels has gets a job that asks for wants.
-func serves(has, wants []string) bool {
+// serves reports whether a runner with the labels has gets a job that asks for wants. In
+// GitLab, whose tags are told apart by case, one without any gets the jobs without.
+func (c Connection) serves(has, wants []string) bool {
+	same := strings.EqualFold
+	if c.Platform == "gitlab" {
+		same = func(a, b string) bool { return a == b }
+	}
 	for _, w := range wants {
-		if !slices.ContainsFunc(has, func(h string) bool { return strings.EqualFold(h, w) }) {
+		if !slices.ContainsFunc(has, func(h string) bool { return same(h, w) }) {
 			return false
 		}
 	}
-	return len(wants) > 0
+	return len(wants) > 0 || c.Platform == "gitlab" && len(has) == 0
 }

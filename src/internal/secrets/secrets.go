@@ -268,7 +268,7 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`),
 	regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-	regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\bgl(?:pat|rt)-[A-Za-z0-9_.-]{20,}`),
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`),
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`),
 }
@@ -284,7 +284,7 @@ var needed = [][]string{
 	{"xox"},
 	{"npm_"},
 	{"AIza"},
-	{"glpat-"},
+	{"glpat-", "glrt-"},
 	{"eyJ"},
 	{"-----BEGIN "},
 	{"authorization:"},

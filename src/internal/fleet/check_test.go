@@ -129,7 +129,7 @@ jobs:
 func TestTheSnippetPassesTheCheck(t *testing.T) {
 	p := fleet.Pool{Name: "a", Labels: []string{"self-hosted", "linux", "arm64"}, Timeout: "30m"}
 	dir := t.TempDir()
-	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": "on: [pull_request, push]\n" + fleet.Snippet(p)})
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": "on: [pull_request, push]\n" + fleet.Snippet(p, fleet.Connection{Platform: "github"})})
 	got, err := fleet.CheckWorkflows(dir, []fleet.Pool{p})
 	must(t, err)
 	if got.Jobs != 1 || len(got.Findings) != 0 {

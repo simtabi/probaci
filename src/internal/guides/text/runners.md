@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can run your GitHub Actions jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
+probaci can run your GitHub Actions and GitLab jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ## Connect a repository
 
@@ -22,9 +22,30 @@ The token itself is never kept. `--token-from` says where it is:
 
 A repository needs a token with admin rights to it. An organisation needs one that may manage its runners, such as a classic token with `admin:org`.
 
+### Connect a GitLab project
+
+```bash
+probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners
+```
+
+For a group, name it and add `--group`; its runners serve the projects in it and in the groups below it. For a server of your own, add `--api-url https://git.example.com/api/v4`.
+
+`--token-from` is needed here, with any value of the table except `gh`. Use a personal access token with the scopes `create_runner`, `manage_runner` and `read_api`, or `api`, of someone with the Owner role in the project or group.
+
+All commands below work for GitLab too, with these differences:
+
+| | GitHub | GitLab |
+|---|---|---|
+| Where jobs run | a VM or a container | a VM only |
+| Labels | `self-hosted` is added | they are GitLab's tags, exactly as written: `Linux` is not `linux` |
+| A pool without labels | takes jobs that ask for `self-hosted` only | takes jobs without tags |
+| `probaci runners check` | reads the workflows | does not read `.gitlab-ci.yml` |
+
+GitLab gives jobs without tags to its own runners too, so name a tag when a job has to run here. Turn off *Instance runners* in the project's CI/CD settings when none may run elsewhere.
+
 ## Public repositories are refused
 
-Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
+Only a private repository, project or group is accepted; GitLab's `internal` counts as public. Anyone can open a pull request against a public repository, and its code would run on your computer. GitHub's own runners are free there. While `runners up` runs it looks again about every half minute: when the repository has become public, runners without a job are removed and no new ones start. An organisation is refused while its default runner group serves public repositories.
 
 ## Pools
 
@@ -104,7 +125,13 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 
 ### How often GitHub is asked
 
+This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below.
+
 GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended (more for a run of over 100 jobs), so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
+
+### How often GitLab is asked
+
+A look takes one request for each project, and more where over 100 jobs wait, plus one or two for the list of runners and projects. probaci counts on 7200 requests an hour, the limit GitLab proposes to those who run a server, and uses at most half. A server can allow fewer; `up` then says that its limit is used up.
 
 ### Coming from ci-vm
 
@@ -137,7 +164,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to GitHub's runner so far. The others are in the image, ready for when it can use them too.
+> probaci can hand jobs to the runners of GitHub and GitLab so far. The others are in the image, ready for when it can use them too.
 
 | To | Command |
 |---|---|
@@ -170,7 +197,7 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 
 ## In the browser
 
-[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub, except when you press *Ask GitHub now*.
+[`probaci serve`](tools/web-ui.md) shows your runners under *Runners*: the pools and their state, each runner with its log, what happened and why, the images and what is in them, the connections, and the workflow check. Each pool has a card with how many of its runners are up, and the jobs that wait. The pages follow `up` as it works. They show what `up` last saw and do not ask GitHub or GitLab, except when you press *Ask now* on the connections.
 
 The pages change nothing unless you allow it:
 
@@ -197,7 +224,9 @@ A job counts as one of these unless the file names only runners of GitHub's: lab
 
 probaci knows the usual forms of the condition and reports any other, even one that is right.
 
-`probaci runners snippet fast` prints a job with the condition, the pool's labels and a time limit.
+`probaci runners snippet fast` prints a job with the condition, the pool's labels and a time limit. For a pool on GitLab it prints one for `.gitlab-ci.yml`, with `tags:`.
+
+In GitLab a merge request from a fork runs in the fork, on the fork's runners. It runs in your project, and so here, only when a member starts a pipeline for it there. The rule in the snippet leaves those out too.
 
 ## Where it is kept
 

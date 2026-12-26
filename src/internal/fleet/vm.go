@@ -48,6 +48,28 @@ $env:ACTIONS_RUNNER_INPUT_JITCONFIG = (Get-Content -Raw $j).Trim(); Remove-Item 
 if (-not (Test-Path C:\probaci\runners\github\run.cmd)) { [Console]::Error.WriteLine('the VM has no runner in it; run: probaci runners image build, or vm prepare for a VM of yours'); exit 78 }
 Set-Location C:\probaci\runners\github; & .\run.cmd; exit $LASTEXITCODE`
 
+// inCloneGitLab does the same for GitLab's runner, which reads a settings file. That is a
+// pipe here, gone once it was read; a job that looked into one would wait for ever.
+const inCloneGitLab = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/gitlab/gitlab
+t="$(cat "$j")"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no GitLab runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/config.toml" || exit 78
+{ printf '%s\n' "$t" >"$d/config.toml"; rm -f "$d/config.toml"; } >/dev/null 2>&1 &
+unset t; cd "$HOME" && exec "$r" run-single --config "$d/config.toml" --runner probaci --max-builds 1`
+
+// inWindowsGitLab has a file for it. The runner writes .runner_system_id once it has read
+// the file, before it asks for a job.
+const inWindowsGitLab = `$ErrorActionPreference = 'Stop'; $j = Join-Path $HOME 'probaci-jit'; $r = 'C:\probaci\runners\gitlab\gitlab.exe'
+$t = (Get-Content -Raw $j).TrimEnd(); Remove-Item -Force $j
+if (-not (Test-Path $r)) { [Console]::Error.WriteLine('the VM has no GitLab runner in it; run: probaci runners image build, or vm prepare for a VM of yours'); exit 78 }
+$d = Join-Path $HOME ('probaci-' + [guid]::NewGuid().ToString('n')); New-Item -ItemType Directory $d | Out-Null; $c = Join-Path $d 'config.toml'
+Set-Content -Encoding ascii $c ($t, '  shell = "powershell"'); $t = $null; Set-Location $HOME
+$p = Start-Process $r -NoNewWindow -PassThru -ArgumentList ('run-single --config "' + $c + '" --runner probaci --max-builds 1')
+$null = $p.Handle # else its exit code is lost
+while (-not $p.HasExited -and -not (Test-Path (Join-Path $d '.runner_system_id'))) { Start-Sleep -Milliseconds 20 }
+Remove-Item -Force $c; $p.WaitForExit(); exit $p.ExitCode`
+
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
 const around = `echo $$ >&3; exit=$1 jit=$2; shift 2
 "$@"
@@ -74,10 +96,14 @@ func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
 // VMArgs is the command that does one job in a clone. Exposed for tests: it is the
 // security boundary. --isolated keeps this computer's folders, ports and clipboard, and
 // the network of its VMs, out of the clone.
-func VMArgs(p Pool, guest, name, jit string) []string {
-	start := []string{"/bin/sh", "-c", inClone}
+func VMArgs(p Pool, platform, guest, name, jit string) []string {
+	unix, windows := inClone, inWindows
+	if platform == "gitlab" {
+		unix, windows = inCloneGitLab, inWindowsGitLab
+	}
+	start := []string{"/bin/sh", "-c", unix}
 	if guest == "windows" {
-		start = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", inWindows}
+		start = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windows}
 	}
 	return append([]string{
 		"run", p.Base(), "--name", name, "--isolated", "--in-background",
@@ -109,8 +135,8 @@ func vmpal(ctx context.Context, bin string, limit time.Duration, args ...string)
 	return string(out), nil
 }
 
-// CheckBase reports why jobs cannot run in clones of a VM.
-func CheckBase(ctx context.Context, bin, name string) error {
+// CheckBase reports why jobs of a platform cannot run in clones of a VM.
+func CheckBase(ctx context.Context, bin, name, platform string) error {
 	vm, err := checkBase(ctx, bin, name)
 	if err != nil {
 		return err
@@ -123,10 +149,10 @@ func CheckBase(ctx context.Context, bin, name string) error {
 		return exitcode.New(exitcode.Environment, "what probaci has noted about %s is about another VM; probaci runners vm prepare %q readies this one", name, name)
 	}
 	known = known && i.VM == vm.ID
-	if known && !i.Has("github") {
-		return exitcode.New(exitcode.Environment, "GitHub's runner is not in the image %s", name)
+	if known && !i.Has(platform) {
+		return exitcode.New(exitcode.Environment, "%s's runner is not in the image %s", Connection{Platform: platform}.Site(), name)
 	}
-	if !known && vm.Guest != "linux" { // ci-vm made only Linux ones
+	if !known && (vm.Guest != "linux" || platform != "github") { // ci-vm made only Linux ones for GitHub
 		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)
 	}
 	return nil
@@ -156,7 +182,7 @@ func vmPath(name, kind string) (string, error) {
 	return filepath.Join(dir, name+"."+kind), err
 }
 
-func (s *Supervisor) launchVM(p Pool, m machine, registration string) error {
+func (s *Supervisor) launchVM(c Connection, p Pool, m machine, registration string) error {
 	file, err := vmPath(m.name, "")
 	if err != nil {
 		return err
@@ -172,7 +198,7 @@ func (s *Supervisor) launchVM(p Pool, m machine, registration string) error {
 	if err != nil {
 		return err
 	}
-	args := append([]string{"-c", around, "sh", file + "exit", file + "jit", s.VMPal}, VMArgs(p, image.Runs(), m.name, file+"jit")...)
+	args := append([]string{"-c", around, "sh", file + "exit", file + "jit", s.VMPal}, VMArgs(p, c.Platform, image.Runs(), m.name, file+"jit")...)
 	return detach(file+"lock", file+"raw", "/bin/sh", args...)
 }
 

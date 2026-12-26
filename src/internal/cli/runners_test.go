@@ -69,6 +69,52 @@ func TestRunnersFromTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestGitLabFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	file := filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "runners.yml")
+	secret := testutil.Hex(t, 20)
+	t.Setenv("PBC_TEST_RUNNERS", secret)
+	connect := []string{"runners", "connect", "gitlab", "acme/apps/widgets", "--json"}
+	for code, args := range map[int][]string{
+		2: append(connect, "--token-from", "gh"),
+		4: append(connect, "--token-from", "env:PBC_TEST_RUNNERS", "--api-url", "https://127.0.0.1:1/api/v4"),
+	} {
+		if out, got := pbc(t, dir, args...); got != code || strings.Contains(out, secret) {
+			t.Errorf("%v: %d %s", args, got, out)
+		}
+	}
+	if out, code := pbc(t, dir, connect...); code != 2 {
+		t.Errorf("without saying where the token is: %d %s", code, out)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a connection that failed was kept")
+	}
+	testutil.Write(t, filepath.Dir(file), map[string]string{"runners.yml": "connections:\n  - {name: widgets, platform: gitlab, org: acme/apps, api: 'https://127.0.0.1:1/api/v4', token: 'env:PBC_TEST_RUNNERS'}\n"})
+	add := []string{"runners", "pool", "add", "fast", "--on", "widgets", "--cpus", "1", "--memory", "1g", "--json", "--backend"}
+	if out, code := pbc(t, dir, append(add, "container")...); code != 2 || !strings.Contains(out, "in VMs only") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, append(add, "vm")...); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "snippet", "fast"); code != 0 || !strings.Contains(out, "rules:") || strings.Contains(out, "tags:") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "connections"); code != 1 || !strings.Contains(out, "GitLab cannot be reached") || strings.Contains(out, secret) {
+		t.Errorf("%d %s", code, out)
+	}
+	out, _ := pbc(t, dir, "runners", "doctor")
+	if !strings.Contains(out, "GitLab cannot be reached") || strings.Contains(out, "runner version") {
+		t.Errorf("doctor: %s", out)
+	}
+	// A pool on GitLab says nothing about workflows of GitHub.
+	testutil.Write(t, dir, map[string]string{".github/workflows/ci.yml": "on: pull_request\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: 'true'}]\n"})
+	if out, code := pbc(t, dir, "runners", "check"); code != 0 {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
 func TestRunnersUpWithoutAPool(t *testing.T) {
 	testutil.Isolate(t)
 	dir := t.TempDir()

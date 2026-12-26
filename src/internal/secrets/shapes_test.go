@@ -11,6 +11,7 @@ func TestCredentialShapesAreMaskedWithoutBeingDeclared(t *testing.T) {
 	for name, v := range map[string]string{
 		"GitHub":         "ghp" + "_" + fill,
 		"GitLab":         "glpat" + "-" + fill,
+		"GitLab runner":  "glrt" + "-t1_" + fill,
 		"JSON web token": "eyJ" + fill + ".eyJ" + fill + "." + fill,
 		"bearer":         fill,
 	} {

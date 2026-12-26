@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,9 @@ import (
 const (
 	gitLabHost = "gitlab.com"
 	gitLabAPI  = "/api/v4"
+
+	// GitLabCom is where gitlab.com answers.
+	GitLabCom = "https://" + gitLabHost + gitLabAPI
 )
 
 // projectRe splits a remote like remoteRe, but GitLab's groups can be nested.
@@ -40,7 +44,7 @@ type GitLab struct {
 func NewGitLab(remote, apiURL string) (GitLab, string, error) {
 	g := GitLab{BaseURL: strings.TrimRight(apiURL, "/")}
 	if g.BaseURL == "" {
-		g.BaseURL = "https://" + gitLabHost + gitLabAPI
+		g.BaseURL = GitLabCom
 	}
 	m := projectRe.FindStringSubmatch(strings.TrimSpace(remote))
 	if m == nil {
@@ -190,10 +194,19 @@ func (g GitLab) get(ctx context.Context, project, path string, into any) error {
 }
 
 func (g GitLab) fetch(ctx context.Context, project, path string, limit int) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.BaseURL+"/projects/"+url.PathEscape(project)+path, nil)
+	return g.Call(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+path, nil, limit)
+}
+
+// Call sends one request, whose body is JSON, and returns the answer and its status. Of
+// an answer longer than limit it keeps the end.
+func (g GitLab) Call(ctx context.Context, method, path string, body io.Reader, limit int) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, g.BaseURL+path, body)
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+g.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	return call(g.HTTP, req, limit)
 }

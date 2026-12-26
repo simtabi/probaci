@@ -6,12 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Your own runners do GitLab's jobs
+
+- **`probaci runners connect gitlab acme/widgets`** adds a private GitLab project, or a group with `--group`, on gitlab.com or
+  a server of your own (`--api-url`). Pools, `up`, `doctor`, the logs and the web pages work as they do for GitHub.
+- Each job runs in a new clone of a VM, which holds GitLab's runner since images do. Containers are for GitHub only.
+- The runner's registration is gone from the clone before the job begins, and a runner is paused before it is removed, so
+  no job is cut off. Tokens of GitLab's runners (`glrt-`) are masked in what probaci prints.
+
 ### Images with every runner in them
 
 - **`probaci runners image build` makes the VM that jobs get a clone of.** It holds the runners of GitHub, GitLab, Gitea,
   Forgejo, Buildkite, Azure Pipelines and Woodpecker, Docker, and the checkers of the tools image. Each download has the
   checksum its makers published, and each runner is started once before the image counts as ready. Images are for arm64 or
-  x64. probaci hands jobs to GitHub's runner so far.
+  x64. probaci hands jobs to the runners of GitHub and GitLab so far.
 - **`--system windows` and `--system macos`** make images of those systems, with every runner and tool there is for them.
   A pool that uses one gets jobs for that system. The pools together keep to the two macOS VMs a Mac runs at once.
 - **`image list`, `show`, `check`, `refresh` and `remove`** look after them. `refresh` makes the new one beside the old one,
