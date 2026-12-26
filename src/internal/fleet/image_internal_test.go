@@ -355,8 +355,20 @@ func TestAnImageStartsOnlyWithTheSpaceItMayUse(t *testing.T) {
 			}
 		}
 	}
-	if n != 5 || len(room) != n {
+	if n != 7 || len(room) != n {
 		t.Errorf("%d systems, and room for %d", n, len(room))
+	}
+}
+
+func TestLinuxHasADesktopOnlyWhereItsSetupNeedsOne(t *testing.T) {
+	for system, want := range map[string]string{"ubuntu": "create download:ubuntu ", "centos": "create download:centOS "} {
+		w := newShop(t)
+		if _, err := w.shop.Build(context.Background(), "one", system, "arm64", Choice{}); err != nil {
+			t.Fatal(err)
+		}
+		if argv, _ := os.ReadFile(filepath.Join(w.dir, "argv")); !strings.Contains(string(argv), want) || !strings.Contains(string(argv), " --terminal-only") {
+			t.Errorf("%s:\n%s", system, argv)
+		}
 	}
 }
 

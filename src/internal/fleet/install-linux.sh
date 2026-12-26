@@ -11,38 +11,87 @@ case "$(uname -m)" in
   x86_64) arch=x64 ;;
   *) echo "there is no runner for $(uname -m)" >&2; exit 1 ;;
 esac
-command -v apt-get >/dev/null || { echo "this needs Ubuntu or Debian" >&2; exit 1; }
+if command -v apt-get >/dev/null; then manager=apt
+elif command -v dnf >/dev/null; then manager=dnf
+else echo "this needs Ubuntu, Debian, Fedora or CentOS Stream" >&2; exit 1
+fi
 
-# Ubuntu updates itself soon after it starts, and holds apt's locks meanwhile. That would
-# get in the way here and in every job, since each job's clone has just started.
-# Without their timers these still start, so they are masked.
-systemctl mask --now apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service
-
-# Finish what an earlier try left half done; apt refuses to work before that.
-dpkg --configure -a || true
+# These systems update themselves soon after they start, and hold the package manager's
+# locks meanwhile. That would get in the way here and in every job, since each job's clone
+# has just started. Without their timers these still start, so they are masked.
+case "$manager" in
+  apt)
+    systemctl mask --now apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service
+    # Finish what an earlier try left half done; apt refuses to work before that.
+    dpkg --configure -a || true
+    ;;
+  dnf) systemctl mask --now dnf-makecache.timer dnf-makecache.service dnf5-makecache.timer dnf5-makecache.service packagekit.service ;;
+esac
 
 # On some Macs the resolver a VM is given does not answer. Another is set only then.
 if ! getent hosts github.com >/dev/null; then
-  install -d -m 0755 /etc/systemd/resolved.conf.d
-  printf '[Resolve]\nDNS=1.1.1.1 1.0.0.1\nFallbackDNS=9.9.9.9\n' >/etc/systemd/resolved.conf.d/probaci.conf
-  systemctl restart systemd-resolved
+  if systemctl is-active --quiet systemd-resolved; then
+    install -d -m 0755 /etc/systemd/resolved.conf.d
+    printf '[Resolve]\nDNS=1.1.1.1 1.0.0.1\nFallbackDNS=9.9.9.9\n' >/etc/systemd/resolved.conf.d/probaci.conf
+    systemctl restart systemd-resolved
+  else
+    install -d -m 0755 /etc/NetworkManager/conf.d
+    printf '[global-dns-domain-*]\nservers=1.1.1.1,1.0.0.1\n' >/etc/NetworkManager/conf.d/probaci.conf
+    systemctl reload NetworkManager
+    sleep 2
+  fi
   getent hosts github.com >/dev/null || { echo "the VM cannot look up names" >&2; exit 1; }
 fi
 
-# One that had begun may still be finishing.
-tries=0
-until apt-get update; do
-  tries=$((tries + 1))
-  [ "$tries" -lt 24 ] || { echo "apt cannot read its package lists" >&2; exit 1; }
-  sleep 5
-done
-# The runners made with .NET need ICU, whose package has its version in its name.
-icu="$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -1)"
-packages=(git docker.io shellcheck yamllint python3)
-[ -z "$languages" ] || packages+=(python3-pip php-cli composer)
-apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl jq unzip xz-utils zip \
-  build-essential python3-venv sudo docker-buildx docker-compose-v2 openssl zlib1g libkrb5-3 ${icu:+"$icu"} "${packages[@]}"
-[ -z "$languages" ] || apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends php-curl php-mbstring php-xml php-zip
+with_apt() {
+  # An update that had begun may still be finishing.
+  local tries=0 icu compose=(docker-compose-v2)
+  until apt-get update; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 24 ] || { echo "apt cannot read its package lists" >&2; exit 1; }
+    sleep 5
+  done
+  # The runners made with .NET need ICU, whose package has its version in its name.
+  icu="$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -1)"
+  # Debian has Compose under another name, and Docker's command in a package of its own.
+  apt-cache show docker-compose-v2 >/dev/null 2>&1 || compose=(docker-compose docker-cli)
+  packages=(git docker.io shellcheck yamllint python3)
+  [ -z "$languages" ] || packages+=(python3-pip php-cli composer)
+  apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl jq unzip xz-utils zip \
+    build-essential python3-venv sudo docker-buildx "${compose[@]}" openssl zlib1g libkrb5-3 ${icu:+"$icu"} "${packages[@]}"
+  [ -z "$languages" ] || apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends php-curl php-mbstring php-xml php-zip
+  apt-get clean
+}
+
+# What a new VM still installs by itself holds rpm's lock, and dnf does not wait for that.
+dnf_install() {
+  local tries=0
+  until dnf install -y --setopt=install_weak_deps=False "$@"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 12 ] || { echo "dnf cannot install $*" >&2; exit 1; }
+    sleep 5
+  done
+}
+
+with_dnf() {
+  local system
+  system="$(sed -n 's/^ID="\{0,1\}\([a-z]*\).*/\1/p' /etc/os-release)"
+  # CentOS keeps some of these in two more places, which it has turned off.
+  if [ "$system" = centos ]; then
+    dnf_install epel-release dnf-plugins-core
+    dnf config-manager --set-enabled crb
+  fi
+  # Docker comes from its makers: CentOS has none of its own.
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /etc/yum.repos.d/docker-ce.repo "https://download.docker.com/linux/$system/docker-ce.repo"
+  packages=(git docker-ce ShellCheck yamllint python3)
+  [ -z "$languages" ] || packages+=(python3-pip php-cli composer)
+  dnf_install ca-certificates curl jq unzip xz zip tar findutils gcc gcc-c++ make sudo \
+    docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin openssl zlib krb5-libs libicu "${packages[@]}"
+  [ -z "$languages" ] || dnf_install php-mbstring php-xml php-pecl-zip
+  dnf clean packages
+}
+
+"with_$manager"
 usermod -aG docker "$account"
 systemctl enable --now docker
 
@@ -107,7 +156,11 @@ case "$arch" in
   # @ITEMS@
 esac
 for name in "${packages[@]}"; do
-  echo "package $name $(dpkg-query -W "$name" | cut -f2)" >>"$contents.new"
+  case "$manager" in
+    apt) version="$(dpkg-query -W "$name" | cut -f2)" ;;
+    dnf) version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$name")" ;;
+  esac
+  echo "package $name $version" >>"$contents.new"
 done
 
 # Runners that were not chosen this time, and where probaci once put GitHub's.
@@ -120,7 +173,6 @@ done
 # The VM holds no registration and nothing of a job.
 rm -rf /opt/probaci/downloads /opt/probaci/runners/*/.runner /opt/probaci/runners/*/.credentials \
   /opt/probaci/runners/*/.credentials_rsaparams /opt/probaci/runners/*/_work "/home/${account:?}/probaci-jit"
-apt-get clean
 rm -f /tmp/probaci-prepare.sh
 mv "$contents.new" "$contents"
 sed 's/^/probaci has /' "$contents"

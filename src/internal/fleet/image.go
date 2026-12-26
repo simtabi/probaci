@@ -228,6 +228,7 @@ func (w Workshop) work(ctx context.Context, doing, name string, do func(say func
 // VM, and in it all runners with their archives.
 var room = map[string]uint64{
 	"ubuntu-arm64": 12 << 30, "ubuntu-x64": 18 << 30,
+	"centos-arm64": 12 << 30, "centos-x64": 18 << 30,
 	"windows-arm64": 32 << 30, "windows-x64": 32 << 30,
 	"macos-arm64": 75 << 30,
 }
@@ -239,7 +240,7 @@ func Possible(name, from, processor string, c Choice) error {
 	}
 	of := system(from)
 	if of.From[processor] == "" {
-		return exitcode.New(exitcode.Usage, "probaci cannot make an image of %q for %q; it can of ubuntu and windows for arm64 and x64, and of macos for arm64", from, processor)
+		return exitcode.New(exitcode.Usage, "probaci cannot make an image of %q for %q; it can of ubuntu, centos and windows for arm64 and x64, and of macos for arm64", from, processor)
 	}
 	if err := c.check(of.Guest, processor); err != nil {
 		return exitcode.New(exitcode.Usage, "%v", err)

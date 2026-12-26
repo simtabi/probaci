@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/simtabi/probaci/src/internal/app"
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/fleet"
 	"github.com/simtabi/probaci/src/internal/output"
@@ -158,7 +159,7 @@ func endRunner(g *globals, c *cobra.Command, name string, now, dry bool) error {
 			}
 		}
 	} else {
-		s, err := supervisor(nil)
+		s, err := app.Supervisor(nil)
 		if err != nil {
 			return err
 		}
@@ -191,7 +192,7 @@ func runnersShow(g *globals) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			bin := ""
-			if s, err := supervisor(nil); err == nil {
+			if s, err := app.Supervisor(nil); err == nil {
 				bin = s.Bin
 			}
 			r, err := fleet.Show(c.Context(), bin, args[0])

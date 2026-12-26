@@ -452,8 +452,8 @@ func TestCoverageHoldsForEveryPackage(t *testing.T) {
 	}
 }
 
+// It changes LookPath, which every run reads, so it is not parallel.
 func TestLicencesComeFromTheSBOMJobOnly(t *testing.T) {
-	t.Parallel()
 	defer func(f func(string) (string, error)) { LookPath = f }(LookPath)
 	LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	r, err := runWith(t, nil, map[string]string{

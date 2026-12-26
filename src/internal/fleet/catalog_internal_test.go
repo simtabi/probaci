@@ -83,6 +83,31 @@ func TestEachSystemGetsTheRunnersThereAre(t *testing.T) {
 	}
 }
 
+// The same script serves four systems, so each has to have its way through it.
+func TestTheLinuxScriptKnowsBothPackageManagers(t *testing.T) {
+	script, err := (Choice{}).Script("linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"\nwith_apt() {", "\nwith_dnf() {", "\n\"with_$manager\"\n", "dpkg-query -W", "rpm -q --qf", "https://download.docker.com/linux/$system/docker-ce.repo"} {
+		if !strings.Contains(script, part) {
+			t.Errorf("the script has no %q", part)
+		}
+	}
+	from := map[string]string{}
+	for _, name := range []string{"ubuntu", "centos"} {
+		for processor, id := range system(name).From {
+			if other := from[id]; other != "" {
+				t.Errorf("%s for %s is installed from %s, as %s is", name, processor, id, other)
+			}
+			from[id] = name
+		}
+		if GuestOf(name) != "linux" || system(name).From["arm64"] == "" || system(name).From["x64"] == "" {
+			t.Errorf("%s: %+v", name, system(name))
+		}
+	}
+}
+
 func TestAChoiceTakesWhatItNames(t *testing.T) {
 	names := func(c Choice) string {
 		var out []string

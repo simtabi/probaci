@@ -18,6 +18,20 @@ for _, f := range rep.Failures {
 
 `Options` also takes `ConfigFile`, `Detect`, `NoContainer` and `Pull`. Your [own settings](../configuration.md) apply, as on the command line. `Options.Events` is called as jobs start, print and end. The module's version follows the releases; before 1.0 the package can change between them.
 
+### Your own runners
+
+`ServeRunners` does what `probaci runners up` does: it starts a runner for each job that waits for one of your [pools](../runners.md), until the context ends.
+
+```go
+err := probaci.ServeRunners(ctx, probaci.RunnerOptions{
+	Pool:   "fast",          // every pool when empty
+	Wait:   5 * time.Minute, // for running jobs, once ctx has ended; 0 waits until they are done
+	Events: func(e probaci.RunnerEvent) { log.Println(e.Kind, e.Runner, e.Text) },
+})
+```
+
+One can serve at a time on a computer, so it is refused while `probaci runners up` runs, and the other way round. `Pools` lists the pools. Connections and pools are made with the command or in the browser.
+
 ## Python
 
 `src/python/probaci.py` is one file without dependencies, for Python 3.10 or later. Copy it into your project. It starts the `probaci` program, from `PATH` or `PROBACI_BIN`.

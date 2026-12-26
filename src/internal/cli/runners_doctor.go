@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/simtabi/probaci/src/internal/app"
 	"github.com/simtabi/probaci/src/internal/doctor"
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/fleet"
@@ -111,7 +112,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 	add := func(name, status, detail, fix string) {
 		out = append(out, doctor.Check{Name: name, Status: status, Detail: detail, Fix: fix})
 	}
-	s, err := supervisor(nil)
+	s, err := app.Supervisor(nil)
 	switch {
 	case err != nil:
 		add("container runtime", "fail", err.Error(), "install Docker or Podman")

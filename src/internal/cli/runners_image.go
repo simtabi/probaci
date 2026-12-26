@@ -22,7 +22,7 @@ func runnersImage(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "image", Short: "Make and renew the VMs that jobs get a clone of, with every runner in them",
 		Example: "  probaci runners image build\n  probaci runners image list\n  probaci runners image refresh probaci-base",
-		Long: `image makes VMs of Ubuntu, Windows or macOS that hold the runners of every CI service
+		Long: `image makes VMs of Linux, Windows or macOS that hold the runners of every CI service
 probaci knows and the tools jobs call. Each download is checked against the checksum its
 makers published, and each runner is started once. A job then gets a clone of the VM,
 where all of it is ready as soon as the clone has started.
@@ -36,7 +36,7 @@ This needs a Mac with VMPal and its vmpal command.`,
 func choiceFlags(c *cobra.Command) *fleet.Choice {
 	v := &fleet.Choice{}
 	c.Flags().StringSliceVar(&v.Only, "only", nil, "only these runners, for example github,gitlab (default: all)")
-	c.Flags().BoolVar(&v.Languages, "languages", false, "also Go and Node.js, and in Ubuntu PHP with Composer and pip")
+	c.Flags().BoolVar(&v.Languages, "languages", false, "also Go and Node.js, and in Linux PHP with Composer and pip")
 	return v
 }
 
@@ -74,8 +74,8 @@ system is downloaded. When something fails, or on Ctrl-C, the VM is deleted agai
 
 An image for x64 also runs on a Mac with Apple silicon, where its processor is emulated,
 so its jobs are slower. macOS is for arm64 only, and a Mac runs two such VMs at once.
-Docker is in Ubuntu images only. Windows needs a licence of yours.`,
-		Example: "  probaci runners image build\n  probaci runners image build ubuntu-x64 --processor x64\n  probaci runners image build --system windows\n  probaci runners image build small --only github --dry-run",
+Docker is in Linux images only. Windows needs a licence of yours.`,
+		Example: "  probaci runners image build\n  probaci runners image build ubuntu-x64 --processor x64\n  probaci runners image build --system windows\n  probaci runners image build --system centos\n  probaci runners image build small --only github --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
 			name := fleet.BaseVM
@@ -119,7 +119,7 @@ Docker is in Ubuntu images only. Windows needs a licence of yours.`,
 			return printer(g).Emit(map[string]any{"image": made, "dry_run": false}, func(w io.Writer) { imageReady(w, made) })
 		},
 	}
-	c.Flags().StringVar(&system, "system", "ubuntu", "the system in it: ubuntu, windows or macos")
+	c.Flags().StringVar(&system, "system", "ubuntu", "the system in it: ubuntu, centos, windows or macos")
 	c.Flags().StringVar(&processor, "processor", "arm64", "arm64 or x64")
 	choice = choiceFlags(c)
 	dryRun(c, &dry)

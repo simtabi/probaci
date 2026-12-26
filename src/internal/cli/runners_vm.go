@@ -17,11 +17,11 @@ func runnersVM(g *globals) *cobra.Command {
 	var choice *fleet.Choice
 	prepare := &cobra.Command{
 		Use: "prepare [vm]", Short: "Install the runners and tools in a VM that you made",
-		Long: `prepare makes a VM of yours ready for pools with --backend vm: one with Ubuntu, Debian,
-Windows or macOS. It starts the VM, installs what probaci runners image build puts into its
-images, lets the VM's account use sudo without a password, and shuts the VM down. In macOS
-sudo has to work without a password before; prepare says how when it does not. Run it again
-after an update of probaci; what is up to date stays.
+		Long: `prepare makes a VM of yours ready for pools with --backend vm: one with Ubuntu,
+Fedora, CentOS Stream, Windows or macOS. It starts the VM, installs what probaci runners
+image build puts into its images, lets the VM's account use sudo without a password, and
+shuts the VM down. In macOS sudo has to work without a password before; prepare says how
+when it does not. Run it again after an update of probaci; what is up to date stays.
 
 The VM has to exist and be shut down. Without a VM of your own, use
 probaci runners image build instead, which makes one.
@@ -52,7 +52,7 @@ holds nothing of yours, since a job can read all that is in it.`,
 		},
 	}
 	prepare.Flags().BoolVar(&show, "show", false, "print what would run in the VM, and change nothing")
-	prepare.Flags().StringVar(&system, "system", "ubuntu", "with --show: the system it is for: ubuntu, windows or macos")
+	prepare.Flags().StringVar(&system, "system", "ubuntu", "with --show: the system it is for: ubuntu, centos, windows or macos")
 	choice = choiceFlags(prepare)
 	c.AddCommand(prepare)
 	return c

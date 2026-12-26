@@ -37,6 +37,7 @@ type System struct {
 // Systems lists them. VMPal cannot run macOS for Intel.
 var Systems = []System{
 	{"ubuntu", "Ubuntu", "linux", map[string]string{"arm64": "download:ubuntu", "x64": "download:ubuntuIntel"}},
+	{"centos", "CentOS Stream", "linux", map[string]string{"arm64": "download:centOS", "x64": "download:centOSIntel"}},
 	{"windows", "Windows", "windows", map[string]string{"arm64": "download:windows", "x64": "download:windowsIntel"}},
 	{"macos", "macOS", "macos", map[string]string{"arm64": "download:macOS"}},
 }
