@@ -470,7 +470,7 @@ func TestOneRunnerFromTheCommandLine(t *testing.T) {
 	if out, code = pbc(t, dir, "runners", "logs", gone, "--follow"); code != 0 || !strings.Contains(out, "Running job: build") {
 		t.Errorf("%d %s", code, out)
 	}
-	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 86 { // the container image; for arm64 and x64 16 and 16 items for Ubuntu, 18 and 19 for Windows; 16 for macOS
+	if out, code = pbc(t, dir, "runners", "pins", "--json"); code != 0 || len(oneJSON(t, out)["pins"].([]any)) != 86 { // the container image; for arm64 and x64 16 and 16 items for Linux, 18 and 19 for Windows; 16 for macOS
 		t.Errorf("%d %s", code, out)
 	}
 }

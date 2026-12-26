@@ -177,7 +177,7 @@ func TestAnImageIsRefusedBeforeAnythingStarts(t *testing.T) {
 	}
 	try("../x", "ubuntu", "arm64", Choice{}, "cannot be the name")
 	try("--force", "ubuntu", "arm64", Choice{}, "cannot be the name")
-	try("one", "fedora", "arm64", Choice{}, "of macos for arm64")
+	try("one", "debian", "arm64", Choice{}, "of macos for arm64")
 	try("one", "macos", "x64", Choice{}, "of macos for arm64")
 	try("one", "windows", "arm64", Choice{Only: []string{"woodpecker"}}, "woodpecker")
 	try("one", "ubuntu", "riscv", Choice{}, "x64")
@@ -355,8 +355,21 @@ func TestAnImageStartsOnlyWithTheSpaceItMayUse(t *testing.T) {
 			}
 		}
 	}
-	if n != 5 || len(room) != n {
+	if n != 9 || len(room) != n {
 		t.Errorf("%d systems, and room for %d", n, len(room))
+	}
+}
+
+func TestLinuxHasADesktopOnlyWhereItsSetupNeedsOne(t *testing.T) {
+	for system, want := range map[string]string{"ubuntu": "create download:ubuntu ", "fedora": "create download:fedora ", "centos": "create download:centOS "} {
+		w := newShop(t)
+		if _, err := w.shop.Build(context.Background(), "one", system, "arm64", Choice{}); err != nil {
+			t.Fatal(err)
+		}
+		argv, _ := os.ReadFile(filepath.Join(w.dir, "argv"))
+		if !strings.Contains(string(argv), want) || strings.Contains(string(argv), "--terminal-only") == (system == "fedora") {
+			t.Errorf("%s:\n%s", system, argv)
+		}
 	}
 }
 

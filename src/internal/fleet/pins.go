@@ -25,11 +25,16 @@ type Pin struct {
 func Pins() []Pin {
 	image, sum, _ := strings.Cut(Image, "@sha256:")
 	pins := []Pin{{image, runnerVersion, sum, "pools of containers"}}
+	listed := map[string]bool{}
 	for _, of := range Systems {
+		if listed[of.Guest] { // every Linux gets the same files
+			continue
+		}
+		listed[of.Guest] = true
 		for _, processor := range Processors {
 			for _, it := range (Choice{Languages: true}).Items(of.Guest, processor) {
 				f := it.Files[of.Guest+"-"+processor]
-				pins = append(pins, Pin{path.Base(f.URL), it.Version, f.SHA256, it.Name + " in images of " + of.Name + " for " + processor})
+				pins = append(pins, Pin{path.Base(f.URL), it.Version, f.SHA256, it.Name + " in images with " + of.Guest + " for " + processor})
 			}
 		}
 	}

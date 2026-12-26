@@ -54,10 +54,10 @@ probaci runners connect forgejo acme --org --api-url https://codeberg.org/api/v1
 
 Everything works as for GitHub, with these differences:
 
-- **Jobs run in a VM only**, in the clone itself. In one with Ubuntu, which has Docker, a `container:` line works too. Neither runner starts `services:` for a job without one; start those with `docker run` in a step.
+- **Jobs run in a VM only**, in the clone itself. In one with Linux, which has Docker, a `container:` line works too. Neither runner starts `services:` for a job without one; start those with `docker run` in a step.
 - **Labels are your own**, and a pool needs at least one. `ubuntu-latest` can be one of them; then jobs that ask for it come here. Forgejo tells `Linux` from `linux`, Gitea does not.
 - **An organisation has to be private itself.** Its members then are the only ones who see its repositories.
-- **For Forgejo use a pool with Ubuntu**: it has a runner for Linux only. Actions written in JavaScript run with the Node.js of the image, or with the one that comes with GitHub's runner, which `image build --only forgejo` leaves out.
+- **For Forgejo use a pool with Linux**: it has a runner for Linux only. Actions written in JavaScript run with the Node.js of the image, or with the one that comes with GitHub's runner, which `image build --only forgejo` leaves out.
 - **`uses: actions/checkout@v7`** means what the server's settings say, which is not always GitHub. The job that `probaci runners snippet` prints has the whole address.
 
 ### Connect Woodpecker
@@ -71,7 +71,7 @@ A Woodpecker server has two addresses, and both are needed: `--api-url` is that 
 
 Everything works as for GitHub, with these differences:
 
-- **Jobs run in a VM only.** In one with Ubuntu each step runs in the container its `image` names, `services:` too. In one with macOS the steps run in the VM itself, and `image` names the shell. Windows is not supported yet.
+- **Jobs run in a VM only.** In one with Linux each step runs in the container its `image` names, `services:` too. In one with macOS the steps run in the VM itself, and `image` names the shell. Windows is not supported yet.
 - **Labels are `KEY=VALUE`**, such as `--labels size=small`, and a workflow asks for them with `labels:`. A pool needs none: workflows without labels go to any runner. A pool says its `platform` and `backend` by itself.
 - **One runner does one workflow**, with all of its steps. `usage` and the logs name it by repository and pipeline number.
 - **An organisation is refused while one of its repositories that is turned on is not private.** A runner for one repository takes the jobs of that one only.
@@ -202,9 +202,9 @@ probaci runners image build
 probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, and `--system macos` makes `probaci-base-macos`. Into each go:
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos`, and `--system fedora` and `centos` (CentOS Stream) do the same for those. Into each go:
 
-| What | Ubuntu | Windows | macOS |
+| What | Ubuntu, Fedora, CentOS Stream | Windows | macOS |
 |---|---|---|---|
 | for | arm64, x64 | arm64, x64 | arm64 |
 | runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker | the same without Forgejo, and without Woodpecker on arm64 | the same without Forgejo |
@@ -229,10 +229,10 @@ Each download is checked against the checksum its makers published, and each run
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
 - **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
-- **It needs space** while it is made: 15 GB for Ubuntu on arm64, 21 GB for Ubuntu on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
+- **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 21 and 27 GB for Fedora, which gets its desktop too, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system windows` or `macos`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. One with Debian should work, but was not tried. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
 - **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
@@ -241,7 +241,7 @@ Each download is checked against the checksum its makers published, and each run
 
 The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach, and the containers of other runners too. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
 
-Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Ubuntu. (For `services:` at Gitea and Forgejo see [above](#connect-gitea-or-forgejo).) In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Linux. (For `services:` at Gitea and Forgejo see [above](#connect-gitea-or-forgejo).) In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 

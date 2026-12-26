@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,54 +11,16 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/simtabi/probaci/src/internal/diag"
+	"github.com/simtabi/probaci/src/internal/app"
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/fleet"
-	"github.com/simtabi/probaci/src/internal/runner"
-	"github.com/simtabi/probaci/src/internal/settings"
 )
-
-// supervisor is one that uses this person's container runtime and VMPal, where they are.
-func supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
-	mine, err := settings.Load()
-	if err != nil {
-		return nil, err
-	}
-	setup, err := fleet.Load()
-	if err != nil {
-		return nil, err
-	}
-	vmpal, _ := exec.LookPath("vmpal")
-	bin, err := runner.DetectRuntime(cmp.Or(os.Getenv("PROBACI_RUNTIME"), mine.Runtime)) // as for a run
-	if err != nil && !setup.OnlyVMs() {
-		return nil, exitcode.New(exitcode.Environment, "%v", err)
-	}
-	return &fleet.Supervisor{Bin: bin, VMPal: vmpal, Client: fleet.On, Now: time.Now, Say: say, Awake: awake}, nil
-}
-
-// awake keeps this Mac from going to sleep by itself until what it returns is called, or
-// this program ends.
-func awake() func() {
-	if runtime.GOOS != "darwin" {
-		return func() {}
-	}
-	c := exec.Command("/usr/bin/caffeinate", "-i", "-w", strconv.Itoa(os.Getpid()))
-	if err := c.Start(); err != nil {
-		diag.Log().Warn("runners", "awake", err)
-		return func() {}
-	}
-	return func() {
-		_ = c.Process.Kill()
-		_ = c.Wait()
-	}
-}
 
 func eventLine(w io.Writer, e fleet.Event) {
 	at := e.Time
@@ -104,7 +65,7 @@ With --json each event is one line.`,
 			if service {
 				return upAsService(cc.Context())
 			}
-			s, err := supervisor(eventPrinter(g))
+			s, err := app.Supervisor(eventPrinter(g))
 			if err != nil {
 				return err
 			}
@@ -142,7 +103,7 @@ func upAsService(ctx context.Context) error {
 			return c.Run()
 		})
 	}
-	s, err := supervisor(nil)
+	s, err := app.Supervisor(nil)
 	if err == nil {
 		s.Service = true
 		err = s.Up(ctx, hurry)
@@ -182,7 +143,7 @@ func runnersLogs(g *globals) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			bin := "" // the log of an ended runner needs no runtime
-			if s, err := supervisor(nil); err == nil {
+			if s, err := app.Supervisor(nil); err == nil {
 				bin = s.Bin
 			}
 			if follow {
@@ -252,7 +213,7 @@ a job. probaci runners up does the same when it starts.`,
 		Args:    cobra.NoArgs,
 		RunE: func(cc *cobra.Command, _ []string) error {
 			events := []fleet.Event{}
-			s, err := supervisor(func(e fleet.Event) { events = append(events, e) })
+			s, err := app.Supervisor(func(e fleet.Event) { events = append(events, e) })
 			if err != nil {
 				return err
 			}
