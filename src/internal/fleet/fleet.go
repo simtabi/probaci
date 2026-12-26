@@ -185,7 +185,7 @@ func (s *Setup) apply(change func(*Setup) error) error {
 		}
 	}
 	if err == nil {
-		err = s.fitGuests(before)
+		err = s.FitGuests(before)
 	}
 	if err != nil {
 		return exitcode.New(exitcode.Usage, "%v", err)
@@ -210,12 +210,13 @@ func (p Pool) fits(gigabytes int, was Pool) error {
 // macOSVMs is how many VMs with macOS a Mac runs at once; Apple allows no more.
 const macOSVMs = 2
 
-// fitGuests refuses what VMPal cannot run: more macOS VMs than a Mac may, and VMs that are
-// too small for their system. Pools that were so before can still be changed.
-func (s *Setup) fitGuests(before []Pool) error {
+// FitGuests refuses what VMPal cannot run: more macOS VMs than a Mac may, and VMs that are
+// too small for their system. Pools that were so before can still be changed. An image can
+// come after its pool, so doctor asks too, with none before.
+func (s *Setup) FitGuests(before []Pool) error {
 	images, err := Images()
 	if err != nil {
-		return err
+		return nil // doctor says which note cannot be read; that must not keep a pool from being paused
 	}
 	guest := func(p Pool) string {
 		i := slices.IndexFunc(images, func(i VMImage) bool { return p.Backend == "vm" && i.Name == p.Base() })

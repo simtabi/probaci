@@ -188,6 +188,10 @@ func TestTheOtherScriptsCheckWhatTheyDownload(t *testing.T) {
 	if gone := strings.Index(script, `rm -f "$HOME/probaci-password"`); gone < 0 || gone > strings.Index(script, "curl ") {
 		t.Error("the password stays in the VM")
 	}
+	// What only shows a setting does not change it: macOS has no "softwareupdate --schedule off".
+	if !strings.Contains(script, "AutomaticCheckEnabled") || !strings.Contains(script, `*" off"*`) || strings.Contains(script, "--schedule off") {
+		t.Error("nothing makes sure that macOS updates are off")
+	}
 	if _, err := (Choice{}).Script("plan9"); err == nil {
 		t.Error("there is a script for another system")
 	}

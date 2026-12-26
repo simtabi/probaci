@@ -13,19 +13,28 @@ esac
 # password. It holds in the clones, which are deleted after one job. The password is that
 # of a VM probaci has just made; in a VM of yours sudo has to work without one already.
 allow="$account ALL=(ALL) NOPASSWD:ALL"
+write="mkdir -p /etc/sudoers.d && umask 337 && rm -f /etc/sudoers.d/90-probaci && echo '$allow' >/etc/sudoers.d/90-probaci"
 if [ -f "$HOME/probaci-password" ]; then
+  trap 'rm -f "$HOME/probaci-password"' EXIT
   sudo -k
-  { cat "$HOME/probaci-password"; echo; } | sudo -S -p '' /bin/sh -c 'umask 337; mkdir -p /etc/sudoers.d; echo "$1" >/etc/sudoers.d/90-probaci' sh "$allow"
+  { cat "$HOME/probaci-password"; echo; } | sudo -S -p '' /bin/sh -c "$write"
   rm -f "$HOME/probaci-password"
 fi
 sudo -n true 2>/dev/null || {
   echo "sudo asks for a password in this VM; run this in it once: echo '$allow' | sudo tee /etc/sudoers.d/90-probaci" >&2
   exit 1
 }
+sudo /bin/sh -c "$write"
 sudo visudo -c -f /etc/sudoers.d/90-probaci >/dev/null
 
 # An update of macOS would begin in every clone anew.
-sudo softwareupdate --schedule off >/dev/null
+for what in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates; do
+  sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate "$what" -bool false
+done
+case "$(softwareupdate --schedule 2>&1)" in
+  *" off"*) ;;
+  *) echo "macOS still looks for updates by itself" >&2; exit 1 ;;
+esac
 sudo systemsetup -setcomputersleep Never >/dev/null 2>&1 || true
 
 # Git, make and the compilers come with Apple's command line tools. Without this file
@@ -33,7 +42,7 @@ sudo systemsetup -setcomputersleep Never >/dev/null 2>&1 || true
 if ! xcode-select -p >/dev/null 2>&1; then
   wanted=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
   touch "$wanted"
-  tools="$(softwareupdate --list 2>/dev/null | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | sort -V | tail -1)"
+  tools="$(softwareupdate --list | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | sort -V | tail -1)" || true
   [ -n "$tools" ] || { echo "Apple offers no command line tools for this macOS" >&2; exit 1; }
   echo "installing $tools" >&2
   sudo softwareupdate --install "$tools" >&2

@@ -154,6 +154,15 @@ type Work struct {
 // Running reports whether the process that wrote it is still at it.
 func (w Work) Running() bool { return w.PID != 0 && w.Ended == "" && store.Alive(w.PID) }
 
+// Busy says why nothing else can be done to images while it goes on.
+func (w Work) Busy() string {
+	since := w.Started
+	if t, err := time.Parse(time.RFC3339, w.Started); err == nil {
+		since = t.Local().Format("15:04")
+	}
+	return fmt.Sprintf("an image is being worked on already: %s of %s, since %s, by process %d; try again when that is done", w.Doing, w.Image, since, w.PID)
+}
+
 func workFile(name string) (string, error) {
 	dir, err := imagesDir()
 	return filepath.Join(dir, "work", name), err
@@ -193,6 +202,9 @@ func (w Workshop) work(ctx context.Context, doing, name string, do func(say func
 	}
 	lock, err := store.AcquireFile(ctx, lockFile, 0)
 	if err != nil {
+		if at, err := LastWork(); err == nil && at.Running() {
+			return exitcode.New(exitcode.Environment, "%s", at.Busy())
+		}
 		return exitcode.New(exitcode.Environment, "another image is being worked on; try again when that is done")
 	}
 	defer lock.Release()
@@ -309,6 +321,11 @@ func (w Workshop) build(ctx context.Context, name, from, processor string, c Cho
 	if slices.ContainsFunc(there, func(v vmInfo) bool { return strings.EqualFold(v.Name, name) }) {
 		return made, exitcode.New(exitcode.Usage, "there is a VM called %s already; probaci runners image refresh renews an image, and probaci runners vm prepare readies a VM of yours", name)
 	}
+	of := system(from)
+	running := func(v vmInfo) bool { return v.Guest == "macos" && v.State != "stopped" }
+	if n := len(slices.DeleteFunc(there, func(v vmInfo) bool { return !running(v) })); of.Guest == "macos" && n >= macOSVMs {
+		return made, exitcode.New(exitcode.Environment, "a Mac runs %d VMs with macOS at once, and %d are running; making an image takes one more", macOSVMs, n)
+	}
 	ctx, done := watchRoom(ctx)
 	defer done()
 	say("making the VM " + name + " with " + from + " for " + processor + "; the first time, its system is downloaded")
@@ -319,8 +336,7 @@ func (w Workshop) build(ctx context.Context, name, from, processor string, c Cho
 			err = errors.Join(err, w.discard(context.WithoutCancel(ctx), name))
 		}
 	}()
-	of := system(from)
-	args := []string{"create", of.From[processor], "--name", name, "--cpus", "4", "--memory", "8", "--disk", "60", "--wait", "--json"}
+	args := []string{"create", of.From[processor], "--name", name, "--cpus", "4", "--memory", "8", "--disk", "60", "--wait", "--timeout", "3h", "--json"}
 	password := ""
 	switch of.Guest {
 	case "linux":
@@ -334,7 +350,7 @@ func (w Workshop) build(ctx context.Context, name, from, processor string, c Cho
 		password = filepath.Join(dir, "password") // vmpal makes it, for this user only
 		args = append(args, "--password-file", password)
 	}
-	if _, err = vmpal(ctx, w.VMPal, 3*time.Hour, args...); err != nil {
+	if _, err = vmpal(ctx, w.VMPal, 3*time.Hour+time.Minute, args...); err != nil {
 		return made, err
 	}
 	if _, err = vmpal(ctx, w.VMPal, 6*time.Minute, "stop", name); err != nil {

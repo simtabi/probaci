@@ -272,7 +272,7 @@ func TestACloneThatCannotStartSaysWhy(t *testing.T) {
 	}
 }
 
-func TestOnlyAKnownVMThatIsShutDownIsCloned(t *testing.T) {
+func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 	w := vmWorld(t, "min: 0, max: 1")
 	bin := filepath.Join(w.dir, "vmpal")
 	check := func(want string) {

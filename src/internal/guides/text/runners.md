@@ -146,7 +146,7 @@ Each download is checked against the checksum its makers published, and each run
 | renew one after an update of probaci | `probaci runners image refresh <name>` |
 | move one to VMPal's Trash | `probaci runners image remove <name>` |
 
-`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
+`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. A macOS image takes one of the two macOS VMs a Mac can run while it is made. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
 - **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
@@ -161,7 +161,7 @@ Each download is checked against the checksum its makers published, and each run
 
 The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach, and the containers of other runners too. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
 
-Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM.
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Ubuntu. In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 

@@ -411,4 +411,7 @@ func TestDoctorSaysWhatIsInAnImage(t *testing.T) {
 	says("no note of what is in it", `probaci runners vm prepare "my lab"`)
 	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"my lab.json": `{"name":"my lab","vm":"ID-1","processor":"arm64","made":true,"only":["github"],"parts":[{"kind":"runner","id":"github","version":"1.0.0"}]}`})
 	says("GitHub Actions 1.0.0, now ", `probaci runners image refresh "my lab"`)
+	// The pool was there before its image, which turns out to want more.
+	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images"), map[string]string{"my lab.json": `{"name":"my lab","vm":"ID-1","guest":"windows","processor":"arm64"}`})
+	says("a VM with windows needs 4g", "probaci runners pool edit NAME")
 }

@@ -119,6 +119,9 @@ func CheckBase(ctx context.Context, bin, name string) error {
 	if err != nil {
 		return err
 	}
+	if known && i.VM != vm.ID && i.Runs() != vm.Guest { // a clone is started as the note says
+		return exitcode.New(exitcode.Environment, "what probaci has noted about %s is about another VM; probaci runners vm prepare %q readies this one", name, name)
+	}
 	known = known && i.VM == vm.ID
 	if known && !i.Has("github") {
 		return exitcode.New(exitcode.Environment, "GitHub's runner is not in the image %s", name)

@@ -290,7 +290,7 @@ func TestOneImageAtATime(t *testing.T) {
 		_, err := w.shop.Build(context.Background(), "two", "ubuntu", "arm64", Choice{})
 		return err
 	})
-	if err == nil || !strings.Contains(err.Error(), "another image is being worked on") || w.vms() != "" {
+	if err == nil || !strings.Contains(err.Error(), "already: build of one, since ") || w.vms() != "" {
 		t.Errorf("%v %q", err, w.vms())
 	}
 	if err := w.shop.work(context.Background(), "build", "one", func(func(string)) error { return errors.New("\x1b[31mred") }); err == nil {
@@ -448,5 +448,94 @@ func TestPoolsKeepToWhatVMPalRuns(t *testing.T) {
 		if err := add(c.name, c.vm, c.memory, c.most); c.why == "" && err != nil || c.why != "" && (err == nil || !strings.Contains(err.Error(), c.why)) {
 			t.Errorf("%+v: %v", c, err)
 		}
+	}
+}
+
+// Making a macOS image takes one of the two VMs with macOS that a Mac runs at once.
+func TestAMacOSImageWaitsForAFreePlace(t *testing.T) {
+	w := newShop(t)
+	runs := func(name, state string) {
+		if err := os.MkdirAll(filepath.Join(w.dir, "v", name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for file, text := range map[string]string{"id": name, "state": state, "guest": "macOS"} {
+			w.put(filepath.Join("v", name, file), text)
+		}
+	}
+	runs("one", "running")
+	runs("two", "running")
+	build := func(name, system string) error {
+		_, err := w.shop.Build(context.Background(), name, system, "arm64", Choice{})
+		return err
+	}
+	if err := build("mac", "macos"); err == nil || !strings.Contains(err.Error(), "2 are running") {
+		t.Errorf("%v", err)
+	}
+	if err := build("win", "windows"); err != nil {
+		t.Errorf("Windows waits too: %v", err)
+	}
+	runs("two", "stopped")
+	if err := build("mac", "macos"); err != nil {
+		t.Errorf("one is free: %v", err)
+	}
+	if argv, _ := os.ReadFile(filepath.Join(w.dir, "argv")); strings.Count(string(argv), "--wait --timeout 3h ") != 2 {
+		t.Errorf("a slow download is cut off\n%s", argv)
+	}
+}
+
+func TestPoolsAreJudgedAgainWhenTheirImageIsThere(t *testing.T) {
+	w := newShop(t)
+	change := func(do func(*Setup)) error {
+		return Update(context.Background(), func(s *Setup) error { do(s); return nil })
+	}
+	if err := change(func(s *Setup) {
+		s.Connections = []Connection{{Name: "one", Platform: "github", Repo: "a/b", Token: "gh"}}
+		s.Pools = []Pool{{Name: "early", On: "one", Backend: "vm", VM: "mac", Labels: []string{"x"}, Max: 3, CPUs: 1, Memory: "1g", Timeout: "1h"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	judged := func() error {
+		s, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.FitGuests(nil)
+	}
+	if err := judged(); err != nil {
+		t.Errorf("nothing is known of its image yet: %v", err)
+	}
+	if _, err := w.shop.Build(context.Background(), "mac", "macos", "arm64", Choice{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := judged(); err == nil || !strings.Contains(err.Error(), "at once") {
+		t.Errorf("%v", err)
+	}
+	// A note that cannot be read keeps nobody from changing a pool.
+	file, err := imageFile("broken")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(func(s *Setup) { s.Pools[0].Paused = true }); err != nil {
+		t.Errorf("a pool cannot be paused: %v", err)
+	}
+}
+
+// A clone is started as the note about its VM says, so an old note must not pass.
+func TestANoteAboutAnotherVMIsNotBelieved(t *testing.T) {
+	w := newShop(t)
+	if _, err := w.shop.Build(context.Background(), "one", "windows", "arm64", Choice{}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() error { return CheckBase(context.Background(), w.shop.VMPal, "one") }
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	w.put("v/one/id", "ID-9")
+	w.put("v/one/guest", "linux")
+	if err := check(); err == nil || !strings.Contains(err.Error(), "about another VM") {
+		t.Errorf("%v", err)
 	}
 }

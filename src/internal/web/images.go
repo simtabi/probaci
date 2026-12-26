@@ -119,7 +119,7 @@ func (s *Server) imagesPage(w http.ResponseWriter, r *http.Request, status int, 
 func (s *Server) atImages(w http.ResponseWriter, r *http.Request, do func(context.Context, fleet.Workshop) error) {
 	last, err := fleet.LastWork()
 	if err == nil && last.Running() {
-		s.failLink(w, r, http.StatusConflict, "Nothing was changed", "Another image is being worked on. Try again when that is done.", "/runners/images", "Back to the images")
+		s.failLink(w, r, http.StatusConflict, "Nothing was changed", report.Plain(last.Busy())+".", "/runners/images", "Back to the images")
 		return
 	}
 	bin, err := exec.LookPath("vmpal")
