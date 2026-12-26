@@ -257,11 +257,11 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 		"/runners/" + aRunner + "/drain":  nil,
 		"/runners/" + aRunner + "/remove": nil,
 
-		"/runners/images":                      {"languages", "name", "processor", "with-azure", "with-buildkite", "with-forgejo", "with-gitea", "with-github", "with-gitlab", "with-woodpecker"},
+		"/runners/images":                      {"languages", "name", "system", "with-azure", "with-buildkite", "with-forgejo", "with-gitea", "with-github", "with-gitlab", "with-woodpecker"},
 		"/runners/images/probaci-base/refresh": nil,
 		"/runners/images/probaci-base/remove":  nil,
 	}
-	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container", "processor": "arm64"}
+	good := map[string]string{"name": "second", "on": "widgets", "labels": "linux", "min": "0", "max": "1", "was_min": "0", "was_max": "1", "cpus": "1", "memory": "2", "minutes": "30", "backend": "container", "system": "ubuntu-arm64"}
 	tried := 0
 	for path, fields := range allowed {
 		for _, extra := range []string{"image", "backend", "token", "api", "repo", "org", "limit", "paused", "timeout", "system", "vm", "command", "path", "reuse", "min", "max", "name", "on"} {

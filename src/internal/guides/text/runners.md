@@ -123,14 +123,17 @@ probaci runners image build
 probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it, and puts into it:
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, and `--system macos` makes `probaci-base-macos`. Into each go:
 
-| What | Which |
-|---|---|
-| runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines and Woodpecker; `--only github,gitlab` takes fewer |
-| for every job | Docker with buildx and compose, git, build tools, Python, and `sudo` |
-| checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint |
-| with `--languages` | Go, Node.js, PHP with Composer, pip |
+| What | Ubuntu | Windows | macOS |
+|---|---|---|---|
+| for | arm64, x64 | arm64, x64 | arm64 |
+| runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker | the same without Forgejo, and without Woodpecker on arm64 | the same without Forgejo |
+| for every job | Docker with buildx and compose, git, build tools, Python, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
+| checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint | the same without yamllint | the same without yamllint |
+| with `--languages` | Go, Node.js, PHP with Composer, pip | Go, Node.js | Go, Node.js |
+
+`--only github,gitlab` takes fewer runners.
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
@@ -143,13 +146,15 @@ Each download is checked against the checksum its makers published, and each run
 | renew one after an update of probaci | `probaci runners image refresh <name>` |
 | move one to VMPal's Trash | `probaci runners image remove <name>` |
 
-`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
+`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. A macOS image takes one of the two macOS VMs a Mac can run while it is made. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
-- **It needs space** while it is made: 15 GB for arm64 and 21 GB for x64. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
+- **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
+- **It needs space** while it is made: 15 GB for Ubuntu on arm64, 21 GB for Ubuntu on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
-- **Ubuntu's automatic updates are turned off in it**, because they would hold the package lock while a job installs something.
+- **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system windows` or `macos`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
 
@@ -157,9 +162,9 @@ Each download is checked against the checksum its makers published, and each run
 
 The container has no folder of this computer, no runtime socket, no added rights, and the processors and memory of its pool. It does have your network, so a job can reach what your computer can reach, and the containers of other runners too. A job can read the registration of its own runner, which is good for that one job only. Run only code you trust.
 
-Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM.
+Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work in a container. They do in a VM with Ubuntu. In one with macOS `sudo` works and Docker does not, and in one with Windows neither does.
 
-A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job is an administrator in it.
+A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 
 The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner 63 days after a newer one is out. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
 

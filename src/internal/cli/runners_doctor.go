@@ -137,6 +137,9 @@ func checkRunners(ctx context.Context, setup *fleet.Setup) []doctor.Check {
 		}
 		out = append(out, imageDoctor(p.Base(), images))
 	}
+	if err := setup.FitGuests(nil); err != nil {
+		add("pools", "fail", err.Error(), "probaci runners pool edit NAME --max N --memory 4g")
+	}
 	if len(setup.Pools) > 0 {
 		if home, err := os.UserHomeDir(); err == nil {
 			if free, ok := doctor.FreeBytes(home); ok {

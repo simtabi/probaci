@@ -184,6 +184,9 @@ func (s *Setup) apply(change func(*Setup) error) error {
 			err = p.fits(memory(), was)
 		}
 	}
+	if err == nil {
+		err = s.FitGuests(before)
+	}
 	if err != nil {
 		return exitcode.New(exitcode.Usage, "%v", err)
 	}
@@ -200,6 +203,43 @@ func (p Pool) fits(gigabytes int, was Pool) error {
 	before, _ := time.ParseDuration(was.Timeout)
 	if d, _ := time.ParseDuration(p.Timeout); p.Backend == "vm" && d > longestVM && d > before {
 		return fmt.Errorf("%s: a job in a VM can take %s at most, not %s", p.Name, longestVM, p.Timeout)
+	}
+	return nil
+}
+
+// macOSVMs is how many VMs with macOS a Mac runs at once; Apple allows no more.
+const macOSVMs = 2
+
+// FitGuests refuses what VMPal cannot run: more macOS VMs than a Mac may, and VMs that are
+// too small for their system. Pools that were so before can still be changed. An image can
+// come after its pool, so doctor asks too, with none before.
+func (s *Setup) FitGuests(before []Pool) error {
+	images, err := Images()
+	if err != nil {
+		return nil // doctor says which note cannot be read; that must not keep a pool from being paused
+	}
+	guest := func(p Pool) string {
+		i := slices.IndexFunc(images, func(i VMImage) bool { return p.Backend == "vm" && i.Name == p.Base() })
+		if i < 0 {
+			return ""
+		}
+		return images[i].Runs()
+	}
+	macs := func(pools []Pool) (n int) {
+		for _, p := range pools {
+			if guest(p) == "macos" {
+				n += p.Max
+			}
+		}
+		return n
+	}
+	if n := macs(s.Pools); n > macOSVMs && n > macs(before) {
+		return fmt.Errorf("a Mac runs %d VMs with macOS at once, and the pools would want %d", macOSVMs, n)
+	}
+	for _, p := range s.Pools {
+		if g := guest(p); (g == "macos" || g == "windows") && p.memory()/max(p.Max, 1) < 4 && !slices.ContainsFunc(before, func(b Pool) bool { return b.Name == p.Name && b.Memory == p.Memory && b.VM == p.VM }) {
+			return fmt.Errorf("%s: a VM with %s needs 4g of memory or more", p.Name, g)
+		}
 	}
 	return nil
 }

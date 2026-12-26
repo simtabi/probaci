@@ -25,10 +25,12 @@ type Pin struct {
 func Pins() []Pin {
 	image, sum, _ := strings.Cut(Image, "@sha256:")
 	pins := []Pin{{image, runnerVersion, sum, "pools of containers"}}
-	for _, it := range linux {
-		for _, arch := range Processors {
-			f := it.Files[arch]
-			pins = append(pins, Pin{path.Base(f.URL), it.Version, f.SHA256, it.Name + " in images for " + arch})
+	for _, of := range Systems {
+		for _, processor := range Processors {
+			for _, it := range (Choice{Languages: true}).Items(of.Guest, processor) {
+				f := it.Files[of.Guest+"-"+processor]
+				pins = append(pins, Pin{path.Base(f.URL), it.Version, f.SHA256, it.Name + " in images of " + of.Name + " for " + processor})
+			}
 		}
 	}
 	return pins
@@ -86,7 +88,7 @@ func Newest(ctx context.Context) (Upstream, error) {
 			continue
 		}
 		ours = r.Published
-		for _, f := range linux[0].Files {
+		for _, f := range catalog[0].Files {
 			name := path.Base(f.URL)
 			i := slices.IndexFunc(r.Assets, func(a struct {
 				Name   string `json:"name"`

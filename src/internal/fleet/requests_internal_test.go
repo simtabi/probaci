@@ -226,7 +226,7 @@ func TestPinsAreComparedWithTheReleases(t *testing.T) {
 	releasesURL = srv.URL
 	release := func(version, at, sum string) string {
 		assets := ""
-		for _, f := range linux[0].Files {
+		for _, f := range catalog[0].Files {
 			digest := f.SHA256
 			if sum != "" {
 				digest = sum
@@ -242,7 +242,7 @@ func TestPinsAreComparedWithTheReleases(t *testing.T) {
 	}
 	answer = "[" + release("9.2.0", "2027-01-20", "") + "," + release("9.1.0", "2027-01-01", "") + "," + release(runnerVersion, "2026-12-01", "beef") + "]"
 	u, err = Newest(context.Background())
-	if err != nil || u.Latest != "9.2.0" || u.Deadline.Format(time.DateOnly) != "2027-03-05" || len(u.Wrong) != 2 {
+	if err != nil || u.Latest != "9.2.0" || u.Deadline.Format(time.DateOnly) != "2027-03-05" || len(u.Wrong) != 5 {
 		t.Errorf("%+v %v", u, err)
 	}
 	answer = "[]"
