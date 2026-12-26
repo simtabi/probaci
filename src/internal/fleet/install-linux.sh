@@ -75,7 +75,7 @@ add() {
   esac
   if ! grep -qxF "$kind $id $version" "$contents" 2>/dev/null || ! works "$to" "$says" "$version"; then
     echo "downloading $id $version" >&2
-    curl -fsSL --retry 3 --connect-timeout 30 -o "$file" "$from"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$file" "$from"
     echo "$sum  $file" | sha256sum -c - >/dev/null || { echo "$id: the file that was downloaded is not the one its makers published" >&2; exit 1; }
     case "$kind" in
       runner) rm -rf "/opt/probaci/runners/${id:?}" ;;

@@ -416,6 +416,14 @@ func TestGitLabsTokenIsGoneBeforeTheJobBegins(t *testing.T) {
 	if script == inCloneGitLab {
 		t.Fatal("the runner is somewhere else now")
 	}
+	// Ubuntu's own, which fails where nobody is signed in at the screen, and with it each job.
+	if err := os.WriteFile(filepath.Join(home, ".bash_logout"), []byte("if [ \"$SHLVL\" = 1 ]; then\n    [ -x /bin/sh ] && false\nfi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sh := "/bin/sh"
+	if exists("/bin/dash") { // as in Ubuntu: a sh that is bash counts in SHLVL too, which hides the failure
+		sh = "/bin/dash"
+	}
 	run := func() (string, error) {
 		t.Helper()
 		if err := os.WriteFile(jit, []byte("token = \""+token+"\"\n"), 0o600); err != nil {
@@ -423,7 +431,7 @@ func TestGitLabsTokenIsGoneBeforeTheJobBegins(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		c := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		c := exec.CommandContext(ctx, sh, "-c", script)
 		c.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 		c.WaitDelay = time.Second
 		out, err := c.CombinedOutput()
@@ -448,12 +456,13 @@ func TestGitLabsTokenIsGoneBeforeTheJobBegins(t *testing.T) {
 	if _, err := os.ReadFile(pipes[0]); err != nil { // so that what writes to it ends
 		t.Error(err)
 	}
-	fake := `#!/bin/sh
+	fake := "#!" + sh + `
 [ "$1 $2 $4 $5 $6 $7" = "run-single --config --runner probaci --max-builds 1" ] || { echo "started with $*"; exit 1; }
 [ -p "$3" ] || echo "its settings are in a file"
 echo "read $(cat "$3")"
 i=0; while [ -e "$3" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done
 [ ! -e "$3" ] || echo "its settings are still there"
+echo "set -e; exit 0" | bash --login || echo "its settings: the shell of a job fails"
 env; echo "$*"; pwd; exit 7
 `
 	if err := os.WriteFile(program, []byte(fake), 0o700); err != nil {
@@ -479,7 +488,7 @@ env; echo "$*"; pwd; exit 7
 			t.Errorf("%s holds the token", p)
 		}
 		return err
-	}); err != nil || left != 1 {
+	}); err != nil || left != 2 {
 		t.Errorf("%d files, %v", left, err)
 	}
 	w := inWindowsGitLab

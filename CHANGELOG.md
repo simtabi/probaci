@@ -26,6 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so jobs go on, and a failure changes nothing. Work on an image stops, and tidies up, before the disk is full. `remove` uses the Trash, and only for images that probaci made.
 - **Images have a page of their own**, with what is in each, the pools that use it and how work on one goes. With
   `probaci serve --manage-runners` it makes, refreshes and removes them, and a new pool can choose one.
+- A download that fails is tried up to five times more, also when a name could not be looked up.
 - `runners vm prepare` puts the same into a VM of your own. It installs all runners now, not only GitHub's; `--only github`
   is as before. They are in `/opt/probaci`; a VM with GitHub's runner in `~/actions-runner` still works.
 - `runners doctor` says what is in the VM a pool uses, and when this probaci has other versions. `runners pins` lists every

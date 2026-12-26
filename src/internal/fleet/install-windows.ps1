@@ -75,7 +75,7 @@ function add($kind, $id, $version, $take, $says, $from, $sum) {
   }
   if ($had -cnotcontains "$kind $id $version" -or -not (works $to $says $version)) {
     tell "downloading $id $version"
-    run curl.exe -fsSL --retry 3 --connect-timeout 30 -o $file $from
+    run curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o $file $from
     if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne $sum) { stopWith "${id}: the file that was downloaded is not the one its makers published" }
     if ($own -and (Test-Path $to)) { Remove-Item -Recurse -Force $to }
     New-Item -ItemType Directory -Force $to | Out-Null

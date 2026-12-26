@@ -49,14 +49,16 @@ if (-not (Test-Path C:\probaci\runners\github\run.cmd)) { [Console]::Error.Write
 Set-Location C:\probaci\runners\github; & .\run.cmd; exit $LASTEXITCODE`
 
 // inCloneGitLab does the same for GitLab's runner, which reads a settings file. That is a
-// pipe here, gone once it was read; a job that looked into one would wait for ever.
+// pipe here, gone once it was read; a job that looked into one would wait for ever. SHLVL
+// keeps Ubuntu's .bash_logout from clearing a screen: that fails in a clone, where nobody is
+// signed in at one, and each part of a job is a login shell that stops at a failure.
 const inCloneGitLab = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/gitlab/gitlab
 t="$(cat "$j")"; rm -f "$j"
 [ -x "$r" ] || { echo "the VM has no GitLab runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
 case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
 d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/config.toml" || exit 78
 { printf '%s\n' "$t" >"$d/config.toml"; rm -f "$d/config.toml"; } >/dev/null 2>&1 &
-unset t; cd "$HOME" && exec "$r" run-single --config "$d/config.toml" --runner probaci --max-builds 1`
+unset t; SHLVL=1; export SHLVL; cd "$HOME" && exec "$r" run-single --config "$d/config.toml" --runner probaci --max-builds 1`
 
 // inWindowsGitLab has a file for it. The runner writes .runner_system_id once it has read
 // the file, before it asks for a job.
