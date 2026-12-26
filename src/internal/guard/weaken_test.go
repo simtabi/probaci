@@ -146,7 +146,7 @@ func TestEveryJobFieldIsCompared(t *testing.T) {
 }
 
 func TestDeletingAThresholdIsReported(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "setup.cfg": "[report]\nfail_under = 90\n", ".coveragerc": "[report]\nfail_under = 90\n"})
 	testutil.Write(t, dir, map[string]string{"setup.cfg": "[report]\n", ".coveragerc": "[report]\nshow_missing = true\nfail_under = 90\n"})
 	res, err := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})

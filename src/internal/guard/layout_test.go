@@ -35,7 +35,7 @@ func check(t *testing.T, root string) map[string]int {
 func TestGuardrailsWorkInASubdirectoryProject(t *testing.T) {
 	for _, dir := range []string{"", "app"} {
 		t.Run("project in "+dir+"/", func(t *testing.T) {
-			testutil.Isolate(t)
+			t.Parallel()
 			test := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n}\n"
 			repo := testutil.Repo(t, map[string]string{filepath.Join(dir, config.FileName): layoutCfg, filepath.Join(dir, "a_test.go"): test})
 			root := filepath.Join(repo, dir)
@@ -55,7 +55,7 @@ func TestGuardrailsWorkInASubdirectoryProject(t *testing.T) {
 }
 
 func TestDeletingATestWithANonASCIINameIsCaught(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	repo := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "größe_test.go": "package a\n"})
 	if err := os.Remove(filepath.Join(repo, "größe_test.go")); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestDeletingATestWithANonASCIINameIsCaught(t *testing.T) {
 }
 
 func TestHiddenEditIsAViolation(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	repo := testutil.Repo(t, map[string]string{config.FileName: layoutCfg, "a_test.go": "package a\n"})
 	testutil.Git(t, repo, "update-index", "--assume-unchanged", "a_test.go")
 	if n := check(t, repo); n[guard.RuleHiddenEdit] != 1 {

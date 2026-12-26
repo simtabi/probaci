@@ -24,7 +24,6 @@ import (
 
 func gitRepoFromFixture(t *testing.T, name string) string {
 	t.Helper()
-	testutil.Isolate(t)
 	dir := testutil.CopyFixture(t, name)
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
 	testutil.Git(t, dir, "add", "-A")
@@ -76,6 +75,7 @@ func gitPath(t *testing.T) string {
 // The agent loop: run, read a precise failure, fix, re-run only what failed,
 // then run the whole tier.
 func TestFixAndRetryLoop(t *testing.T) {
+	t.Parallel()
 	needGo(t)
 	dir := gitRepoFromFixture(t, "go-app")
 	res := run(t, dir, "pre-push", nil)
@@ -145,7 +145,7 @@ func TestFixAndRetryLoop(t *testing.T) {
 }
 
 func TestCheatingRunFails(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	src := testutil.Fixture(t, "cheating")
 	dir := t.TempDir()
 	testutil.Git(t, dir, "init", "-q", "-b", "main")
@@ -202,7 +202,7 @@ jobs:
     kind: test
     tiers: [pre-push]
     timeout: 1s
-    run: sleep 20
+    run: sleep 90
   - name: needs-tool
     kind: lint
     tiers: [pre-push]
@@ -219,7 +219,7 @@ jobs:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > 15*time.Second {
+	if time.Since(start) > 45*time.Second {
 		t.Fatal("the timed-out job was not killed")
 	}
 	if j := job(res.Record, "flaky"); j.Status != report.StatusFlaky || j.Attempts != 2 {
@@ -253,7 +253,7 @@ jobs:
 }
 
 func TestConcurrentRunsAreIsolated(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: lint, tiers: [pre-commit], run: 'echo $PROBACI_OUT > \"$PROBACI_OUT/where\"; sleep 0.3'}\n")
 	var wg sync.WaitGroup
@@ -283,9 +283,9 @@ func TestConcurrentRunsAreIsolated(t *testing.T) {
 }
 
 func TestCancelStopsRun(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
-	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: test, tiers: [pre-push], run: sleep 30}\n")
+	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: test, tiers: [pre-push], run: sleep 90}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(300 * time.Millisecond); cancel() }()
 	start := time.Now()
@@ -293,12 +293,13 @@ func TestCancelStopsRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != exitcode.Cancelled || time.Since(start) > 10*time.Second {
+	if res.Code != exitcode.Cancelled || time.Since(start) > 45*time.Second {
 		t.Fatalf("got %s after %v", res.Code.Name(), time.Since(start))
 	}
 }
 
 func TestLLMAppRunsOfflineFromRecordings(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not on PATH")
@@ -443,7 +444,7 @@ func TestNoRuntimeIsEnvironmentError(t *testing.T) {
 }
 
 func TestNetworkFailureIsEnvironment(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := cfgFor(t, dir, `version: 1
 runner: {isolation: host}

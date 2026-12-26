@@ -27,7 +27,6 @@ import (
 // runWith runs the pre-commit tier of a project made of files.
 func runWith(t *testing.T, ex Executor, files map[string]string) (*Result, error) {
 	t.Helper()
-	testutil.Isolate(t)
 	files[".gitignore"] = ".probaci/runs/\n.probaci/last\n.probaci/passing/\n.probaci/locks/\n"
 	dir := testutil.Repo(t, files)
 	cfg, err := config.Load(filepath.Join(dir, config.FileName))
@@ -57,16 +56,25 @@ func hostSpec(t *testing.T, script string, out io.Writer) Spec {
 
 func TestABackgroundProcessNeitherHangsNorOutlivesItsJob(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "alive")
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	size := func() int64 {
+		i, err := os.Stat(marker)
+		if err != nil {
+			return 0
+		}
+		return i.Size()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Now()
-	code, err := Host{}.Exec(ctx, hostSpec(t, "(sleep 5; touch '"+marker+"') & exit 3", io.Discard))
-	if code != 3 || err != nil || time.Since(start) > 4*time.Second {
+	// It lives for a minute and shows that it does.
+	code, err := Host{}.Exec(ctx, hostSpec(t, "(i=0; while [ $i -lt 600 ]; do echo >> '"+marker+"'; i=$((i+1)); sleep 0.1; done) & while [ ! -s '"+marker+"' ]; do sleep 0.05; done; exit 3", io.Discard))
+	if code != 3 || err != nil || time.Since(start) > 50*time.Second {
 		t.Fatalf("exit %d, %v after %s", code, err, time.Since(start))
 	}
-	time.Sleep(5500*time.Millisecond - time.Since(start))
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("the background process outlived the job")
+	before := size()
+	time.Sleep(time.Second)
+	if after := size(); before == 0 || after != before {
+		t.Errorf("the background process outlived the job: %d bytes, then %d", before, after)
 	}
 }
 
@@ -122,6 +130,7 @@ func TestContainerNamesDoNotCollide(t *testing.T) {
 }
 
 func TestJobFoldersDoNotCollide(t *testing.T) {
+	t.Parallel()
 	r, err := runWith(t, nil, map[string]string{config.FileName: head + "jobs:\n  - {name: 'a:b', kind: test, tiers: [pre-commit], run: echo one}\n  - {name: 'a/b', kind: test, tiers: [pre-commit], run: echo two}\n"})
 	if err != nil {
 		t.Fatal(err)
@@ -274,6 +283,7 @@ func (f *fakeCLI) with(parts ...string) (out []string) {
 }
 
 func TestAServiceThatDoesNotStartIsNotATestFailure(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []string{"run -d", "network create"} {
 		f := &fakeCLI{fail: fail}
 		r, err := runWith(t, f.executor(), map[string]string{config.FileName: head + "services: {db: {image: 'db:1'}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], services: [db], run: 'true'}\n"})
@@ -291,6 +301,7 @@ func TestAServiceThatDoesNotStartIsNotATestFailure(t *testing.T) {
 }
 
 func TestAJobWithServicesCanAlsoReachTheRegistry(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	f := &fakeCLI{}
 	_, err := runWith(t, f.executor(), map[string]string{config.FileName: head + "services: {db: {image: 'db:1'}}\njobs:\n  - {name: a, kind: test, tiers: [pre-commit], services: [db], network: registry, run: 'true'}\n  - {name: b, kind: test, tiers: [pre-commit], services: [db], run: 'true'}\n"})
@@ -309,6 +320,7 @@ func TestAJobWithServicesCanAlsoReachTheRegistry(t *testing.T) {
 }
 
 func TestAnOpenJobStillGoesThroughTheGuard(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	f := &fakeCLI{}
 	if _, err := runWith(t, f.executor(), map[string]string{config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], network: open, run: 'true'}\n"}); err != nil {
@@ -330,6 +342,7 @@ func TestEachProjectHasItsOwnCache(t *testing.T) {
 // ---------- verdicts ----------
 
 func TestATierWithNoJobsDoesNotPass(t *testing.T) {
+	t.Parallel()
 	_, err := runWith(t, nil, map[string]string{config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [full], run: 'true'}\n"})
 	if exitcode.Of(err) != exitcode.ConfigError {
 		t.Errorf("got %v", err)
@@ -337,6 +350,7 @@ func TestATierWithNoJobsDoesNotPass(t *testing.T) {
 }
 
 func TestAPromisedReportMustBeThere(t *testing.T) {
+	t.Parallel()
 	for run, want := range map[string]string{
 		"true":                                   report.StatusFail,
 		"echo nonsense > j.xml":                  report.StatusFail,
@@ -355,7 +369,7 @@ func TestAPromisedReportMustBeThere(t *testing.T) {
 }
 
 func TestARunThatCannotStartLeavesNothingBehind(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [full], run: 'true'}\n"})
 	cfg, err := config.Load(filepath.Join(dir, config.FileName))
 	if err != nil {
@@ -386,6 +400,7 @@ func TestOnlyTheEndOfAHugeLogIsRead(t *testing.T) {
 const goldenCfg = head + "ai: {mode: offline, goldens: {outputs: out, expect: goldens, rubric: goldens/rubric.yml}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], run: \"%s\"}\n  - {name: g, kind: golden, tiers: [pre-commit], builtin: golden}\n"
 
 func TestGoldensMayHoldTheRubricAndCannotBeRewritten(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	files := func(run, rubric string) map[string]string {
 		return map[string]string{
@@ -424,6 +439,7 @@ func TestGoldenNumbers(t *testing.T) {
 }
 
 func TestCoverageHoldsForEveryPackage(t *testing.T) {
+	t.Parallel()
 	cover := func(n string) string {
 		return "mkdir -p $PROBACI_OUT; printf 'mode: set\\\\nx.go:1.1,2.2 1 " + n + "\\\\n' > $PROBACI_OUT/coverage.out"
 	}
@@ -437,6 +453,7 @@ func TestCoverageHoldsForEveryPackage(t *testing.T) {
 }
 
 func TestLicencesComeFromTheSBOMJobOnly(t *testing.T) {
+	t.Parallel()
 	defer func(f func(string) (string, error)) { LookPath = f }(LookPath)
 	LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	r, err := runWith(t, nil, map[string]string{
@@ -456,6 +473,7 @@ func TestLicencesComeFromTheSBOMJobOnly(t *testing.T) {
 }
 
 func TestAnEvalDoesNotRunWhatAnotherJobPlanted(t *testing.T) {
+	t.Parallel()
 	testutil.RequireListen(t)
 	for _, c := range []struct{ workspace, run, want string }{
 		{"shared", "'true'", report.StatusPass},

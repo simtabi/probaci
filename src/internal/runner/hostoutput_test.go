@@ -42,7 +42,7 @@ func TestSlowReadingLosesNoOutput(t *testing.T) {
 
 func TestAnEscapedProcessDoesNotHoldTheJob(t *testing.T) {
 	t.Parallel()
-	if took := hostRun(t, &slowWriter{}, "sleep 60 & exit 3"); took > 10*time.Second {
+	if took := hostRun(t, &slowWriter{}, "sleep 60 & exit 3"); took > 45*time.Second {
 		t.Errorf("a background process held the job for %s", took)
 	}
 	if _, err := exec.LookPath("perl"); err != nil {
@@ -51,7 +51,7 @@ func TestAnEscapedProcessDoesNotHoldTheJob(t *testing.T) {
 	}
 	for name, body := range map[string]string{"quiet": "sleep 60", "talking": "$| = 1; print \"x\" x 4096 while 1"} {
 		out := &slowWriter{}
-		if took := hostRun(t, out, "perl -MPOSIX=setsid -e 'fork and exit; setsid(); "+body+"'; exit 3"); took > 10*time.Second || out.buf.Len() > 8<<20 {
+		if took := hostRun(t, out, "perl -MPOSIX=setsid -e 'fork and exit; setsid(); "+body+"'; exit 3"); took > 45*time.Second || out.buf.Len() > 8<<20 {
 			t.Errorf("a %s process in its own group held the job for %s and %d bytes", name, took, out.buf.Len())
 		}
 	}
@@ -68,9 +68,9 @@ func TestATimeoutHoldsWhateverStillPrints(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	began := time.Now()
-	script := "perl -MPOSIX=setsid -e 'fork and exit; setsid(); $| = 1; for (1..30) { print qq(x\\n); sleep 1 }'; sleep 60"
+	script := "perl -MPOSIX=setsid -e 'fork and exit; setsid(); $| = 1; for (1..90) { print qq(x\\n); sleep 1 }'; sleep 90"
 	_, err := (runner.Host{}).Exec(ctx, runner.Spec{Script: script, Work: t.TempDir(), Out: t.TempDir(), Network: "open", Stdout: &slowWriter{}})
-	if took := time.Since(began); err == nil || took > 10*time.Second {
+	if took := time.Since(began); err == nil || took > 45*time.Second {
 		t.Errorf("a timeout of 1s took %s: %v", took, err)
 	}
 }

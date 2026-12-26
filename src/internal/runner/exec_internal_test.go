@@ -23,14 +23,15 @@ import (
 	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
-const oneInstall = "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], timeout: 1s, install: \"INSTALL\", run: 'true'}\n"
+const oneInstall = "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], timeout: 5s, install: \"INSTALL\", run: 'true'}\n"
 
 func TestAnInstallThatCannotWorkIsNotAFailedCheck(t *testing.T) {
+	t.Parallel()
 	for install, want := range map[string]struct {
 		status string
 		code   exitcode.Code
 	}{
-		"sleep 20": {report.StatusTimeout, exitcode.Timeout},
+		"sleep 60": {report.StatusTimeout, exitcode.Timeout},
 		"echo 'npm error code ENOTFOUND getaddrinfo ENOTFOUND registry.npmjs.org' >&2; exit 1": {report.StatusError, exitcode.Environment},
 		"echo 'no such package' >&2; exit 1":                                                   {report.StatusFail, exitcode.CheckFailed},
 	} {
@@ -45,8 +46,8 @@ func TestAnInstallThatCannotWorkIsNotAFailedCheck(t *testing.T) {
 }
 
 func TestACancelledInstallIsACancelledRun(t *testing.T) {
-	testutil.Isolate(t)
-	dir := testutil.Repo(t, map[string]string{config.FileName: head + strings.Replace(strings.Replace(oneInstall, "timeout: 1s", "timeout: 1m", 1), "INSTALL", "echo begun; sleep 20", 1)})
+	t.Parallel()
+	dir := testutil.Repo(t, map[string]string{config.FileName: head + strings.Replace(strings.Replace(oneInstall, "timeout: 5s", "timeout: 1m", 1), "INSTALL", "echo begun; sleep 20", 1)})
 	cfg, err := config.Load(filepath.Join(dir, config.FileName))
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +69,7 @@ func TestACancelledInstallIsACancelledRun(t *testing.T) {
 }
 
 func TestInstallsThatStartAlikeKeepTheirOwnLogs(t *testing.T) {
+	t.Parallel()
 	r, err := runWith(t, nil, map[string]string{config.FileName: strings.Replace(head, "isolation: host", "isolation: host, parallel: 1", 1) +
 		"jobs:\n  - {name: a, kind: test, tiers: [pre-commit], install: 'echo first broke; exit 1', run: 'true'}\n  - {name: b, kind: test, tiers: [pre-commit], install: 'echo second worked', run: 'true'}\n"})
 	if err != nil {
@@ -101,6 +103,7 @@ func TestWhatAnEvalWritesIsMasked(t *testing.T) {
 }
 
 func TestARetryIsJudgedByItsOwnReports(t *testing.T) {
+	t.Parallel()
 	report1 := `<testsuite><testcase name="a"><failure message="no"/></testcase></testsuite>`
 	report2 := `<testsuite><testcase name="a"/></testsuite>`
 	for name, c := range map[string]struct{ second, want string }{
@@ -124,6 +127,7 @@ func TestARetryIsJudgedByItsOwnReports(t *testing.T) {
 
 // Each member of an npm workspace names an install in the root, which one is enough for.
 func TestMembersThatInstallFromTheirRootDoSoOnce(t *testing.T) {
+	t.Parallel()
 	r, err := runWith(t, nil, map[string]string{"a/keep": "", "b/keep": "", config.FileName: head + "jobs:\n" +
 		"  - {name: a, kind: test, tiers: [pre-commit], dir: a, install: 'cd .. && echo once >> installs', run: 'test \"$(cat ../installs)\" = once'}\n" +
 		"  - {name: b, kind: test, tiers: [pre-commit], dir: b, install: 'cd .. && echo once >> installs', run: 'test \"$(cat ../installs)\" = once'}\n"})
@@ -139,6 +143,7 @@ func TestMembersThatInstallFromTheirRootDoSoOnce(t *testing.T) {
 
 // A build tool does not repeat the part that had passed, nor report it again.
 func TestARetryKeepsWhatHadPassed(t *testing.T) {
+	t.Parallel()
 	r, err := runWith(t, nil, map[string]string{
 		"bad.xml": `<testsuite><testcase name="y"><failure message="no"/></testcase></testsuite>`, "y.xml": `<testsuite><testcase name="y"/></testsuite>`,
 		"x.xml": `<testsuite><testcase name="x"/></testsuite>`, "reports/keep": "",
@@ -154,6 +159,7 @@ func TestARetryKeepsWhatHadPassed(t *testing.T) {
 }
 
 func TestWhatHadPassedCountsOnceAfterARetry(t *testing.T) {
+	t.Parallel()
 	const x, y, bad = `<testcase name="x"/>`, `<testcase name="y"/>`, `<testcase name="y"><failure message="no"/></testcase>`
 	for name, c := range map[string]struct {
 		junit, first, second, want string
@@ -182,6 +188,7 @@ func TestWhatHadPassedCountsOnceAfterARetry(t *testing.T) {
 }
 
 func TestAnInstallAboveAFolderWithADot(t *testing.T) {
+	t.Parallel()
 	r, err := runWith(t, nil, map[string]string{".ci/a/keep": "", config.FileName: head +
 		"jobs:\n  - {name: t, kind: test, tiers: [pre-commit], dir: .ci/a, install: 'cd .. && touch installed', run: test -e ../installed}\n"})
 	if err != nil {
@@ -193,6 +200,7 @@ func TestAnInstallAboveAFolderWithADot(t *testing.T) {
 }
 
 func TestGoldensInSubfoldersAreCompared(t *testing.T) {
+	t.Parallel()
 	for out, want := range map[string]string{"right": report.StatusPass, "wrong": report.StatusFail} {
 		r, err := runWith(t, nil, map[string]string{
 			"goldens/a.txt": "right", "goldens/sub/b.txt": "right",
@@ -208,6 +216,7 @@ func TestGoldensInSubfoldersAreCompared(t *testing.T) {
 }
 
 func TestServicesAreAskedWhetherTheyAreReady(t *testing.T) {
+	t.Parallel()
 	f := &fakeCLI{}
 	r, err := runWith(t, f.executor(), map[string]string{config.FileName: head + "services: {own: {image: 'own:1'}}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], services: [postgres, rabbitmq, elasticsearch, own], run: 'true'}\n"})
 	if err != nil {

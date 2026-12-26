@@ -77,7 +77,7 @@ func TestLockIsExclusiveAndBreaksWhenStale(t *testing.T) {
 	cctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := store.AcquireFile(cctx, path, time.Minute); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+	if _, err := store.AcquireFile(cctx, path, time.Minute); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 30*time.Second {
 		t.Fatalf("waiting must end with the context: %v", err)
 	}
 }

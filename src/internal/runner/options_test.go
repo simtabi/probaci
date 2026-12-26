@@ -24,7 +24,6 @@ import (
 // of its containers.
 func startedWith(t *testing.T, bin, rules, job string) (string, *report.Record) {
 	t.Helper()
-	testutil.Isolate(t)
 	dir := testutil.Repo(t, map[string]string{
 		config.FileName: "version: 1\nproject: demo\nrunner: {" + rules + "}\njobs:\n  - {name: a, kind: test, tiers: [pre-commit], image: golang, network: registry, run: 'true'" + job + "}\n",
 		".gitignore":    ignored,
@@ -48,6 +47,7 @@ func startedWith(t *testing.T, bin, rules, job string) (string, *report.Record) 
 }
 
 func TestHowAContainerIsStarted(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ bin, rules, job, has, hasNot string }{
 		"default":           {"docker", "parallel: 1", "", "/tmp:rw,exec,", "--pull"},
 		"pull":              {"docker", "pull: always", "", "--pull always", ""},
@@ -112,7 +112,7 @@ func TestAJobWithoutARuntimeCanBeLeftOut(t *testing.T) {
 }
 
 func TestJobsCanWorkInTheCheckout(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	dir := testutil.Repo(t, map[string]string{"a": "1"})
 	cfg := cfgFor(t, dir, "version: 1\nrunner: {isolation: host, workspace: checkout}\njobs:\n  - {name: a, kind: custom, tiers: [pre-commit], install: 'echo i > installed', run: 'cat installed > written'}\n")
 	res, err := runner.Run(context.Background(), runner.Options{Root: dir, Config: cfg, Request: plan.Request{Tier: "pre-commit", Relaxed: []string{"checkout"}}})
@@ -201,6 +201,7 @@ func TestScannersKeepTheirDatabaseInTheCache(t *testing.T) {
 // Python's requests, and so pip and semgrep, signs in to a proxy only when its address
 // has a password as well as a name.
 func TestTheAddressOfTheProxyHasAPassword(t *testing.T) {
+	t.Parallel()
 	lines, _ := startedWith(t, "docker", "parallel: 1", ", install: 'true'")
 	if n := strings.Count(lines, "run --rm"); n != 2 {
 		t.Fatalf("%d containers, want one for the install and one for the job:\n%s", n, lines)

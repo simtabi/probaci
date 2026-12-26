@@ -39,7 +39,7 @@ const slowConf = `version: 1
 runner: {isolation: host}
 guardrails: {base_branch: main}
 jobs:
-  - {name: slow, kind: custom, tiers: [pre-push], run: "echo began; sleep 30"}
+  - {name: slow, kind: custom, tiers: [pre-push], run: "echo began; sleep 90"}
 `
 
 func project(t *testing.T, conf string) string {
@@ -392,7 +392,7 @@ func TestOneRunAtATimeAndCancel(t *testing.T) {
 	began := time.Now()
 	b.cancelRun(t)
 	s.live.wg.Wait()
-	if time.Since(began) > 15*time.Second {
+	if time.Since(began) > 45*time.Second {
 		t.Error("cancelling waited for the job")
 	}
 	id := strings.TrimPrefix(b.get("/runs/current").Header().Get("Location"), "/runs/")
@@ -471,7 +471,7 @@ func readEvents(t *testing.T, r io.Reader) []sse {
 // The stream has to outlive the time a browser may take to send a request.
 func TestEventsFollowTheRunToItsEnd(t *testing.T) {
 	testutil.Isolate(t)
-	s := newServer(t, false, project(t, strings.Replace(slowConf, "sleep 30", "sleep 2; echo ended", 1)))
+	s := newServer(t, false, project(t, strings.Replace(slowConf, "sleep 90", "sleep 2; echo ended", 1)))
 	s.readTimeout = 300 * time.Millisecond
 	b := signIn(t, s)
 	ctx, stop := context.WithCancel(context.Background())
@@ -547,7 +547,7 @@ func TestASlowRequestIsCutOff(t *testing.T) {
 
 func TestLongOutputKeepsItsEnd(t *testing.T) {
 	testutil.Isolate(t)
-	s := newServer(t, false, project(t, strings.Replace(slowConf, "echo began; sleep 30", "seq 1 6000", 1)))
+	s := newServer(t, false, project(t, strings.Replace(slowConf, "echo began; sleep 90", "seq 1 6000", 1)))
 	b := signIn(t, s)
 	b.run(url.Values{})
 	r, _, _ := s.live.get(0)

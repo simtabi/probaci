@@ -49,7 +49,7 @@ secrets:
   L: {from: env, ref: LINES_SECRET}
 jobs:
   - {name: fails, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $PROBACI_OUT/junit.xml, run: 'sh write.sh; exit 1'}
-  - {name: hangs, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $PROBACI_OUT/junit.xml, timeout: 2s, run: 'sh write.sh; sleep 30'}
+  - {name: hangs, kind: test, tiers: [pre-commit], secrets: [S, L], junit: $PROBACI_OUT/junit.xml, timeout: 5s, run: 'sh write.sh; sleep 30'}
 `,
 	})
 	res := run(t, dir, "pre-commit", nil)
@@ -82,7 +82,7 @@ jobs:
 // The runner reads report files on the host. A report path that is a link out of
 // the run, or a pipe, must not be followed or waited for.
 func TestReportLinksAndPipesAreNotFollowed(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "outside.xml")
 	content := `<testsuites><testsuite name="s"><testcase classname="c" name="Outside"/></testsuite></testsuites>`
 	if err := os.WriteFile(outside, []byte(content), 0o644); err != nil {
@@ -110,7 +110,7 @@ jobs:
 // The output directory reaches a job as a variable, never as text pasted into
 // its script: a project path may hold spaces and shell characters.
 func TestOutputsSurviveAnyProjectPath(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "my app$(touch INJECTED)")
 	if err := os.WriteFile(filepath.Join(parent, "my"), []byte("mine"), 0o644); err != nil {

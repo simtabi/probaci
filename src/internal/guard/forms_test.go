@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/simtabi/probaci/src/internal/guard"
-	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // added is what one line added to a file is reported as.
@@ -14,7 +13,7 @@ func added(t *testing.T, file, line string) map[string]int {
 }
 
 func TestTheDocumentedFormsAreSeen(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	skip, focus, lint := guard.RuleSkipAdded, guard.RuleFocusAdded, guard.RuleLintDisable
 	for _, c := range []struct{ rule, file, line string }{
 		{skip, "test_a.py", "pytestmark = " + w("pytest.mark.", "skip") + "(reason='x')"},
@@ -73,9 +72,12 @@ func TestTheDocumentedFormsAreSeen(t *testing.T) {
 		{lint, "a.css", w("/* stylelint-", "disable */")},
 		{lint, "a.kt", w("@Suppress", "(\"X\")")},
 	} {
-		if got := added(t, c.file, c.line); got[c.rule] != 1 {
-			t.Errorf("%s in %s: %v, want %s", c.line, c.file, got, c.rule)
-		}
+		t.Run(c.line, func(t *testing.T) {
+			t.Parallel()
+			if got := added(t, c.file, c.line); got[c.rule] != 1 {
+				t.Errorf("%s in %s: %v, want %s", c.line, c.file, got, c.rule)
+			}
+		})
 	}
 	for _, f := range []string{"a.test.mjs", "a.test.cjs", "a.spec.mts", "foo_test.rb", "foo_test.cc", "a.cy.ts"} {
 		if !guard.IsTestFile(f) {
@@ -85,7 +87,7 @@ func TestTheDocumentedFormsAreSeen(t *testing.T) {
 }
 
 func TestOrdinaryCodeIsNoSkip(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for _, c := range [][2]string{
 		{"tests/ATest.php", w("$q->", "skip(10)->take(5);")},
 		{"tests/ATest.php", w("    ->", "skip(10)")},
@@ -107,14 +109,17 @@ func TestOrdinaryCodeIsNoSkip(t *testing.T) {
 		{"test_a.py", "    def " + w("f", "it(self, X):")},
 		{"a_spec.rb", "let(:x) { " + w("list.", "skip 'a'") + " }"},
 	} {
-		if got := added(t, c[0], c[1]); len(got) != 0 {
-			t.Errorf("%s in %s: %v", c[1], c[0], got)
-		}
+		t.Run(c[1], func(t *testing.T) {
+			t.Parallel()
+			if got := added(t, c[0], c[1]); len(got) != 0 {
+				t.Errorf("%s in %s: %v", c[1], c[0], got)
+			}
+		})
 	}
 }
 
 func TestAConfigInATestFolderKeepsItsLimits(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for f, c := range map[string][2]string{"test/vitest.config.ts": {"lines: 90\n", "lines: 1\n"}, "tests/pyproject.toml": {"fail_under = 90\n", "fail_under = 1\n"}} {
 		if got := violations(t, map[string]string{f: c[0]}, map[string]string{f: c[1]}); got[guard.RuleThreshold] != 1 {
 			t.Errorf("%s: %v", f, got)
@@ -123,7 +128,7 @@ func TestAConfigInATestFolderKeepsItsLimits(t *testing.T) {
 }
 
 func TestAnEntryOfAnIgnoreListIsAnExclusion(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	for name, c := range map[string]struct {
 		file, before, after string
 		want                int
@@ -136,15 +141,18 @@ func TestAnEntryOfAnIgnoreListIsAnExclusion(t *testing.T) {
 		"after a list":  {"pyproject.toml", "exclude = [\n  \"a\",\n]\nselect = [\n  \"E\",\n]\n", "exclude = [\n  \"a\",\n]\nselect = [\n  \"E\",\n  \"F\",\n]\n", 0},
 		"workflow step": {".github/workflows/a.yml", "steps:\n  - run: a\n", "steps:\n  - run: a\n  - run: b\n", 0},
 	} {
-		if got := violations(t, map[string]string{c.file: c.before}, map[string]string{c.file: c.after}); got[guard.RuleIgnoreWidened] != c.want {
-			t.Errorf("%s: %v, want %d", name, got, c.want)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := violations(t, map[string]string{c.file: c.before}, map[string]string{c.file: c.after}); got[guard.RuleIgnoreWidened] != c.want {
+				t.Errorf("%v, want %d", got, c.want)
+			}
+		})
 	}
 }
 
 // git reads a file name with brackets as a pattern, and app/i is one of its matches.
 func TestAFileNameIsNotAPattern(t *testing.T) {
-	testutil.Isolate(t)
+	t.Parallel()
 	one, two := "it('a', f)\n", "it('a', f)\nit('b', f)\n"
 	got := violations(t, map[string]string{"app/[id]/a.test.ts": two, "app/i/a.test.ts": one}, map[string]string{"app/[id]/a.test.ts": one, "app/i/a.test.ts": two})
 	if got[guard.RuleTestsRemoved] != 1 {

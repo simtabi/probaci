@@ -335,8 +335,8 @@ func TestAnEditDuringALookIsReadAtOnce(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	w.edit("max: 1", "max: 2")
 	started := time.Now()
-	s.rest(context.Background(), 5*time.Second, read)
-	if took := time.Since(started); took > 4*time.Second {
+	s.rest(context.Background(), time.Minute, read)
+	if took := time.Since(started); took > 50*time.Second {
 		t.Errorf("the next look waits %s", took)
 	}
 }

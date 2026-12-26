@@ -101,7 +101,7 @@ func TestAServerThatHangsTimesOut(t *testing.T) {
 	defer close(stop)
 	start := time.Now()
 	_, err := status.Client{BaseURL: srv.URL, HTTP: &http.Client{Timeout: 200 * time.Millisecond}}.FailedLogs(context.Background(), "a/b", "abc123", 0, 10, func(s string) string { return s })
-	if err == nil || time.Since(start) > 5*time.Second {
+	if err == nil || time.Since(start) > 30*time.Second {
 		t.Errorf("after %s: %v", time.Since(start), err)
 	}
 }

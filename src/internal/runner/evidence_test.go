@@ -77,8 +77,8 @@ func TestRecordIsDirtyWhenTheTreeChangesDuringTheSnapshot(t *testing.T) {
 
 // The count rules fire after the diff rules, and a person can approve them too.
 func TestAPersonCanApproveADroppedTest(t *testing.T) {
+	t.Parallel()
 	needGo(t)
-	testutil.Isolate(t)
 	two := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n\nfunc TestB(t *testing.T) {}\n"
 	one := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"
 	dir := testutil.Repo(t, map[string]string{
