@@ -54,7 +54,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `runners pause <pool>`, `runners resume <pool>` | take no new jobs, and take them again |
 | `runners scale <pool>` | `--min` and `--max` runners; `--max` is also the limit of the web pages |
 | `runners events`, `runners logs <runner>` | what `up` did (`--last`), and what a runner printed; `--follow` goes on |
-| `runners usage` | the jobs that were done, by pool and day, and what GitHub's runners would have cost; `--days` |
+| `runners usage` | the jobs that were done, how long they took and waited, by pool and day, and what GitHub's runners would have cost; `--days` |
 | `runners pins` | versions and checksums that runners are made from; `--check` asks GitHub |
 | `runners clean` | remove what a killed `up` left; `--dry-run` |
 | `runners list [connection]` | every runner registered there, probaci's and others |

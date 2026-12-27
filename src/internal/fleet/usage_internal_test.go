@@ -52,6 +52,55 @@ func TestAJobIsWrittenDownOnce(t *testing.T) {
 	}
 }
 
+func TestHowLongAJobWaitedIsWrittenDown(t *testing.T) {
+	w := newWorld(t, "min: 0, max: 1")
+	s := w.opened()
+	last := func() *int {
+		t.Helper()
+		jobs, err := Jobs()
+		w.ok(err)
+		if len(jobs) == 0 {
+			t.Fatal("nothing is written down")
+		}
+		return jobs[len(jobs)-1].Waited
+	}
+	// one gives a runner a job which GitHub lists as begun, or does not, and ends both.
+	one := func(status string, waited time.Duration, listed bool) string {
+		t.Helper()
+		w.waiting = [][]string{{"self-hosted", "linux"}}
+		w.step(s, false)
+		name := w.runner().Name
+		w.waiting, w.runner().Status, w.runner().Busy = nil, "online", true
+		if listed {
+			w.listed = []any{map[string]any{"status": status, "runner_name": name, "created_at": w.now, "started_at": w.now.Add(waited)}}
+		}
+		w.now = w.now.Add(time.Minute)
+		w.step(s, false)
+		w.runners = map[int64]*Runner{}
+		w.set(name, "exited", 0)
+		w.step(s, false)
+		return name
+	}
+	one("in_progress", 95*time.Second, true)
+	if got := last(); got == nil || *got != 95 {
+		t.Errorf("waited %v, not 95 seconds", got)
+	}
+	w.listed = nil
+	one("in_progress", 0, false)
+	if got := last(); got != nil {
+		t.Errorf("a job GitHub did not list waited %d seconds", *got)
+	}
+	// A clock that is behind makes no time less than none, and 0 is not "unknown".
+	one("completed", -time.Minute, true)
+	if got := last(); got == nil || *got != 0 {
+		t.Errorf("%v", got)
+	}
+	w.step(s, false) // still listed as done
+	if len(s.waited) != 0 {
+		t.Errorf("runners that are gone are kept: %v", s.waited)
+	}
+}
+
 func TestARunnerWithoutAJobIsNotOne(t *testing.T) {
 	w := newWorld(t, "min: 1, max: 1")
 	s := w.opened()
@@ -105,11 +154,32 @@ func TestUsageAddsUp(t *testing.T) {
 		job("b", "linux", "arm64", "", false, time.Minute, 10*time.Minute),       // elsewhere: no price
 		job("b", "", "", "Succeeded", true, time.Minute, time.Minute),            // unknown: no price
 	}, 7, now)
-	if u.Total != (Sum{Jobs: 6, Failed: 1, Unsaid: 1, Seconds: 1931, Mills: 244, Priced: 4}) {
+	if u.Total != (Sum{Jobs: 6, Failed: 1, Unsaid: 1, Seconds: 1931, Mills: 244, Priced: 4}) || u.Total.MeanWait() != 0 {
 		t.Errorf("%+v", u.Total)
 	}
 	if len(u.Pools) != 2 || u.Pools[0].Name != "b" || u.Pools[0].Jobs != 4 || len(u.ByDay) != 2 || u.ByDay[0].Name != "2026-12-26" || u.ByDay[0].Jobs != 5 || u.Jobs[0].System != "" {
 		t.Errorf("%+v", u)
+	}
+}
+
+func TestWaitsAreAveragedWhereTheyAreKnown(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	job := func(pool string, waited ...int) Done {
+		d := Done{Pool: pool, Began: now.Format(time.RFC3339), Ended: now.Format(time.RFC3339)}
+		if len(waited) > 0 {
+			d.Waited = &waited[0]
+		}
+		return d
+	}
+	u := UsageOf([]Done{job("a", 0), job("a", 91), job("a"), job("b")}, 1, now)
+	if a := u.Pools[0]; a.Name != "a" || a.Timed != 2 || a.MeanWait() != 46*time.Second || a.LongestWait() != 91*time.Second {
+		t.Errorf("%+v", a)
+	}
+	if b := u.Pools[1]; b.Timed != 0 || b.MeanWait() != 0 || u.Total.Timed != 2 {
+		t.Errorf("%+v %+v", b, u.Total)
+	}
+	if first, unknown := u.Jobs[3].Wait(), u.Jobs[1].Wait(); first != 0 || unknown != 0 || u.Jobs[2].Wait() != 91*time.Second {
+		t.Errorf("%+v", u.Jobs)
 	}
 }
 

@@ -295,14 +295,16 @@ func (w Woodpecker) Remove(ctx context.Context, _ Connection, id int64) (bool, e
 
 // Queued asks once for the whole server and keeps what is for the place. The labels that
 // the server itself puts on a workflow are left out.
-func (w Woodpecker) Queued(ctx context.Context, c Connection) (jobs [][]string, asked int, err error) {
+func (w Woodpecker) Queued(ctx context.Context, c Connection) (Queue, error) {
+	out := Queue{Asked: 1}
 	org, _, err := w.place(ctx, c)
 	if err != nil {
-		return nil, 1, err
+		return out, err
 	}
+	out.Asked = 2
 	q, err := w.queue(ctx)
 	if err != nil || q.Paused {
-		return nil, 2, err
+		return out, err
 	}
 	for _, t := range q.Pending {
 		if t.Labels["org-id"] != fmt.Sprint(org) || c.Repo != "" && !strings.EqualFold(t.Labels["repo"], c.Repo) {
@@ -312,10 +314,13 @@ func (w Woodpecker) Queued(ctx context.Context, c Connection) (jobs [][]string, 
 		maps.DeleteFunc(wants, func(k, v string) bool {
 			return v == "" || k == "org-id" || k == "repo" || strings.HasPrefix(k, "woodpecker-ci.org")
 		})
-		jobs = append(jobs, pairs(wants))
+		out.Jobs = append(out.Jobs, pairs(wants))
 	}
-	return jobs, 2, nil
+	return out, nil
 }
+
+// Waited is not known here.
+func (w Woodpecker) Waited(context.Context, int64) (time.Duration, bool, error) { return 0, false, nil }
 
 // Limit is 0: the server does not limit the requests of a token.
 func (w Woodpecker) Limit(context.Context) (int, error) { return 0, nil }

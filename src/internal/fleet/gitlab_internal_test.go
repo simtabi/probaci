@@ -163,7 +163,7 @@ func newLab(t *testing.T, place, pool string) *lab {
 		if got.job == "" {
 			return 200, []any{}
 		}
-		return 200, []any{map[string]any{"status": got.job}}
+		return 200, []any{map[string]any{"status": got.job, "queued_duration": 41.6}}
 	})
 	reply("DELETE /api/v4/runners/{id}", func(r *http.Request) (int, any) {
 		id, got := one(r)
@@ -255,6 +255,9 @@ func TestAWaitingGitLabJobGetsACloneWhichIsClearedUp(t *testing.T) {
 	l.gone(s, name)
 	if len(l.runners) != 0 || len(l.cut) != 0 || l.said("problem") != "" {
 		t.Errorf("%v %v %s", l.runners, l.cut, l.said("problem"))
+	}
+	if jobs, err := Jobs(); err != nil || len(jobs) != 1 || jobs[0].Waited == nil || *jobs[0].Waited != 42 {
+		t.Errorf("how long the job was pending is not kept: %+v %v", jobs, err)
 	}
 	dir, err := Dir()
 	l.ok(err)
@@ -378,9 +381,9 @@ func TestOnlyAPrivateGitLabPlaceWithTheRightTokenIsUsed(t *testing.T) {
 		many[i] = []string{"linux"}
 	}
 	l.pending = map[string][][]string{"acme/apps/one": many, "acme/apps/two": {{"arm64"}}}
-	jobs, asked, err := l.client().Queued(ctx, group)
-	if err != nil || len(jobs) != 102 || asked != 5 { // the list, two pages, one refused, one page
-		t.Errorf("%d jobs, %d requests, %v", len(jobs), asked, err)
+	q, err := l.client().Queued(ctx, group)
+	if err != nil || len(q.Jobs) != 102 || q.Asked != 5 { // the list, two pages, one refused, one page
+		t.Errorf("%d jobs, %d requests, %v", len(q.Jobs), q.Asked, err)
 	}
 	if gone, err := l.client().Remove(ctx, group, 99); !gone || err != nil {
 		t.Errorf("one that is gone: %v %v", gone, err)

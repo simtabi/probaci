@@ -409,9 +409,9 @@ func TestOnlyAPrivatePlaceOfAForgeWithTheRightTokenIsUsed(t *testing.T) {
 			if err != nil || len(list) != 5 || !slices.Equal(list[4].Labels, []string{"linux"}) || list[4].Status != "online" {
 				t.Errorf("%+v %v", list, err)
 			}
-			jobs, _, err := f.client().Queued(ctx, org)
-			if err != nil || len(jobs) != 5 || !slices.Equal(jobs[4], []string{"linux", "4"}) {
-				t.Errorf("%v %v", jobs, err)
+			q, err := f.client().Queued(ctx, org)
+			if err != nil || len(q.Jobs) != 5 || !slices.Equal(q.Jobs[4], []string{"linux", "4"}) {
+				t.Errorf("%v %v", q, err)
 			}
 			if repos, err := f.client().Repos(ctx, org); err != nil || !slices.Equal(repos, []string{"acme/widgets", "acme/more"}) {
 				t.Errorf("%v %v", repos, err)

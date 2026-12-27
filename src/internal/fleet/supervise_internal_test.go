@@ -64,6 +64,7 @@ type world struct {
 	down     bool
 	taken    bool       // a job arrives after the list of runners was read
 	waiting  [][]string // the labels of each queued job
+	listed   []any      // jobs of the same run that are not queued
 	runners  map[int64]*Runner
 	next     int64
 	now      time.Time
@@ -173,6 +174,7 @@ func newWorld(t *testing.T, pool string) *world {
 			return 404, nil
 		}
 		jobs := []any{map[string]any{"status": "in_progress", "labels": []string{"linux"}}}
+		jobs = append(jobs, w.listed...)
 		for _, l := range w.waiting {
 			jobs = append(jobs, map[string]any{"status": "queued", "labels": l})
 		}

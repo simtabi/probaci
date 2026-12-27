@@ -202,7 +202,7 @@ probaci runners image build
 probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos`, and `--system centos` makes `probaci-base-centos` with CentOS Stream. Into each go:
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos` (not yet tried from start to end, see [limitations](limitations.md)), and `--system centos` makes `probaci-base-centos` with CentOS Stream. Into each go:
 
 | What | Ubuntu, CentOS Stream | Windows | macOS |
 |---|---|---|---|
@@ -216,7 +216,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. The others are in the image, ready for when it can use them too.
+> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. Those of Buildkite and Azure Pipelines are in the image, ready for when it can use them too. Bitbucket's runner is not in it, and probaci cannot connect to Bitbucket.
 
 | To | Command |
 |---|---|
@@ -253,9 +253,17 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 probaci runners usage --days 30
 ```
 
-adds up the jobs your runners did, how long they took and how many failed, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown. A workflow of Woodpecker counts as failed when one of its steps failed, one with `failure: ignore` too.
+adds up the jobs your runners did, how long they took, how many failed and how long they waited for a runner, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown. A workflow of Woodpecker counts as failed when one of its steps failed, one with `failure: ignore` too.
 
 Jobs are counted from the first one done with this version. The times are those of the runner's log. Where it has none, they are those of the looks of `up`, so to about half a minute.
+
+*waited* is the average time from when a job could begin until a runner took it, and *longest* the longest of them. Time spent on jobs it needs first is not part of it. Where it is not known, the job is left out of the average, and `usage` says how many were counted:
+
+| Platform | When it is known |
+|---|---|
+| GitHub | when `up` read the waiting jobs while the job, or another of the same run, was running. A run that is over between two looks is missed |
+| GitLab | for every job whose runner GitLab can still name when it ends |
+| Gitea, Forgejo, Woodpecker | never; probaci does not ask them |
 
 ## In the browser
 

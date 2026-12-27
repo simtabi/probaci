@@ -224,16 +224,18 @@ func (g GitHub) Repos(ctx context.Context, c Connection) ([]string, error) {
 	return out, nil
 }
 
-// Queued returns the labels of each job that waits at the place, and how many requests
-// that took. A run that has begun can still have such jobs, so those are read too, the
-// newest 20 of each.
-func (g GitHub) Queued(ctx context.Context, c Connection) (jobs [][]string, asked int, err error) {
+// Queued reads the jobs that wait at the place. A run that has begun can still have such
+// jobs, so those are read too, the newest 20 of each. They also say how long the jobs that
+// have begun had waited: GitHub makes a job once those it needs are done, so that is no
+// part of it.
+func (g GitHub) Queued(ctx context.Context, c Connection) (Queue, error) {
+	q := Queue{Asked: 1, Waited: map[string]time.Duration{}}
 	repos, err := g.Repos(ctx, c)
 	if err != nil {
-		return nil, 1, err
+		return q, err
 	}
-	if c.Org != "" {
-		asked = 1 + len(repos)/100
+	if q.Asked = 0; c.Org != "" {
+		q.Asked = 1 + len(repos)/100
 	}
 	for _, repo := range repos {
 		for _, state := range []string{"queued", "in_progress"} {
@@ -242,34 +244,40 @@ func (g GitHub) Queued(ctx context.Context, c Connection) (jobs [][]string, aske
 					ID int64 `json:"id"`
 				} `json:"workflow_runs"`
 			}
-			asked++
+			q.Asked++
 			code, err := g.send(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs?per_page=20&status="+state, nil, &runs)
 			if code == http.StatusNotFound && c.Org != "" {
 				break // it went since the list was read
 			}
 			if err != nil {
-				return nil, asked, err
+				return q, err
 			}
 			for _, r := range runs.Runs {
 				for page, read := 1, 0; page <= 10; page++ {
 					var got struct {
 						Total int `json:"total_count"`
 						Jobs  []struct {
-							Status string   `json:"status"`
-							Labels []string `json:"labels"`
+							Status  string    `json:"status"`
+							Labels  []string  `json:"labels"`
+							Runner  string    `json:"runner_name"`
+							Created time.Time `json:"created_at"`
+							Started time.Time `json:"started_at"`
 						} `json:"jobs"`
 					}
-					asked++
+					q.Asked++
 					code, err := g.send(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, r.ID, page), nil, &got)
 					if code == http.StatusNotFound {
 						break // the run was deleted since the list was read
 					}
 					if err != nil {
-						return nil, asked, err
+						return q, err
 					}
 					for _, j := range got.Jobs {
-						if j.Status == "queued" {
-							jobs = append(jobs, j.Labels)
+						switch {
+						case j.Status == "queued":
+							q.Jobs = append(q.Jobs, j.Labels)
+						case IsRunner(j.Runner) && !j.Created.IsZero() && !j.Started.IsZero():
+							q.Waited[j.Runner] = max(j.Started.Sub(j.Created), 0)
 						}
 					}
 					if read += len(got.Jobs); len(got.Jobs) == 0 || read >= got.Total {
@@ -279,8 +287,11 @@ func (g GitHub) Queued(ctx context.Context, c Connection) (jobs [][]string, aske
 			}
 		}
 	}
-	return jobs, asked, nil
+	return q, nil
 }
+
+// Waited is not asked: Queued says it.
+func (g GitHub) Waited(context.Context, int64) (time.Duration, bool, error) { return 0, false, nil }
 
 // Limit is how many requests GitHub takes from the token in an hour, or 0 where a server
 // has no limit. Asking does not count.

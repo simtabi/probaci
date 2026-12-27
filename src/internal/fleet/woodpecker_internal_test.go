@@ -292,12 +292,12 @@ func TestOnlyAPrivatePlaceOfWoodpeckerWithTheRightTokenIsUsed(t *testing.T) {
 		t.Errorf("%+v %v", list, err)
 	}
 	f.pending = []map[string]string{asks("Acme/more", "5", "b=2", "a=1"), asks("x/y", "6")}
-	if jobs, _, err := f.client().Queued(ctx, org); err != nil || len(jobs) != 1 || !slices.Equal(jobs[0], []string{"a=1", "b=2"}) {
-		t.Errorf("%v %v", jobs, err)
+	if q, err := f.client().Queued(ctx, org); err != nil || len(q.Jobs) != 1 || !slices.Equal(q.Jobs[0], []string{"a=1", "b=2"}) {
+		t.Errorf("%v %v", q, err)
 	}
 	f.paused = true
-	if jobs, _, err := f.client().Queued(ctx, org); err != nil || len(jobs) != 0 {
-		t.Errorf("a queue that is paused: %v %v", jobs, err)
+	if q, err := f.client().Queued(ctx, org); err != nil || len(q.Jobs) != 0 {
+		t.Errorf("a queue that is paused: %v %v", q, err)
 	}
 	if repos, err := f.client().Repos(ctx, org); err != nil || !slices.Equal(repos, []string{"Acme/Widgets", "Acme/more"}) {
 		t.Errorf("%v %v", repos, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
 )
@@ -28,10 +29,20 @@ type Platform interface {
 	Remove(ctx context.Context, c Connection, id int64) (bool, error)
 	// Repos lists the repositories or projects that a runner of the place can serve.
 	Repos(ctx context.Context, c Connection) ([]string, error)
-	// Queued returns the labels of each job that waits, and how many requests that took.
-	Queued(ctx context.Context, c Connection) (jobs [][]string, asked int, err error)
+	// Queued reads the jobs that wait. What it asked is said after a failure too.
+	Queued(ctx context.Context, c Connection) (Queue, error)
+	// Waited is how long the job of a runner that has ended had waited for it, or false
+	// where the platform is not asked for that.
+	Waited(ctx context.Context, id int64) (time.Duration, bool, error)
 	// Limit is how many requests the token may send in an hour, or 0 where there is no limit.
 	Limit(ctx context.Context) (int, error)
+}
+
+// Queue is what one look at the jobs of a place found.
+type Queue struct {
+	Jobs   [][]string               // the labels of each job that waits
+	Asked  int                      // how many requests that took
+	Waited map[string]time.Duration // how long jobs that have begun had waited, by runner; GitHub only
 }
 
 // On is the platform of a connection.

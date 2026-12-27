@@ -103,16 +103,20 @@ func TestUsageShowsWhatWasDone(t *testing.T) {
 	if page := b.get("/runners/usage").Body.String(); !strings.Contains(page, "No job in the last 30 days") {
 		t.Error("an empty page says nothing")
 	}
+	waited := 75
 	at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
 	wrote(t, "jobs.jsonl", []fleet.Done{
 		{Runner: aRunner, Pool: "older", Site: "GitHub", Hosted: true, System: "linux", Processor: "arm64", Job: "old", Result: "Succeeded", Began: at(481 * time.Hour), Ended: at(480 * time.Hour)},
-		{Runner: aRunner, Pool: "fast", Site: "GitHub", Place: "acme/widgets", Hosted: true, System: "macos", Job: "<i>build</i>", Result: "Failed", Began: at(100 * time.Minute), Ended: at(0)},
+		{Runner: aRunner, Pool: "fast", Site: "GitHub", Place: "acme/widgets", Hosted: true, System: "macos", Job: "<i>build</i>", Result: "Failed", Began: at(100 * time.Minute), Ended: at(0), Waited: &waited},
 	})
 	page := b.get("/runners/usage?days=7").Body.String()
-	for _, want := range []string{"$6.20", "&lt;i&gt;build&lt;/i&gt;", "acme/widgets at GitHub", fleet.RatesOf} {
+	for _, want := range []string{"$6.20", "&lt;i&gt;build&lt;/i&gt;", "acme/widgets at GitHub", fleet.RatesOf, "waited 1m15s on average", "longest 1m15s", "known for 1 of 1 job"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("usage lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "not known") || strings.Count(b.get("/runners/usage?days=30").Body.String(), "not known") != 3 { // the older one, in each table
+		t.Error("a wait that is not known is not said to be so")
 	}
 	if strings.Contains(page, "older") || !strings.Contains(b.get("/runners/usage?days=99").Body.String(), "older") {
 		t.Error("the days are not kept to")

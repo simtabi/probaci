@@ -391,17 +391,21 @@ func (g Forge) jobs(ctx context.Context, c Connection, state string) (jobs []for
 }
 
 // Queued asks once for the whole place, also where that is an organisation.
-func (g Forge) Queued(ctx context.Context, c Connection) (labels [][]string, asked int, err error) {
+func (g Forge) Queued(ctx context.Context, c Connection) (Queue, error) {
 	state := "queued"
 	if g.Forgejo {
 		state = "waiting"
 	}
 	jobs, asked, err := g.jobs(ctx, c, state)
+	q := Queue{Asked: asked}
 	for _, j := range jobs {
-		labels = append(labels, j.Labels)
+		q.Jobs = append(q.Jobs, j.Labels)
 	}
-	return labels, asked, err
+	return q, err
 }
+
+// Waited is not known here.
+func (g Forge) Waited(context.Context, int64) (time.Duration, bool, error) { return 0, false, nil }
 
 // Limit is 0: neither server limits the requests of a token.
 func (g Forge) Limit(context.Context) (int, error) { return 0, nil }
