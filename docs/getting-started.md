@@ -6,12 +6,13 @@ Two two-minute starts: one for a person at a terminal, one for an agent.
 
 ```sh
 cd ~/code/shop
-probaci detect                    # what probaci sees: ecosystems, tools, services, workspaces
-probaci init --hooks              # .probaci.yml, devcontainer, agent docs, git hooks
-probaci doctor                    # runtime, VMs, disk, licences, tools
+probaci setup                     # configuration, git hooks, agent docs, and what is missing here
 probaci run --tier pre-commit     # fast: changed files only
+probaci run --tia                 # while working: only the tests your change can break
 probaci run --tier pre-push       # the gate a push must pass
 ```
+
+`setup` does what `init`, `hooks install`, `agent-docs` and `doctor` do one by one, and `probaci detect` shows what it found.
 
 Read `.probaci.yml` once: it is generated, but every field is yours to change. Commit it. From now on `git commit` runs the pre-commit tier on staged files and `git push` runs pre-push and blocks on failure.
 

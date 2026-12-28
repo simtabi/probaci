@@ -90,7 +90,7 @@ func TestToolsAreListedWithSchemas(t *testing.T) {
 	// The whole input of every tool, so that nothing that relaxes a check, whatever
 	// it is called, can be added without changing this list.
 	want := map[string]string{
-		"detect": "path", "run": "changed_only committed jobs max_report_bytes only_failed path staged tier", "failures": "max_report_bytes path run_id",
+		"detect": "path", "run": "changed_only committed jobs max_report_bytes only_failed path staged tia tier", "failures": "max_report_bytes path run_id",
 		"explain": "path topic", "status": "path", "doctor": "path",
 	}
 	for _, tool := range res.Tools {

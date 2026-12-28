@@ -1,0 +1,16 @@
+
+  a.js:1:10
+  ✖  1:10  f is defined but never used. Allowed unused vars must match /^_/u.                                              no-unused-vars
+  ✖  1:14  Statement inside of curly braces should be on next line.                                                        @stylistic/brace-style
+  ✖  1:15  Unexpected space(s) after {.                                                                                    @stylistic/block-spacing
+  ✖  1:16  Unexpected debugger statement.                                                                                  no-debugger
+  ✖  1:16  This line has 4 statements. Maximum allowed is 1.                                                               @stylistic/max-statements-per-line
+  ✖  1:41  Expected a conditional expression and instead saw an assignment.                                                no-cond-assign
+  ✖  1:41  Unexpected constant condition.                                                                                  no-constant-condition
+  ✖  1:41  x is assigned a value but never used. Allowed unused vars must match /^_/u.                                     no-unused-vars
+  ✖  1:48  Empty block statement.                                                                                          no-empty
+  ✖  1:50  Unexpected space(s) before }.                                                                                   @stylistic/block-spacing
+  ✖  1:51  Closing curly brace should be on the same line as opening curly brace or on the line after the previous block.  @stylistic/brace-style
+
+  11 errors
+

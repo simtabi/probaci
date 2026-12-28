@@ -10,15 +10,37 @@ Each release on [GitHub](https://github.com/simtabi/probaci/releases) carries `p
 cd ~/Downloads && shasum -a 256 -c checksums.txt --ignore-missing
 ```
 
-Or let a script do that. Download `install.sh` from `src/scripts/` in this repository, read it, then run it:
+A binary you downloaded or built can also copy itself: `./probaci install`. `probaci uninstall` removes it.
+
+## <a name="script"></a>With the script
 
 ```sh
-bash install.sh              # the latest release; bash install.sh v0.2.0 for that one
+curl -fsSLo /tmp/install-probaci.sh https://raw.githubusercontent.com/simtabi/probaci/main/src/scripts/install.sh && less /tmp/install-probaci.sh && bash /tmp/install-probaci.sh
 ```
 
-It downloads the binary for this machine, checks it against `checksums.txt` and installs nothing without a match. It goes to `~/.local/bin`, or to `PROBACI_INSTALL_DIR`, and never asks for root. `install.ps1` does the same on Windows and adds the folder to your `PATH`. Jobs without a container need [Git for Windows](https://gitforwindows.org), which brings the shell they run in. While the repository is private, both need the GitHub CLI, signed in.
+On Windows, in PowerShell:
 
-A binary you downloaded or built can also copy itself: `./probaci install`. `probaci uninstall` removes it.
+```powershell
+iwr -UseBasicParsing https://raw.githubusercontent.com/simtabi/probaci/main/src/scripts/install.ps1 -OutFile $env:TEMP\install-probaci.ps1; notepad $env:TEMP\install-probaci.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\install-probaci.ps1
+```
+
+| | |
+|---|---|
+| While there is no release, or with `--source` (`-Source`) | it builds probaci here. It uses your Go, or fetches one from go.dev, checks it against the checksum go.dev names, and removes it again |
+| With a release | it downloads the binary for this machine and checks it against `checksums.txt`. Without a match nothing is installed |
+| A version | `bash install.sh v0.2.0`, or `-Version v0.2.0` |
+| Where | `~/.local/bin`, or the folder in `PROBACI_INSTALL_DIR`; on Windows `%LOCALAPPDATA%\Programs\probaci`, which it adds to your `PATH` |
+
+It never asks for root and changes no other program. Jobs without a container need [Git for Windows](https://gitforwindows.org) there, which brings the shell they run in.
+
+## <a name="systems"></a>Which systems
+
+| System | Processors | Known so far |
+|---|---|---|
+| macOS | arm64, x64 | used every day on arm64 |
+| Linux | x64, arm64, armv6, armv7, 386, riscv64, ppc64le, s390x | tried on Ubuntu arm64; the others are built only |
+| Windows | x64, arm64 | binary tried on Windows 11 (arm64); the script's own build was not |
+| FreeBSD | x64, arm64 | built only. There is no container runtime probaci knows, so jobs run on the host |
 
 ## From source
 
@@ -29,6 +51,14 @@ install -m 0755 ~/src/probaci/build/macos/probaci ~/.local/bin/probaci   # build
 ```
 
 Pin a version by checking out a tag before building. Binaries are published on the GitHub release and nowhere else (see [release](release.md)): the Homebrew cask and the `ghcr.io` image that were configured are frozen and never published.
+
+## Set up a project
+
+```sh
+cd ~/code/shop && probaci setup
+```
+
+It writes the configuration, installs the git hooks, adds the section for agents, and checks this computer. You can run it again at any time: what is there stays. `--no-hooks` and `--no-agent-docs` leave parts out. It installs no other program; it prints how to get each one that is missing.
 
 ## What else to install
 

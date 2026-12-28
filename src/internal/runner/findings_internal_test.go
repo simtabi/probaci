@@ -282,6 +282,29 @@ func (f *fakeCLI) with(parts ...string) (out []string) {
 	return out
 }
 
+func TestAServiceThatStopsSaysWhyAtOnce(t *testing.T) {
+	t.Parallel()
+	c := Container{Bin: "docker", Run: func(_ context.Context, out io.Writer, _ string, args ...string) (int, error) {
+		switch args[0] {
+		case "exec":
+			return 1, nil
+		case "inspect":
+			_, _ = io.WriteString(out, "false\n")
+		case "logs":
+			_, _ = io.WriteString(out, "starting\ncannot start on this kernel\n")
+		}
+		return 0, nil
+	}}
+	start := time.Now()
+	r, err := runWith(t, c, map[string]string{config.FileName: head + "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], services: [mongo], run: 'true'}\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := jobNamed(t, r, "t"); r.Code != exitcode.Environment || !strings.Contains(j.Reason, "it stopped: cannot start on this kernel") || time.Since(start) > time.Minute {
+		t.Errorf("%s after %s: %s", r.Code.Name(), time.Since(start), j.Reason)
+	}
+}
+
 func TestAServiceThatDoesNotStartIsNotATestFailure(t *testing.T) {
 	t.Parallel()
 	for _, fail := range []string{"run -d", "network create"} {

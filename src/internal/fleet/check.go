@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -328,6 +330,47 @@ steps:
     commands:
       - make test
 `, image)
+	}
+	switch c.Platform {
+	case "buildkite":
+		out := "steps:\n  - label: test\n    command: make test\n    timeout_in_minutes: " + strconv.Itoa(int(limit.Minutes())) + "\n    agents:\n"
+		for _, l := range p.Labels {
+			key, value, _ := strings.Cut(l, "=")
+			out += fmt.Sprintf("      %s: %q\n", key, cmp.Or(value, "true"))
+		}
+		return out
+	case "azure":
+		_, pool := c.parts()
+		demands := ""
+		for i, l := range p.Labels {
+			if i == 0 {
+				demands = "  demands:\n"
+			}
+			demands += "    - " + strings.Replace(l, "=", " -equals ", 1) + "\n"
+		}
+		return fmt.Sprintf(`pool:
+  name: %s
+%sjobs:
+  - job: test
+    timeoutInMinutes: %d
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - script: make test
+`, pool, demands, int(limit.Minutes()))
+	case "circleci":
+		return fmt.Sprintf(`version: 2.1
+jobs:
+  test:
+    machine: true
+    resource_class: %s
+    steps:
+      - checkout
+      - run: make test
+workflows:
+  test:
+    jobs: [test]
+`, c.Org)
 	}
 	checkout := "actions/checkout@v7"
 	if c.Platform != "github" {

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,8 +20,9 @@ import (
 type ParseInput struct {
 	Job   string
 	Kind  string
-	Dir   string // package dir, to make file paths project-relative
-	Log   string // combined stdout+stderr, already secret-masked
+	Dir   string   // package dir, to make file paths project-relative
+	Roots []string // where the project was while the job ran, besides a container's /work
+	Log   string   // combined stdout+stderr, already secret-masked
 	JUnit []string
 	SARIF []string
 }
@@ -31,13 +34,18 @@ type Parsed struct {
 	Unread   []string // declared reports that could not be read as what they are
 }
 
+// NothingRead is the message of a job that failed without a line that any parser knows.
+const NothingRead = "exited non-zero with no recognisable error lines"
+
 // Parse dispatches on parser name. A failing job always yields at least one
 // failure, even when no parser recognised anything, so nothing fails silently.
 func Parse(parser string, in ParseInput, failed bool) Parsed {
 	var p Parsed
 	switch parser {
 	case "go-test":
-		p = parseGoTest(in)
+		p = parseGoTest(in, failed)
+	case "cargo-test":
+		p = parseCargoTest(in, failed)
 	case "junit":
 		p = Parsed{}
 	case "sarif":
@@ -63,27 +71,88 @@ func Parse(parser string, in ParseInput, failed bool) Parsed {
 		}
 		p.Failures = append(p.Failures, fs...)
 	}
+	if failed && len(p.Failures) == 0 && parser == "junit" {
+		p.Failures = parseGeneric(in) // the tests were never run, as the code does not compile
+	}
 	if failed && len(p.Failures) == 0 {
-		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: "exited non-zero with no recognisable error lines", Log: tail(in.Log, 8)}}
+		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: NothingRead, Log: tail(in.Log, 8)}}
 	}
 	return p
 }
 
 var genericRe = regexp.MustCompile(`^(?:\s*)([A-Za-z0-9_./\\@+-]+\.[A-Za-z0-9]+):(\d+)(?::(\d+))?:?\s*(?:(error|warning|note)[:\s]+)?(.+)$`)
-var bracketRule = regexp.MustCompile(`\s\(([A-Za-z0-9_./-]+)\)$|\s\[([A-Za-z0-9_./-]+)\]$`)
+var zigFrame = regexp.MustCompile(`^0x[0-9a-f]+ in `)
+var bracketRule = regexp.MustCompile(`\s\(([A-Za-z0-9_./-]+)\)$|\s\[([A-Za-z0-9_./-]+)\]$|\s\[(?:Error|Warning)/([\w@./-]+\([\w@./-]+\))\]$`)
 
 // parseGeneric reads "file:line[:col]: message" lines, which go vet, gofmt (via
-// init's wrapper), eslint --format unix, ruff concise, phpstan raw, shellcheck gcc,
-// tsc --pretty false (after normalising), rubocop emacs and most compilers emit.
+// init's wrapper), ruff concise, phpstan raw, shellcheck gcc, rubocop emacs and most
+// compilers emit, and the formats in compilers.go.
 func parseGeneric(in ParseInput) []Failure {
-	var out []Failure
+	var out, warnings []Failure
+	seen := map[string]bool{}
+	add := func(f Failure, warning bool) {
+		// MSBuild and Maven repeat every error in their summary.
+		key := strings.Join([]string{f.File, strconv.Itoa(f.Line), f.Rule, f.Message}, "\x00")
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		if warning {
+			warnings = append(warnings, f)
+		} else {
+			out = append(out, f)
+		}
+	}
 	lines := strings.Split(in.Log, "\n")
-	tscRe := regexp.MustCompile(`^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.+)$`)
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], "\r")
+	}
+	xo, sql, api := "", "", ""
 	for i, l := range lines {
-		l = strings.TrimRight(l, "\r")
-		if m := tscRe.FindStringSubmatch(l); m != nil {
-			n, _ := strconv.Atoi(m[2])
-			out = append(out, Failure{Job: in.Job, Check: in.Kind, File: rel(in.Dir, m[1]), Line: n, Rule: m[5], Message: m[6]})
+		if len(out) >= 200 {
+			break
+		}
+		if f, warning, ok := compilerLine(in, l); ok {
+			add(f, warning)
+			continue
+		}
+		if f, ok := testBlock(in, lines, i); ok {
+			add(f, false)
+			continue
+		}
+		if f, ok := hclBlock(in, lines, i); ok {
+			add(f, false)
+			continue
+		}
+		if m := apiFile.FindStringSubmatch(l); m != nil {
+			api = m[1]
+			continue
+		}
+		if m := apiLine.FindStringSubmatch(l); m != nil && api != "" {
+			n, _ := strconv.Atoi(m[1])
+			add(Failure{Job: in.Job, Check: in.Kind, File: in.rel(api), Line: n, Rule: m[3], Message: m[4]}, m[2] == "warning")
+			continue
+		}
+		if m := sqlFile.FindStringSubmatch(l); m != nil {
+			sql = m[1]
+			continue
+		}
+		if m := sqlLine.FindStringSubmatch(l); m != nil && sql != "" {
+			n, _ := strconv.Atoi(m[1])
+			add(Failure{Job: in.Job, Check: in.Kind, File: in.rel(sql), Line: n, Rule: m[2], Message: m[3]}, false)
+			continue
+		}
+		if f, warning, ok := rustBlock(in, lines, i); ok {
+			add(f, warning)
+			continue
+		}
+		if m := xoFile.FindStringSubmatch(l); m != nil {
+			xo = m[1]
+			continue
+		}
+		if m := xoLine.FindStringSubmatch(l); m != nil && xo != "" {
+			n, _ := strconv.Atoi(m[1])
+			add(Failure{Job: in.Job, Check: in.Kind, File: in.rel(xo), Line: n, Rule: m[3], Message: m[2]}, false)
 			continue
 		}
 		m := genericRe.FindStringSubmatch(l)
@@ -91,19 +160,25 @@ func parseGeneric(in ParseInput) []Failure {
 			continue
 		}
 		n, _ := strconv.Atoi(m[2])
-		msg := strings.TrimSpace(m[5])
-		f := Failure{Job: in.Job, Check: in.Kind, File: rel(in.Dir, m[1]), Line: n, Message: msg}
+		msg := strings.TrimPrefix(strings.TrimSpace(m[5]), "- ")
+		if msg == ":" || msg == "(test)" || zigFrame.MatchString(msg) { // a line of Sorbet's explanation, or of the stack of ExUnit or Zig
+			continue
+		}
+		f := Failure{Job: in.Job, Check: in.Kind, File: in.rel(m[1]), Line: n, Message: msg}
 		if r := bracketRule.FindStringSubmatch(msg); r != nil {
-			f.Rule = r[1] + r[2]
+			f.Rule = r[1] + r[2] + r[3]
 			f.Message = strings.TrimSpace(msg[:len(msg)-len(r[0])])
+		}
+		if r := rubocopMsg.FindStringSubmatch(msg); r != nil {
+			f.Rule, f.Message = r[1], r[2]
 		}
 		if i+1 < len(lines) && strings.HasPrefix(lines[i+1], "\t") {
 			f.Log = []string{strings.TrimSpace(lines[i+1])}
 		}
-		out = append(out, f)
-		if len(out) >= 200 {
-			break
-		}
+		add(f, false)
+	}
+	if len(out) == 0 {
+		return warnings[:min(len(warnings), 200)] // some checks fail on these alone
 	}
 	return out
 }
@@ -118,9 +193,11 @@ type goEvent struct {
 var goFileLine = regexp.MustCompile(`^\s+([A-Za-z0-9_./-]+\.go):(\d+): (.+)$`)
 
 // parseGoTest reads `go test -json`. Build failures arrive as plain text (not
-// JSON) on the same stream, so non-JSON lines go through the generic parser.
-func parseGoTest(in ParseInput) Parsed {
+// JSON) on the same stream, so non-JSON lines go through the generic parser. Of a job that
+// failed it also names the tests that never ended: one that hangs, or that ended the program.
+func parseGoTest(in ParseInput, failed bool) Parsed {
 	var p Parsed
+	running := map[string]bool{}
 	outputs := map[string][]string{}
 	var plain []string
 	sc := bufio.NewScanner(strings.NewReader(in.Log))
@@ -133,6 +210,12 @@ func parseGoTest(in ParseInput) Parsed {
 			continue
 		}
 		key := ev.Package + "." + ev.Test
+		switch test := ev.Package + "/" + ev.Test; ev.Action {
+		case "run", "cont":
+			running[test] = true
+		case "pause", "pass", "fail", "skip":
+			delete(running, test)
+		}
 		switch ev.Action {
 		case "output":
 			if ev.Test != "" {
@@ -162,8 +245,17 @@ func parseGoTest(in ParseInput) Parsed {
 			}
 		}
 	}
+	if left := slices.Sorted(maps.Keys(running)); failed && len(left) > 0 {
+		// Only the subtest, not the tests around it.
+		left = slices.DeleteFunc(left, func(t string) bool {
+			return slices.ContainsFunc(left, func(o string) bool { return strings.HasPrefix(o, t+"/") })
+		})
+		for _, t := range left[:min(len(left), 10)] {
+			p.Failures = append(p.Failures, Failure{Job: in.Job, Check: "test", Test: t, Message: "was still running when the job ended", Next: "probaci run --only-failed"})
+		}
+	}
 	if len(plain) > 0 {
-		p.Failures = append(p.Failures, parseGeneric(ParseInput{Job: in.Job, Kind: "build", Dir: in.Dir, Log: strings.Join(plain, "\n")})...)
+		p.Failures = append(p.Failures, parseGeneric(ParseInput{Job: in.Job, Kind: "build", Dir: in.Dir, Roots: in.Roots, Log: strings.Join(plain, "\n")})...)
 	}
 	return p
 }
@@ -197,6 +289,7 @@ func pkgFile(dir, pkg, file string) string {
 }
 
 type junitSuites struct {
+	Cases  []junitCase  `xml:"testcase"` // those of node --test outside a describe
 	Suites []junitSuite `xml:"testsuite"`
 }
 type junitSuite struct {
@@ -224,28 +317,57 @@ type junitCase struct {
 
 var junitLoc = regexp.MustCompile(`([A-Za-z0-9_./-]+\.[a-z]+):(\d+)`)
 
-func parseJUnitFile(in ParseInput, path string) (Parsed, bool) {
+// junitPlace finds the file and line of a failure in its text, first in the test's own file.
+func junitPlace(file, body string) []string {
+	if m := hclPlace.FindStringSubmatch(strings.Join(hclLines.FindStringSubmatch(body), "")); m != nil {
+		return m
+	}
+	all := junitLoc.FindAllStringSubmatch(body, -1)
+	for _, m := range all {
+		if file != "" && path.Base(m[1]) == path.Base(filepath.ToSlash(file)) {
+			return m
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return all[0]
+}
+
+// parseJUnitFile reads a JUnit report, or the TRX one of .NET.
+func parseJUnitFile(in ParseInput, name string) (Parsed, bool) {
 	var p Parsed
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(name)
 	if err != nil {
 		return p, false
 	}
+	if trx, ok := parseTRX(in, b); ok {
+		return trx, true
+	}
+	// Deno colours what it writes there, and XML allows no such character.
+	b = []byte(StripANSI(string(b)))
 	var root junitSuites
-	if xml.Unmarshal(b, &root) != nil || len(root.Suites) == 0 {
+	if xml.Unmarshal(b, &root) != nil || len(root.Suites)+len(root.Cases) == 0 {
 		var single junitSuite
 		if xml.Unmarshal(b, &single) != nil {
 			return p, false
 		}
-		root.Suites = []junitSuite{single}
+		root = junitSuites{Suites: []junitSuite{single}}
+	}
+	if len(root.Cases) > 0 {
+		root.Suites = append([]junitSuite{{Cases: root.Cases}}, root.Suites...)
 	}
 	var walk func(s junitSuite)
 	walk = func(s junitSuite) {
+		if file, _, ok := strings.Cut(s.Name, ".sol:"); ok && s.File == "" {
+			s.File = file + ".sol" // forge names it there
+		}
 		for _, c := range s.Cases {
-			name := c.Name
+			test := c.Name
 			if c.Classname != "" {
-				name = c.Classname + "::" + c.Name
+				test = c.Classname + "::" + c.Name
 			}
-			tc := TestCase{Name: name, Status: "pass", File: firstNonEmpty(c.File, s.File)}
+			tc := TestCase{Name: test, Status: "pass", File: firstNonEmpty(c.File, s.File)}
 			msg, body := "", ""
 			switch {
 			case c.Failure != nil:
@@ -257,10 +379,14 @@ func parseJUnitFile(in ParseInput, path string) (Parsed, bool) {
 			}
 			p.Tests = append(p.Tests, tc)
 			if tc.Status == "fail" {
-				f := Failure{Job: in.Job, Check: "test", Test: name, File: rel(in.Dir, tc.File), Line: c.Line, Message: firstLine(firstNonEmpty(msg, body, "failed")), Next: "probaci run --only-failed"}
-				if f.Line == 0 {
-					if m := junitLoc.FindStringSubmatch(body); m != nil {
-						f.File = rel(in.Dir, m[1])
+				f := Failure{Job: in.Job, Check: "test", Test: test, File: in.rel(tc.File), Line: c.Line, Message: firstLine(firstNonEmpty(msg, body, "failed")), Next: "probaci run --only-failed"}
+				file := tc.File
+				if file == "" && strings.Contains(c.Classname, "/") {
+					file = c.Classname // Deno names the file there
+				}
+				if f.Line == 0 || f.File == "" && file != "" {
+					if m := junitPlace(file, body); m != nil {
+						f.File = in.rel(m[1])
 						f.Line, _ = strconv.Atoi(m[2])
 					}
 				}
@@ -323,7 +449,7 @@ func parseSARIFFile(in ParseInput, path string) ([]Failure, bool) {
 			f := Failure{Job: in.Job, Check: in.Kind, Rule: res.RuleID, Message: firstLine(res.Message.Text)}
 			if len(res.Locations) > 0 {
 				l := res.Locations[0].PhysicalLocation
-				f.File = rel(in.Dir, strings.TrimPrefix(l.ArtifactLocation.URI, "file://"))
+				f.File = in.rel(strings.TrimPrefix(l.ArtifactLocation.URI, "file://"))
 				f.Line = l.Region.StartLine
 			}
 			out = append(out, f)
@@ -381,6 +507,26 @@ func under(base, name string) []string {
 		return nil
 	})
 	return out
+}
+
+var windowsPath = regexp.MustCompile(`^[A-Za-z]:\\`)
+
+// rel makes a path that a tool printed relative to the project.
+func (in ParseInput) rel(file string) string {
+	if windowsPath.MatchString(file) {
+		file = strings.ReplaceAll(file, `\`, "/")
+	}
+	if strings.HasPrefix(file, "//") { // of file:///work/a.js
+		file = "/" + strings.TrimLeft(file, "/")
+	}
+	for _, root := range in.Roots {
+		root = strings.TrimRight(filepath.ToSlash(root), "/") + "/"
+		if len(file) > len(root) && len(root) > 1 && strings.EqualFold(file[:len(root)], root) {
+			file = file[len(root):]
+			break
+		}
+	}
+	return rel(in.Dir, file)
 }
 
 func rel(dir, file string) string {

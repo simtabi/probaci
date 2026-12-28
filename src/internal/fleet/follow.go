@@ -207,8 +207,10 @@ var (
 	resultRe = regexp.MustCompile(`(?m)Job .+ completed with result: (\w+)`)
 
 	// GitLab's runner prints these; what the job itself prints goes to GitLab only.
-	gitLabJobRe    = regexp.MustCompile(`(?m)^Checking for jobs\.\.\. *received .*?\bjob_name=(.+?) job_url=`)
-	giteaJobRe     = regexp.MustCompile(`(?m) msg="task started" .*?\bjob=("(?:[^"\\]|\\.)*"|\S+) job_id=`)
+	gitLabJobRe = regexp.MustCompile(`(?m)^Checking for jobs\.\.\. *received .*?\bjob_name=(.+?) job_url=`)
+	giteaJobRe  = regexp.MustCompile(`(?m) msg="task started" .*?\bjob=("(?:[^"\\]|\\.)*"|\S+) job_id=`)
+	// Buildkite's agent says only where the job is, not how it ended.
+	buildkiteJobRe = regexp.MustCompile(`(?m)Starting job at https://\S+?/([^/\s]+/[^/\s]+)/builds/(\d+)`)
 	gitLabResultRe = regexp.MustCompile(`(?m)^(?:WARNING: |ERROR: )?Job (succeeded|failed)\b`)
 )
 
@@ -264,6 +266,9 @@ func JobIn(log string) (job, result string) {
 		if job = m[1]; job[0] == '"' {
 			job, _ = strconv.Unquote(job)
 		}
+	}
+	if m := buildkiteJobRe.FindStringSubmatch(log); job == "" && m != nil {
+		job = m[1] + " #" + m[2]
 	}
 	if job == "" {
 		return woodpeckerJob(log)

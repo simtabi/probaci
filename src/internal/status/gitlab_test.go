@@ -2,7 +2,9 @@ package status_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,5 +114,48 @@ func TestTheGitLabTokenGoesToTheProjectsOwnServerOnly(t *testing.T) {
 	t.Setenv("GITLAB_TOKEN", "")
 	if _, _, err := status.NewGitLab("git@gitlab.com:a/b.git", ""); err == nil || !strings.Contains(err.Error(), "GITLAB_TOKEN") {
 		t.Errorf("without a token: %v", err)
+	}
+}
+
+// The answers are those of GitLab 19.7.
+func TestAStatusOnGitLab(t *testing.T) {
+	testutil.RequireListen(t)
+	token, sha := randomHex(t), strings.Repeat("ab", 20)
+	answer, body, got := http.StatusCreated, "{}", ""
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = r.Method + " " + r.URL.EscapedPath() + " " + r.Header.Get("Authorization") + " " + string(b)
+		w.WriteHeader(answer)
+		fmt.Fprint(w, body)
+	}))
+	defer api.Close()
+	server := status.GitLab{BaseURL: api.URL + "/api/v4", Token: token}
+	p := status.Payload{State: "success", Description: "pre-push pass", Context: "probaci/pre-push"}
+	if code, err := server.Send(context.Background(), "group/sub/app", sha, p); code != http.StatusCreated || err != nil {
+		t.Errorf("%d, %v", code, err)
+	}
+	if want := "POST /api/v4/projects/group%2Fsub%2Fapp/statuses/" + sha + " Bearer " + token + ` {"state":"success","description":"pre-push pass","context":"probaci/pre-push"}`; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+	for _, c := range []struct {
+		code      int
+		body      string
+		notPushed bool
+	}{
+		{http.StatusNotFound, `{"message":"404 Commit Not Found"}`, true},
+		{http.StatusNotFound, `{"message":"404 References for commit Not Found"}`, true},
+		{http.StatusNotFound, `{"message":"404 Project Not Found"}`, false},
+		{http.StatusForbidden, `{"error":"insufficient_scope"}`, false},
+		{http.StatusConflict, `{"message":"409 Conflict"}`, false},
+	} {
+		answer, body = c.code, c.body
+		_, err := server.Send(context.Background(), "a/b", sha, p)
+		if err == nil || errors.Is(err, status.ErrNotPushed) != c.notPushed || !c.notPushed && !strings.Contains(err.Error(), fmt.Sprint(c.code)) {
+			t.Errorf("%d %s: %v", c.code, c.body, err)
+		}
+	}
+	got = ""
+	if _, err := server.Send(context.Background(), "a/b", "main", p); err == nil || got != "" {
+		t.Errorf("a branch was taken for a commit: %v, %s", err, got)
 	}
 }

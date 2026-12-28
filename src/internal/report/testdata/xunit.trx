@@ -1,0 +1,113 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="e3ef84eb-d4f0-4d80-ae2b-c77a8036b49a" name="@probaci-base 2026-12-28 12:05:57" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-28T12:05:57.4185528+00:00" queuing="2026-12-28T12:05:57.4185529+00:00" start="2026-12-28T12:05:56.9998122+00:00" finish="2026-12-28T12:05:57.4261040+00:00" />
+  <TestSettings name="default" id="9f5c8c5a-81cc-45a9-afb8-0abc566cd90c">
+    <Deployment runDeploymentRoot="_probaci-base_2026-12-28_12_05_57" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="a41dbd74-b83c-4e4f-8eb6-ef7280b24af0" testId="2514d121-507c-b5ab-a345-6b8d6a27619b" testName="App.Tests.MathTests.Fails" computerName="probaci-base" duration="00:00:00.0002967" startTime="2026-12-28T12:05:57.3597791+00:00" endTime="2026-12-28T12:05:57.3597792+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a41dbd74-b83c-4e4f-8eb6-ef7280b24af0">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3</Message>
+          <StackTrace>   at App.Tests.MathTests.Fails() in /work/MathTests.cs:line 6
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="48fba172-74a6-49e8-b28a-98897347e80f" testId="ab2e865a-efb7-3d72-d49a-660ac2c4c7bf" testName="App.Tests.MathTests.Adds" computerName="probaci-base" duration="00:00:00.0000683" startTime="2026-12-28T12:05:57.3593577+00:00" endTime="2026-12-28T12:05:57.3593578+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="48fba172-74a6-49e8-b28a-98897347e80f" />
+    <UnitTestResult executionId="37a84007-eec4-42a9-8a02-d199133b2539" testId="bfd2f2de-d164-cca6-5a71-98682f031acc" testName="App.Tests.MathTests.IsOne(n: 1)" computerName="probaci-base" duration="00:00:00.0040771" startTime="2026-12-28T12:05:57.3492807+00:00" endTime="2026-12-28T12:05:57.3492910+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="37a84007-eec4-42a9-8a02-d199133b2539" />
+    <UnitTestResult executionId="83851556-c85d-4def-96bc-ba8683efb591" testId="853ea615-4fd9-3c68-4248-32f8aaf7da5b" testName="App.Tests.MathTests.Later" computerName="probaci-base" duration="00:00:00.0010000" startTime="2026-12-28T12:05:57.3613284+00:00" endTime="2026-12-28T12:05:57.3613285+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="83851556-c85d-4def-96bc-ba8683efb591">
+      <Output>
+        <ErrorInfo>
+          <Message>later</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="d1209fe1-f312-4c25-8a89-2043a45e5a1f" testId="09e18e57-6f4b-b669-0e18-a785b006551d" testName="App.Tests.MathTests.IsOne(n: 2)" computerName="probaci-base" duration="00:00:00.0012824" startTime="2026-12-28T12:05:57.3589851+00:00" endTime="2026-12-28T12:05:57.3589852+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d1209fe1-f312-4c25-8a89-2043a45e5a1f">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 1
+Actual:   2</Message>
+          <StackTrace>   at App.Tests.MathTests.IsOne(Int32 n) in /work/MathTests.cs:line 8
+   at InvokeStub_MathTests.IsOne(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="App.Tests.MathTests.Later" storage="/work/bin/debug/net10.0/app.tests.dll" id="853ea615-4fd9-3c68-4248-32f8aaf7da5b">
+      <Execution id="83851556-c85d-4def-96bc-ba8683efb591" />
+      <TestMethod codeBase="/work/bin/Debug/net10.0/App.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Tests.MathTests" name="Later" />
+    </UnitTest>
+    <UnitTest name="App.Tests.MathTests.Adds" storage="/work/bin/debug/net10.0/app.tests.dll" id="ab2e865a-efb7-3d72-d49a-660ac2c4c7bf">
+      <Execution id="48fba172-74a6-49e8-b28a-98897347e80f" />
+      <TestMethod codeBase="/work/bin/Debug/net10.0/App.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Tests.MathTests" name="Adds" />
+    </UnitTest>
+    <UnitTest name="App.Tests.MathTests.Fails" storage="/work/bin/debug/net10.0/app.tests.dll" id="2514d121-507c-b5ab-a345-6b8d6a27619b">
+      <Execution id="a41dbd74-b83c-4e4f-8eb6-ef7280b24af0" />
+      <TestMethod codeBase="/work/bin/Debug/net10.0/App.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Tests.MathTests" name="Fails" />
+    </UnitTest>
+    <UnitTest name="App.Tests.MathTests.IsOne(n: 2)" storage="/work/bin/debug/net10.0/app.tests.dll" id="09e18e57-6f4b-b669-0e18-a785b006551d">
+      <Execution id="d1209fe1-f312-4c25-8a89-2043a45e5a1f" />
+      <TestMethod codeBase="/work/bin/Debug/net10.0/App.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Tests.MathTests" name="IsOne" />
+    </UnitTest>
+    <UnitTest name="App.Tests.MathTests.IsOne(n: 1)" storage="/work/bin/debug/net10.0/app.tests.dll" id="bfd2f2de-d164-cca6-5a71-98682f031acc">
+      <Execution id="37a84007-eec4-42a9-8a02-d199133b2539" />
+      <TestMethod codeBase="/work/bin/Debug/net10.0/App.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Tests.MathTests" name="IsOne" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="2514d121-507c-b5ab-a345-6b8d6a27619b" executionId="a41dbd74-b83c-4e4f-8eb6-ef7280b24af0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ab2e865a-efb7-3d72-d49a-660ac2c4c7bf" executionId="48fba172-74a6-49e8-b28a-98897347e80f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bfd2f2de-d164-cca6-5a71-98682f031acc" executionId="37a84007-eec4-42a9-8a02-d199133b2539" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="853ea615-4fd9-3c68-4248-32f8aaf7da5b" executionId="83851556-c85d-4def-96bc-ba8683efb591" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="09e18e57-6f4b-b669-0e18-a785b006551d" executionId="d1209fe1-f312-4c25-8a89-2043a45e5a1f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="5" executed="4" passed="2" failed="2" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.14)
+[xUnit.net 00:00:00.04]   Discovering: App.Tests
+[xUnit.net 00:00:00.07]   Discovered:  App.Tests
+[xUnit.net 00:00:00.08]   Starting:    App.Tests
+[xUnit.net 00:00:00.11]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.11]       Expected: 1
+[xUnit.net 00:00:00.11]       Actual:   2
+[xUnit.net 00:00:00.11]       Stack Trace:
+[xUnit.net 00:00:00.12]         /work/MathTests.cs(8,0): at App.Tests.MathTests.IsOne(Int32 n)
+[xUnit.net 00:00:00.12]            at InvokeStub_MathTests.IsOne(Object, Span`1)
+[xUnit.net 00:00:00.12]            at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[xUnit.net 00:00:00.12]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.12]       Expected: 4
+[xUnit.net 00:00:00.12]       Actual:   3
+[xUnit.net 00:00:00.12]       Stack Trace:
+[xUnit.net 00:00:00.12]         /work/MathTests.cs(6,0): at App.Tests.MathTests.Fails()
+[xUnit.net 00:00:00.12]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.12]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.12]       later
+[xUnit.net 00:00:00.12]   Finished:    App.Tests
+Test 'App.Tests.MathTests.Later' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="probaci-base" outcome="Error" timestamp="2026-12-28T12:05:57.3573201+00:00">
+        <Text>[xUnit.net 00:00:00.11]     App.Tests.MathTests.IsOne(n: 2) [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="probaci-base" outcome="Error" timestamp="2026-12-28T12:05:57.3595526+00:00">
+        <Text>[xUnit.net 00:00:00.12]     App.Tests.MathTests.Fails [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="probaci-base" outcome="Warning" timestamp="2026-12-28T12:05:57.3604592+00:00">
+        <Text>[xUnit.net 00:00:00.12]     App.Tests.MathTests.Later [SKIP]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

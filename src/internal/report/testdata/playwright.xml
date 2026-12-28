@@ -1,0 +1,41 @@
+<testsuites id="" name="" tests="3" failures="1" skipped="1" errors="0" time="0.336477">
+<testsuite name="tests/a.spec.ts" timestamp="2026-12-28T12:05:57.559Z" hostname="" tests="3" failures="1" skipped="1" time="0.005" errors="0">
+<testcase name="adds" classname="tests/a.spec.ts" time="0.003">
+</testcase>
+<testcase name="group › fails" classname="tests/a.spec.ts" time="0.002">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../work/test-results/tests-a-group-fails/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(received).toBe(expected) // Object.is equality" type="expect.toBe">
+<![CDATA[  tests/a.spec.ts:4:3 › group › fails ──────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 4
+    Received: 3
+
+      3 | test.describe("group", () => {
+      4 |   test("fails", () => {
+    > 5 |     expect(1 + 2).toBe(4);
+        |                   ^
+      6 |   });
+      7 |   test.skip("later", () => {});
+      8 | });
+        at /work/tests/a.spec.ts:5:19
+
+    Error Context: test-results/tests-a-group-fails/error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="group › later" classname="tests/a.spec.ts">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

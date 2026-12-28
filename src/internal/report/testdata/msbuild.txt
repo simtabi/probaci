@@ -1,0 +1,13 @@
+/work/Bad.cs(4,26): error CS0029: Cannot implicitly convert type 'int' to 'string' [/work/App.Tests.csproj]
+/work/Bad.cs(4,36): error CS0103: The name 'missing' does not exist in the current context [/work/App.Tests.csproj]
+/work/Bad.cs(5,20): warning CS0219: The variable 'unused' is assigned but its value is never used [/work/App.Tests.csproj]
+
+Build FAILED.
+
+/work/Bad.cs(5,20): warning CS0219: The variable 'unused' is assigned but its value is never used [/work/App.Tests.csproj]
+/work/Bad.cs(4,26): error CS0029: Cannot implicitly convert type 'int' to 'string' [/work/App.Tests.csproj]
+/work/Bad.cs(4,36): error CS0103: The name 'missing' does not exist in the current context [/work/App.Tests.csproj]
+    1 Warning(s)
+    2 Error(s)
+
+Time Elapsed 00:00:01.23

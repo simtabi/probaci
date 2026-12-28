@@ -217,6 +217,17 @@ var known = map[string]string{
 	"subosito/flutter-action":                "flutter",
 	"erlef/setup-beam":                       "elixir",
 	"dart-lang/setup-dart":                   "dart",
+	"denoland/setup-deno":                    "deno",
+	"opentofu/setup-opentofu":                "opentofu",
+	"bufbuild/buf-setup-action":              "buf",
+	"haskell-actions/setup":                  "haskell",
+	"julia-actions/setup-julia":              "julia",
+	"r-lib/actions/setup-r":                  "r",
+	"shogo82148/actions-setup-perl":          "perl",
+	"crystal-lang/install-crystal":           "crystal",
+	"DeLaGuardo/setup-clojure":               "clojure",
+	"sbt/setup-sbt":                          "scala",
+	"gradle/actions/setup-gradle":            "temurin",
 }
 
 // versioned names the input of a setup action that says which version to install, and

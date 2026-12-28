@@ -1,0 +1,7 @@
+Package: shop
+Title: A Shop
+Version: 0.1.0
+Authors@R: person("Test", "Person", email = "t@example.com", role = c("aut", "cre"))
+Description: Adds numbers for a shop.
+License: GPL-3
+Encoding: UTF-8

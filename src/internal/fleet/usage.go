@@ -110,6 +110,14 @@ func (s *Supervisor) did(c Connection, m machine, log string) {
 			}
 		}
 	}
+	if m.rent != "" {
+		d.Processor = ""
+		if setup, err := Load(); err == nil {
+			if p, ok := setup.Pool(m.pool); ok && p.Server != nil {
+				d.Processor = p.Server.processor()
+			}
+		}
+	}
 	dir, err := Dir()
 	if err == nil {
 		err = keep(filepath.Join(dir, "jobs.jsonl"), d)

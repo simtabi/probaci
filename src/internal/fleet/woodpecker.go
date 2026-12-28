@@ -328,13 +328,23 @@ func (w Woodpecker) Limit(context.Context) (int, error) { return 0, nil }
 // ownLabels are those that an agent, or the server, sets by itself.
 var ownLabels = []string{"backend", "hostname", "org-id", "platform", "repo"}
 
-// offers is what a job can ask of a pool's runners: its labels, and in Woodpecker also the
-// system and how the steps run, which the agent says of itself.
+// offers is what a job can ask of a pool's runners: its labels, and in Woodpecker and Azure
+// also what the agent says of itself.
 func (c Connection) offers(p Pool) []string {
-	if c.Platform != "woodpecker" {
+	if c.Platform != "woodpecker" && c.Platform != "azure" {
 		return p.Labels
 	}
 	image, _, _ := FindImage(p.Base()) // CheckBase says what is wrong with it before a clone starts
+	if c.Platform == "azure" {
+		out := []string{"Agent.OS=" + map[string]string{"linux": "Linux", "macos": "Darwin", "windows": "Windows_NT"}[image.Runs()], "Agent.OSArchitecture=" + strings.ToUpper(image.Processor)}
+		for _, l := range p.Labels {
+			if name, _, pair := strings.Cut(l, "="); pair {
+				out = append(out, name) // a job may demand only that there is one
+			}
+			out = append(out, l)
+		}
+		return out
+	}
 	system, backend := image.Runs(), "docker"
 	if system == "macos" {
 		system, backend = "darwin", "local"

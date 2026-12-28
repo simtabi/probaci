@@ -222,7 +222,7 @@ func TestServicesAreAskedWhetherTheyAreReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, probe := range []string{"pg_isready -h 127.0.0.1", "check_port_connectivity", "http://127.0.0.1:9200/"} {
+	for _, probe := range []string{"pg_isready -h 127.0.0.1", "nc -z 127.0.0.1 5672", "http://127.0.0.1:9200/"} {
 		if len(f.with("exec ", probe)) == 0 {
 			t.Errorf("no probe %q in %q", probe, f.with("exec "))
 		}
@@ -234,7 +234,7 @@ func TestServicesAreAskedWhetherTheyAreReady(t *testing.T) {
 
 func TestEveryBuiltInServiceHasAProbe(t *testing.T) {
 	for name := range config.ServiceImages {
-		if len(readiness[name]) == 0 {
+		if len(config.ServiceImages[name].Ready) == 0 {
 			t.Errorf("%s has none", name)
 		}
 	}

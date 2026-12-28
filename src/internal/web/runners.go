@@ -28,7 +28,7 @@ const eventsShown = 15
 type poolRow struct {
 	fleet.Pool
 	Place   string
-	Site    string // GitHub, GitLab, Gitea, Forgejo or Woodpecker
+	Site    string // what people call the platform
 	Here    int
 	Waiting int
 	State   string

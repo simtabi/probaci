@@ -27,13 +27,24 @@ builds:
     flags: [-trimpath]
     ldflags:
       - -s -w -X github.com/simtabi/probaci/src/internal/version.Version={{ .Version }}
-    goos: [darwin, linux, windows]
-    goarch: [amd64, arm64, "386", arm]
+    goos: [darwin, linux, windows, freebsd]
+    goarch: [amd64, arm64, "386", arm, riscv64, ppc64le, s390x]
     goarm: ["6", "7"]
     ignore:
       - {goos: darwin, goarch: "386"}
       - {goos: darwin, goarch: arm}
       - {goos: windows, goarch: arm}
+      - {goos: freebsd, goarch: "386"}
+      - {goos: freebsd, goarch: arm}
+      - {goos: darwin, goarch: riscv64}
+      - {goos: darwin, goarch: ppc64le}
+      - {goos: darwin, goarch: s390x}
+      - {goos: windows, goarch: riscv64}
+      - {goos: windows, goarch: ppc64le}
+      - {goos: windows, goarch: s390x}
+      - {goos: freebsd, goarch: riscv64}
+      - {goos: freebsd, goarch: ppc64le}
+      - {goos: freebsd, goarch: s390x}
 
 universal_binaries:
   - id: probaci-macos

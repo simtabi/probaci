@@ -134,6 +134,14 @@ var catalog = []Item{
 			"windows-x64": {"https://github.com/woodpecker-ci/woodpecker/releases/download/v3.21.0/woodpecker-agent_windows_amd64.zip", "e44e25812ce0ba6559bcb7ddd70ccced30b7d5f95d388ede0c2c037da12b7885"},
 		},
 	},
+	{ // CircleCI says nowhere under which licence; whoever connects it has its terms.
+		ID: "circleci", Name: "CircleCI", Kind: "runner", Version: "3.1.16", Licence: "CircleCI's terms", Take: ".", Says: "./circleci-runner -v",
+		Files: map[string]Download{
+			"linux-arm64": {"https://circleci-binary-releases.s3.amazonaws.com/circleci-runner/3.1.16/circleci-runner_linux_arm64.tar.gz", "5f1c9becc3bde4c5fe5682f39f6325f566abee301f503de0d1cdd079b1f4142d"},
+			"linux-x64":   {"https://circleci-binary-releases.s3.amazonaws.com/circleci-runner/3.1.16/circleci-runner_linux_amd64.tar.gz", "6122af05aea0633f152f1896090f847ac435170357c6a197beb9c8e433bea368"},
+			"macos-arm64": {"https://circleci-binary-releases.s3.amazonaws.com/circleci-runner/3.1.16/circleci-runner_darwin_arm64.tar.gz", "c703eb7b868d97bce49397ef1fa6f19e8b1c6a6591c39893ac7d798fe589662f"},
+		},
+	},
 	{
 		ID: "actionlint", Name: "actionlint", Kind: "tool", Version: "1.7.12", Licence: "MIT", Take: "actionlint", Says: "actionlint -version",
 		Files: map[string]Download{

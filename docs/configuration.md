@@ -16,6 +16,7 @@
 | `secrets` | none | where each secret comes from |
 | `guardrails` | see below | anti-weakening rules |
 | `coverage` | none | threshold for the `coverage` builtin |
+| `hooks` | none | what happens before a run, after each job and after the run: [Hooks, events and reports](hooks.md) |
 | `ai` | offline | paid-API protection |
 | `vms` | none | VM targets |
 | `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
@@ -47,7 +48,7 @@
 | `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
 | `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
 | `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
-| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach; an empty list means none |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV, and what [the project's own tools](#registries) need | hosts installs may reach; an empty list means none |
 
 ## `jobs[]`
 
@@ -60,14 +61,15 @@
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
 | `install` | dependency install, run once per package per run with registry network. One that takes too long gives exit 6 and one that cannot reach the network exit 4, as for `run`; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
-| `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
-| `junit`, `sarif` | report globs; `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
+| `parser` | `generic`, `go-test`, `cargo-test`, `junit`, `sarif`, `eslint-unix`, `none` |
+| `junit`, `sarif` | report globs; `junit` takes .NET's `.trx` files too. `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
 | `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |
+| `tia` | the command `run --tia` uses in place of `run`; `$PROBACI_OUT/changed.txt` holds the changed files, with a NUL after each. [See below](#tia) |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
 | `secrets` | names declared under `secrets` |
-| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`). A job starts once each service with one of these names answers, or fails with exit 4 after two minutes; for a name of your own, wait in `run` |
+| `services` | names under `services` or [built in](#services). A job starts once each of its services answers, or fails with exit 4 when one does not in time |
 | `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs, and except this machine itself unless `registry_allowlist` names it; other computers on your network are not excluded) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
@@ -82,7 +84,83 @@
 |---|---|---|---|
 | `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with probaci |
 | `fs-scan` | `fs-scan`, tiers pre-push and full | trivy on the project's files: vulnerable packages and misconfiguration, without a Dockerfile | the audit jobs read the same lockfiles |
+| `osv` | `osv`, tiers pre-push and full | OSV-Scanner on every lock file it knows, against the OSV database | the audit jobs read the same lock files, and it sends the names and versions of packages to `api.osv.dev` |
+| `workflows` | `workflows`, tiers pre-push and full | zizmor looks for security mistakes in GitHub workflows, offline | it reports much in older workflows |
 | `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
+
+## <a name="registries"></a>Which registries a project can reach
+
+Every project reaches the hosts in the table above. Some tools need one more, and get it only in a project where a job's `install` or `run` names the tool:
+
+| Tool in a job | Hosts it opens |
+|---|---|
+| `buf` | buf.build |
+| `cabal` | hackage.haskell.org |
+| `cargo` | static.rust-lang.org |
+| `clojure` | repo.clojars.org |
+| `cpanm` | cpan.metacpan.org, cpanmetadb.plackperl.org, www.cpan.org |
+| `deno` | deno.land, jsr.io, npm.jsr.io |
+| `forge` | binaries.soliditylang.org, raw.githubusercontent.com, Soldeer |
+| `hererocks`, `luarocks` | www.lua.org, luarocks.github.io; luarocks.org |
+| `julia` | Julia's package servers |
+| `kubeconform` | raw.githubusercontent.com |
+| `meson` | wrapdb.mesonbuild.com |
+| `mix` | builds.hex.pm |
+| `nimble` | nim-lang.org, raw.githubusercontent.com |
+| `opam` | opam.ocaml.org |
+| `pwsh` | the PowerShell Gallery |
+| `Rscript` | p3m.dev, rspm-sync.rstudio.com, cloud.r-project.org |
+| `sbt` | repo.scala-sbt.org |
+| `tofu` | registry.opentofu.org |
+
+So a JavaScript project cannot reach CPAN, and a job that starts to use one of these tools needs no other change. A list of your own replaces all of it, tools included:
+
+```yaml
+runner:
+  registry_allowlist: [registry.npmjs.org]
+```
+
+[Guardrails](guardrails.md) stop a branch that adds a host to such a list. `probaci privacy` prints the hosts that count for a project.
+
+## <a name="services"></a>`services`
+
+Name one of these in a job and it is there; `init` does so for what a project uses. All were started and used for real on 2026-12-28. MongoDB 8 refuses to start on Linux kernels 6.19.0 to 7.0.13, and a job then [says so](troubleshooting.md). It runs on 7.0.0-56 of Ubuntu 26.04, and `mongo:7` runs on all of them:
+
+```yaml
+services:
+  mongo: {image: 'mongo:7', port: 27017, tmpfs: /data/db}
+```
+
+| For | Names |
+|---|---|
+| Databases | `postgres`, `pgvector`, `mysql`, `mariadb`, `mongo`, `cassandra`, `clickhouse`, `neo4j` |
+| Caches | `redis`, `valkey`, `memcached` |
+| Queues | `rabbitmq`, `kafka`, `nats` |
+| Search | `elasticsearch`, `opensearch`, `meilisearch`, `qdrant` |
+| Stand-ins | `mailpit` catches mail (port 1025, pages at 8025); `moto` answers like Amazon's services, S3 among them (port 5000) |
+
+One of your own is any image. `ready` is a command that succeeds inside its container once it can be used:
+
+```yaml
+services:
+  search: {image: 'typesense/typesense:29.0', port: 8108, ready: ['bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8108']}
+```
+
+## <a name="tia"></a>Only the tests a change can break
+
+`probaci run --tia` chooses the tests that files changed since the base branch can break. It is for while you work. Such a run is partial: it cannot be posted, is never compared with, and a push still needs the whole tier.
+
+| Tests of | How it chooses |
+|---|---|
+| Go | the cache of `go test` leaves out packages that nothing changed for |
+| Vitest | `vitest related` |
+| Jest | `jest --findRelatedTests` |
+| Pest 5 and newer | `pest --tia`, with a map of which test uses which file. probaci keeps the map between runs, outside the project |
+| Others | all of them run, or what the job's own `tia:` command chooses |
+
+PHP projects with Pest 5 get an image with PCOV, which Pest needs to make its map. The first run with `--tia` runs every test to make it. After that a change to one class runs the tests of that class, and a change that no test uses runs none. A comment alone counts as no change. Pest compares with a git history of its own that probaci keeps beside the map; your repository is not touched. With Pest 4 or older, or PHPUnit, every test runs.
+
+Everything runs when a lock file, a setting or a container file changed. When a whole run later fails in a test that the choice left out, probaci says so.
 
 ## `secrets`
 

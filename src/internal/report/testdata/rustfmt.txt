@@ -1,0 +1,7 @@
+Diff in /work/src/lib.rs:5:
+     let y = 3;
+     x
+ }
+-fn  x( ){}
++fn x() {}
+ 

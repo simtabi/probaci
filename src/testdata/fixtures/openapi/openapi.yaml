@@ -1,0 +1,20 @@
+openapi: 3.1.0
+info:
+  title: Shop
+  version: 1.0.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+servers:
+  - url: https://shop.example.com
+security: []
+paths:
+  /items:
+    get:
+      operationId: listItems
+      summary: List items
+      responses:
+        "200":
+          description: The items
+        "400":
+          description: A wrong request

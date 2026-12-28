@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -62,6 +64,7 @@ type Config struct {
 	VMs        map[string]VM      `yaml:"vms,omitempty" json:"vms,omitempty"`
 	Matrix     []MatrixEntry      `yaml:"matrix,omitempty" json:"matrix,omitempty"`
 	Remote     Remote             `yaml:"remote,omitempty" json:"remote"`
+	Hooks      []Hook             `yaml:"hooks,omitempty" json:"hooks,omitempty"`
 
 	aiDeclared bool
 	given      map[string]bool // the runner settings the file has
@@ -132,6 +135,7 @@ type Job struct {
 	Tiers      []string          `yaml:"tiers" json:"tiers"`
 	Dir        string            `yaml:"dir,omitempty" json:"dir,omitempty"`
 	Run        string            `yaml:"run,omitempty" json:"run,omitempty"`
+	TIA        string            `yaml:"tia,omitempty" json:"tia,omitempty"` // in place of run under --tia: only the tests a change can break
 	Builtin    string            `yaml:"builtin,omitempty" json:"builtin,omitempty"`
 	Install    string            `yaml:"install,omitempty" json:"install,omitempty"`
 	Image      string            `yaml:"image,omitempty" json:"image,omitempty"`
@@ -154,12 +158,53 @@ type Job struct {
 	Socket     bool              `yaml:"socket,omitempty" json:"socket,omitempty"` // the container runtime's socket, when runner.allow_socket_mount is on
 }
 
+// Hook does one thing at a moment of a run: a command, a message to a web address, or a
+// report to the server the code is on.
+type Hook struct {
+	Name string `yaml:"name" json:"name"`
+	At   string `yaml:"at" json:"at"`                         // before | job | after
+	When string `yaml:"when,omitempty" json:"when,omitempty"` // always | pass | fail
+
+	Run     string   `yaml:"run,omitempty" json:"run,omitempty"`
+	Dir     string   `yaml:"dir,omitempty" json:"dir,omitempty"`
+	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
+	Network string   `yaml:"network,omitempty" json:"network,omitempty"` // none | registry
+	Timeout string   `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Secrets []string `yaml:"secrets,omitempty" json:"secrets,omitempty"`
+
+	Webhook string `yaml:"webhook,omitempty" json:"webhook,omitempty"` // an address, or secret:NAME
+	Format  string `yaml:"format,omitempty" json:"format,omitempty"`   // json | slack | discord
+	Sign    string `yaml:"sign,omitempty" json:"sign,omitempty"`       // the secret that signs the message
+
+	Report string `yaml:"report,omitempty" json:"report,omitempty"` // status | comment | sange
+	APIURL string `yaml:"api_url,omitempty" json:"api_url,omitempty"`
+
+	Details bool `yaml:"details,omitempty" json:"details,omitempty"` // names files and messages of failures
+}
+
+// Sends reports whether the hook tells something to a place outside this machine's sandbox.
+func (h Hook) Sends() bool { return h.Run == "" }
+
+// SecretNames lists the secrets the hook uses.
+func (h Hook) SecretNames() []string {
+	names := slices.Clone(h.Secrets)
+	if h.Sign != "" {
+		names = append(names, h.Sign)
+	}
+	if n, ok := strings.CutPrefix(h.Webhook, "secret:"); ok {
+		names = append(names, n)
+	}
+	return names
+}
+
 // Service is a backing container started for integration tests.
 type Service struct {
 	Image string            `yaml:"image" json:"image"`
 	Env   map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Port  int               `yaml:"port,omitempty" json:"port,omitempty"`
 	Tmpfs string            `yaml:"tmpfs,omitempty" json:"tmpfs,omitempty"`
+	// Ready is a command, without a shell, that succeeds in the container once the service answers.
+	Ready []string `yaml:"ready,omitempty" json:"ready,omitempty"`
 }
 
 // Secret names where a value comes from; the value itself is never stored here.
@@ -439,6 +484,9 @@ func (c *Config) check() error {
 	if err := c.checkNeeds(); err != nil {
 		return err
 	}
+	if err := c.checkHooks(); err != nil {
+		return err
+	}
 	if err := c.checkRunner(); err != nil {
 		return err
 	}
@@ -461,6 +509,66 @@ func (c *Config) check() error {
 		}
 	}
 	return nil
+}
+
+// checkHooks refuses a hook that says nothing, or two things.
+func (c *Config) checkHooks() error {
+	seen := map[string]bool{}
+	for _, h := range c.Hooks {
+		does := 0
+		for _, v := range []string{h.Run, h.Webhook, h.Report} {
+			if v != "" {
+				does++
+			}
+		}
+		switch {
+		case seen[h.Name]:
+			return fmt.Errorf("hooks: duplicate name %q", h.Name)
+		case does != 1:
+			return fmt.Errorf("hook %q: exactly one of run, webhook or report is required", h.Name)
+		case h.At == "before" && h.When != "":
+			return fmt.Errorf("hook %q: before a run there is no result, so when has nothing to look at", h.Name)
+		case h.At == "before" && h.Run != "" && len(h.Secrets) > 0:
+			return fmt.Errorf("hook %q: a command before the run gets no secrets, as every job sees what it writes", h.Name)
+		case h.Report != "" && h.At == "job":
+			return fmt.Errorf("hook %q: report is for a whole run, so at is before or after", h.Name)
+		case h.At == "before" && (h.Report == "comment" || h.Report == "sange"):
+			return fmt.Errorf("hook %q: %s reports a result, so at is after", h.Name, h.Report)
+		case h.Run == "" && (h.Dir != "" || h.Image != "" || h.Network != "" || h.Timeout != "" || len(h.Secrets) > 0):
+			return fmt.Errorf("hook %q: dir, image, network, timeout and secrets belong to run", h.Name)
+		case h.Webhook == "" && (h.Format != "" || h.Sign != ""):
+			return fmt.Errorf("hook %q: format and sign belong to webhook", h.Name)
+		case !insideProject(h.Dir):
+			return fmt.Errorf("hook %q: dir %q must be a path inside the project, relative to its root", h.Name, h.Dir)
+		case strings.HasPrefix(h.Image, "-"):
+			return fmt.Errorf("hook %q: image %q is not an image reference", h.Name, h.Image)
+		}
+		seen[h.Name] = true
+		if h.Webhook != "" && !strings.HasPrefix(h.Webhook, "secret:") {
+			if err := CheckWebhook(h.Webhook); err != nil {
+				return fmt.Errorf("hook %q: %w", h.Name, err)
+			}
+		}
+		for _, s := range h.SecretNames() {
+			if _, ok := c.Secrets[s]; !ok {
+				return fmt.Errorf("hook %q: secret %q is not declared under secrets", h.Name, s)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckWebhook refuses an address that would send a result in the clear. It does not
+// repeat the address, which may hold a password.
+func CheckWebhook(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return errors.New("webhook is not a web address, or it holds a password; name a secret with secret:NAME")
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Scheme == "https" || u.Scheme == "http" && ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return errors.New("webhook must start with https://; http:// is only for 127.0.0.1")
 }
 
 // checkRunner refuses an isolation that a job would not get, and times that leave a
@@ -570,7 +678,7 @@ func (c *Config) ApplyDefaults() {
 		c.Runner.Parallel = 2
 	}
 	if c.Runner.Registry == nil { // an empty list means that installs reach nothing
-		c.Runner.Registry = DefaultRegistries
+		c.Runner.Registry = c.ownRegistries()
 	}
 	if c.Tiers == nil {
 		c.Tiers = map[string]Tier{}
@@ -634,12 +742,59 @@ var DefaultPaidHosts = []string{
 	"*.openai.azure.com", "bedrock-runtime.*.amazonaws.com", "api.elevenlabs.io", "api.stripe.com", "api.twilio.com", "api.sendgrid.com",
 }
 
-// DefaultRegistries is the egress allowlist for dependency installs.
+// DefaultRegistries is the egress allowlist for dependency installs. Every project gets
+// these, and toolRegistries adds what its own jobs need.
 var DefaultRegistries = []string{
-	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
+	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
 	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io",
 	"repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "api.nuget.org", "rubygems.org", "index.rubygems.org", "pub.dev", "hex.pm", "repo.hex.pm",
 	"registry.terraform.io", "releases.hashicorp.com", "deb.debian.org", "security.debian.org", "dl-cdn.alpinelinux.org", "osv.dev", "api.osv.dev", "mirror.gcr.io",
+}
+
+// toolRegistries are the hosts that only some projects need, by the program that asks them.
+// A job that names the program opens them, so no other project's jobs can reach them.
+var toolRegistries = map[string][]string{
+	"buf":         {"buf.build"},
+	"cabal":       {"hackage.haskell.org"},
+	"cargo":       {"static.rust-lang.org"},
+	"clojure":     {"repo.clojars.org"},
+	"cpanm":       {"cpanmetadb.plackperl.org", "cpan.metacpan.org", "www.cpan.org"},
+	"deno":        {"deno.land", "jsr.io", "npm.jsr.io"},
+	"julia":       {"pkg.julialang.org", "storage.julialang.net", "us-east.pkg.julialang.org", "us-west.pkg.julialang.org", "eu-central.pkg.julialang.org"},
+	"kubeconform": {"raw.githubusercontent.com"},
+	"mix":         {"builds.hex.pm"},
+	"forge":       {"binaries.soliditylang.org", "raw.githubusercontent.com", "api.soldeer.xyz", "soldeer-revisions.s3.amazonaws.com"},
+	"hererocks":   {"www.lua.org", "luarocks.github.io"},
+	"luarocks":    {"luarocks.org"},
+	"meson":       {"wrapdb.mesonbuild.com"},
+	"nimble":      {"nim-lang.org", "raw.githubusercontent.com"},
+	"opam":        {"opam.ocaml.org"},
+	"pwsh":        {"www.powershellgallery.com", "cdn.powershellgallery.com"},
+	"Rscript":     {"p3m.dev", "rspm-sync.rstudio.com", "cloud.r-project.org"},
+	"sbt":         {"repo.scala-sbt.org"},
+	"tofu":        {"registry.opentofu.org"},
+}
+
+// ownRegistries is the allowlist of a project that names none.
+func (c *Config) ownRegistries() []string {
+	hosts := slices.Clone(DefaultRegistries)
+	for _, tool := range slices.Sorted(maps.Keys(toolRegistries)) {
+		word := regexp.MustCompile(`(?:^|[\s;&|(/])` + tool + `(?:$|[\s;&|)])`)
+		if slices.ContainsFunc(c.Jobs, func(j Job) bool { return word.MatchString(j.Install + "\n" + j.Run) }) {
+			hosts = append(hosts, toolRegistries[tool]...)
+		}
+	}
+	return hosts
+}
+
+// ToolRegistry reports whether a host is on the list only because a job uses its tool.
+func ToolRegistry(host string) bool {
+	for _, hosts := range toolRegistries {
+		if slices.Contains(hosts, host) {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeUnique(a, b []string) []string {
@@ -756,8 +911,11 @@ func Find(dir string) (string, string, error) {
 	if old != "" {
 		return "", abs, exitcode.New(exitcode.ConfigError, "%s is from when probaci was called local-ci, and is not read. Rename it to %s, .local-ci/ beside it to .probaci/, and LOCAL_CI_ variables to PROBACI_", old, FileName)
 	}
-	return "", abs, exitcode.New(exitcode.ConfigError, "no %s found at or above %s (run `probaci init`)", FileName, abs)
+	return "", abs, exitcode.New(exitcode.ConfigError, "%w at or above %s (run `probaci setup`)", ErrNotFound, abs)
 }
+
+// ErrNotFound is a project without a configuration.
+var ErrNotFound = errors.New("no " + FileName + " found")
 
 // Marshal renders c as YAML with a schema comment for editors.
 func Marshal(c *Config) ([]byte, error) {

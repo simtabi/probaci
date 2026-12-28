@@ -26,6 +26,7 @@ type Options struct {
 	Skip        []string // not these; the run is then partial and cannot be posted
 	ChangedOnly bool
 	OnlyFailed  bool
+	TIA         bool // only the tests the change can break; the run is then partial
 	Staged      bool
 	Committed   bool
 
@@ -61,7 +62,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	rep, _, err := app.Run(ctx, app.RunInput{
-		Path: o.Path, Tier: o.Tier, Jobs: o.Jobs, Skip: o.Skip, ChangedOnly: o.ChangedOnly, OnlyFailed: o.OnlyFailed, Staged: o.Staged, Committed: o.Committed,
+		Path: o.Path, Tier: o.Tier, Jobs: o.Jobs, Skip: o.Skip, ChangedOnly: o.ChangedOnly, OnlyFailed: o.OnlyFailed, TIA: o.TIA, Staged: o.Staged, Committed: o.Committed,
 		ConfigFile: o.ConfigFile, Detect: o.Detect, Overrides: settings.Overrides{NoContainer: o.NoContainer, Pull: o.Pull},
 	}, o.Events)
 	return rep, err

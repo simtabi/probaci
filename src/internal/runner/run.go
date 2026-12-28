@@ -28,6 +28,7 @@ import (
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/gitx"
 	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/notify"
 	"github.com/simtabi/probaci/src/internal/plan"
 	"github.com/simtabi/probaci/src/internal/report"
 	"github.com/simtabi/probaci/src/internal/secrets"
@@ -88,6 +89,9 @@ type engine struct {
 	workMu   sync.RWMutex // held for writing while an install changes work
 	instMu   sync.Mutex
 	events   *emitter
+	chosen   map[string]plan.Item // the jobs with a tia command, under --tia
+	hooked   []report.JobResult   // the commands before the run
+	hookSaid map[string]bool      // what was printed about hooks
 
 	oldTimes map[string]time.Time // of the reports in a checkout that jobs work in
 
@@ -112,7 +116,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err != nil {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
-	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, signChecked: map[string]string{}, oldTimes: map[string]time.Time{}, events: &emitter{to: opt.Events, runID: id}}
+	e := &engine{opt: opt, cfg: cfg, st: st, runDir: dir, work: filepath.Join(dir, "work"), masker: &secrets.Masker{}, results: map[string]*report.JobResult{}, installs: map[string]*installResult{}, signChecked: map[string]string{}, oldTimes: map[string]time.Time{}, hookSaid: map[string]bool{}, events: &emitter{to: opt.Events, runID: id}}
 	recorded := false
 	defer func() {
 		// The snapshot is evidence only while the run is fresh; drop it to save disk. A
@@ -142,7 +146,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		return nil, err
 	}
 	e.opt.Request = req
-	e.rec.Selection = report.Selection{Jobs: req.Jobs, Skip: req.Skip, Relaxed: req.Relaxed, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
+	e.rec.Selection = report.Selection{Jobs: req.Jobs, Skip: req.Skip, Relaxed: req.Relaxed, ChangedOnly: req.ChangedOnly, OnlyFailed: req.OnlyFailed, TIA: req.TIA, Staged: opt.Staged, Partial: plan.Partial(req), Changed: capList(req.Changed, 50)}
 
 	budget := cfg.TierBudget(req.Tier)
 	if req.AnyTier {
@@ -172,9 +176,13 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if err := e.markOldReports(cfg.Jobs); err != nil {
 		return nil, exitcode.New(exitcode.Environment, "read the snapshot: %v", err)
 	}
+	e.chosen = map[string]plan.Item{}
 	for _, it := range items {
 		if it.Skip {
 			continue
+		}
+		if it.TIA {
+			e.chosen[it.Job.Name] = it
 		}
 		switch it.Job.Builtin {
 		case "golden":
@@ -213,9 +221,14 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		}
 	}
 	sort.SliceStable(post, func(i, j int) bool { return postRank(post[i].Builtin) < postRank(post[j].Builtin) })
-	total := len(pre) + len(cmds) + len(post)
-	e.events.total = total
 	names := []string{}
+	for _, h := range cfg.Hooks {
+		if h.At == "before" && h.Run != "" {
+			names = append(names, hookJob(h).Name)
+		}
+	}
+	total := len(names) + len(pre) + len(cmds) + len(post)
+	e.events.total = total
 	for _, it := range items {
 		if !it.Skip {
 			names = append(names, it.Job.Name)
@@ -227,9 +240,21 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		r := do(rctx, j)
 		e.store(r)
 		e.events.finish(r, e.masker.String)
+		e.tell(rctx, "job", notify.JobEnded, r)
 	}
+	e.tell(rctx, "before", notify.Started, nil)
 	for _, j := range pre {
 		run(j, e.builtin)
+	}
+	broken := e.before(rctx)
+	if broken != nil {
+		why := "it needs " + broken.Name + ", which did not pass"
+		for _, j := range cmds {
+			r := &report.JobResult{Name: j.Name, Kind: j.Kind, Dir: j.Dir, Status: report.StatusSkipped, Runner: "-", Reason: why, Warnings: []string{"not run: " + why}}
+			e.store(r)
+			e.events.finish(r, e.masker.String)
+		}
+		cmds = nil
 	}
 	if len(cmds) > 0 {
 		e.startServices(rctx, cmds)
@@ -253,8 +278,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 
 	// Assemble the record in config order.
+	e.rec.Jobs = append(e.rec.Jobs, e.hooked...)
 	for _, it := range items {
 		if r, ok := e.results[it.Job.Name]; ok {
+			if req.TIA && it.Job.TIA != "" && (!it.Skip || strings.HasPrefix(it.Reason, "--tia")) {
+				r.Selected = it.Reason
+			}
 			e.rec.Jobs = append(e.rec.Jobs, *r)
 		}
 	}
@@ -282,7 +311,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	cut := slices.ContainsFunc(e.rec.Jobs, func(j report.JobResult) bool {
 		return j.Status == report.StatusCancelled || j.Status == report.StatusTimeout
 	})
-	if !e.rec.Selection.Partial && !cut {
+	if !e.rec.Selection.Partial && !cut && broken == nil {
 		if prev := e.lastPassing(base.Rules.BaseBranch); prev != nil {
 			dropped := guard.CompareTests(prev, e.rec, base.Rules.MaxTestDrop)
 			// These come after the diff rules, so a person's approvals are applied again.
@@ -291,6 +320,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 			e.rec.Guardrails = append(e.rec.Guardrails, dropped...)
 		}
 	}
+	e.missed()
 	code := e.exitCode(rctx, ctx)
 	finished := time.Now()
 	e.rec.Finished = finished.UTC().Format(time.RFC3339)
@@ -313,6 +343,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	recorded = true
 	diag.Log().Info("run", "id", id, "tier", req.Tier, "project", opt.Root, "exit", int(code), "partial", e.rec.Selection.Partial)
+	e.tell(ctx, "after", notify.Ended, nil)
 	return &Result{Record: e.rec, Agent: agent, Code: code}, nil
 }
 
@@ -374,14 +405,14 @@ func Plan(opt Options) ([]plan.Item, error) {
 // choose completes the request with the changed files and selects the jobs.
 func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request, []plan.Item, error) {
 	req := opt.Request
-	if req.ChangedOnly && req.Changed == nil {
+	if (req.ChangedOnly || req.TIA) && req.Changed == nil {
 		// Without the list every job would be skipped as "not affected".
 		var err error
 		switch {
 		case opt.Staged:
 			req.Changed, err = gitx.Staged(opt.Root)
 		case opt.Committed && gitx.IsRepo(opt.Root) && (base == "" || base == commit):
-			req.ChangedOnly = false // nothing says what the commit changed
+			req.ChangedOnly, req.TIA = false, false // nothing says what the commit changed
 		case opt.Committed && gitx.IsRepo(opt.Root):
 			req.Changed, err = gitx.Committed(opt.Root, base)
 		default:
@@ -389,6 +420,11 @@ func choose(opt Options, cfg *config.Config, commit, base string) (plan.Request,
 		}
 		if err != nil {
 			return req, nil, exitcode.New(exitcode.Environment, "list changed files: %v", err)
+		}
+		for _, f := range req.Changed {
+			if _, err := os.Lstat(filepath.Join(opt.Root, filepath.FromSlash(f))); err != nil {
+				req.Deleted = append(req.Deleted, f)
+			}
 		}
 	}
 	items, err := plan.Select(cfg, req)
@@ -724,9 +760,16 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		fmt.Fprintf(f, "\n----- probaci: retry (attempt %d) -----\n", n)
 	}
 	for _, s := range j.Services {
-		if _, ok := readiness[s]; !ok && n == 1 && e.network != "" && j.VM == "" {
-			fmt.Fprintf(f, "probaci: service %s was started; probaci has no way to see when it is ready, so wait for it in run\n", s)
+		if len(e.cfg.Service(s).Ready) == 0 && n == 1 && e.network != "" && j.VM == "" {
+			fmt.Fprintf(f, "probaci: service %s was started; probaci has no way to see when it is ready, so wait for it in run, or set ready under services\n", s)
 		}
+	}
+	if it, ok := e.chosen[j.Name]; ok {
+		if err := os.WriteFile(filepath.Join(out, "changed.txt"), []byte(strings.Join(it.Files, "\x00")), 0o644); err != nil {
+			f.Close()
+			return -1, report.Parsed{}, report.StatusError, err.Error()
+		}
+		fmt.Fprintf(f, "probaci: --tia runs %s\n", it.Reason)
 	}
 	mw, flush := e.output(f, j.Name)
 	jctx, cancel := context.WithTimeout(ctx, e.cfg.JobTimeout(j))
@@ -741,7 +784,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
 	if e.inContainer() && vmCfg == nil {
-		script = fetchNodeTools(e.work, j) + script
+		script = fetchNodeTools(e.work, j) + fetchRustTools(j) + fetchPythonTools(j) + script
 	}
 	// Every executor sets $PROBACI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
@@ -751,7 +794,11 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	diag.Log().Debug("start", "job", j.Name, "runner", ex.Name(), "image", spec.Image, "network", spec.Network, "timeout", e.cfg.JobTimeout(j).String(), "attempt", n)
 	spec.Socket = j.Socket
 	if e.inContainer() && vmCfg == nil {
-		spec.Caches = e.cacheDir()
+		if spec.Caches = e.cacheDir(); spec.Caches != "" { // else the runtime makes it, as root
+			if err := os.MkdirAll(spec.Caches, 0o755); err != nil {
+				return -1, report.Parsed{}, report.StatusError, err.Error()
+			}
+		}
 		if spec.Network == "registry" && len(j.Services) > 0 {
 			spec.ServiceNet = e.regNet
 		}
@@ -789,7 +836,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if keepErr != nil {
 		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + keepErr.Error()
 	}
-	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
+	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Roots: jobRoots(work, vmCfg), Log: logText}
 	missing := ""
 	var maskErr error
 	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), work, out); maskErr == nil {
@@ -815,7 +862,11 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	switch {
 	case errors.Is(jctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
 		p := report.Parse(j.Parser, in, true)
-		p.Failures = append([]report.Failure{{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .probaci.yml (a human edit)"}}, p.Failures...)
+		late := report.Failure{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .probaci.yml (a human edit)"}
+		if len(p.Failures) == 1 && p.Failures[0].Message == report.NothingRead {
+			late.Log, p.Failures = p.Failures[0].Log, nil // it did not exit by itself
+		}
+		p.Failures = append([]report.Failure{late}, p.Failures...)
 		return -1, p, report.StatusTimeout, "timed out"
 	case ctx.Err() != nil:
 		return -1, report.Parsed{}, report.StatusCancelled, "run cancelled or tier budget exhausted"
@@ -857,6 +908,19 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	p.Failures = nil
 	return code, p, report.StatusPass, ""
+}
+
+// jobRoots lists where the project may be in the paths a job prints: its folder here,
+// also as a tool sees it that follows links, and the one in a VM.
+func jobRoots(work string, v *config.VM) []string {
+	roots := []string{work}
+	if v != nil {
+		roots = append(roots, guestDir(*v))
+	}
+	if real, err := filepath.EvalSymlinks(work); err == nil && real != work {
+		roots = append(roots, real)
+	}
+	return roots
 }
 
 func (e *engine) tagJob(tok, job string) {
@@ -1008,7 +1072,11 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, statu
 			j.Dir = ""
 		}
 	}
-	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
+	fetch := ""
+	if e.inContainer() {
+		fetch = fetchNodeTools(e.work, j) + fetchRustTools(j) + fetchPythonTools(j)
+	}
+	key := j.Dir + "\x00" + fetch + j.Install + "\x00" + e.cfg.Image(j)
 	e.instMu.Lock()
 	ir := e.installs[key]
 	if ir == nil {
@@ -1050,7 +1118,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, statu
 		e.started(&spec)
 		if e.inContainer() {
 			spec.Caches = cache
-			spec.Script = fetchNodeTools(e.work, j) + j.Install
+			spec.Script = fetch + j.Install
 		}
 		proxy, perr := e.installProxy()
 		if perr != nil && e.inContainer() {
@@ -1136,16 +1204,6 @@ func firstNonEmpty(s ...string) string {
 
 // ---------- services ----------
 
-var readiness = map[string][]string{
-	// Over TCP: while it creates the database, the image runs a server on the socket only.
-	"postgres":      {"pg_isready", "-h", "127.0.0.1", "-U", "postgres"},
-	"mysql":         {"mysqladmin", "ping", "-h", "127.0.0.1", "--silent"},
-	"redis":         {"redis-cli", "ping"},
-	"mongo":         {"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"},
-	"rabbitmq":      {"rabbitmq-diagnostics", "-q", "check_port_connectivity"},
-	"elasticsearch": {"sh", "-c", "curl -s -o /dev/null http://127.0.0.1:9200/ || curl -sk -o /dev/null https://127.0.0.1:9200/"}, // any answer: with security on it is a refusal,
-}
-
 func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	c, ok := e.exec.(Container)
 	if !ok {
@@ -1211,7 +1269,8 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 			e.svcErr[s] = why
 			continue
 		}
-		args := append([]string{"run", "-d", "--rm", "--name", net + "-svc-" + s}, Labels(e.rec.ID)...)
+		// Without --rm, so that one that stops can still say why. stopServices removes it.
+		args := append([]string{"run", "-d", "--name", net + "-svc-" + s}, Labels(e.rec.ID)...)
 		args = append(args, "--network", net, "--network-alias", s)
 		if svc.Tmpfs != "" {
 			args = append(args, "--tmpfs", svc.Tmpfs)
@@ -1236,8 +1295,8 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		}
 	}
 	for s := range need {
-		probe, ok := readiness[s]
-		if !ok || e.svcErr[s] != "" {
+		probe := e.cfg.Service(s).Ready
+		if len(probe) == 0 || e.svcErr[s] != "" {
 			continue
 		}
 		e.svcErr[s] = fmt.Sprintf("not ready after %s", serviceReady)
@@ -1246,6 +1305,13 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 			code, _ := run(ctx, io.Discard, c.Bin, append([]string{"exec", net + "-svc-" + s}, probe...)...)
 			if code == 0 {
 				delete(e.svcErr, s)
+				break
+			}
+			var state bytes.Buffer
+			if code, err := run(ctx, &state, c.Bin, "inspect", "--format", "{{.State.Running}}", net+"-svc-"+s); err == nil && code == 0 && strings.TrimSpace(state.String()) == "false" {
+				var out bytes.Buffer
+				_, _ = run(ctx, &out, c.Bin, "logs", "--tail", "5", net+"-svc-"+s)
+				e.svcErr[s] = "it stopped: " + report.Plain(e.masker.String(lastLine(out.String())))
 				break
 			}
 			time.Sleep(time.Second)
@@ -1278,7 +1344,7 @@ func (e *engine) stopServices() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var out strings.Builder
-	_, _ = run(ctx, &out, c.Bin, "ps", "-q", "--filter", "label=probaci.run="+e.rec.ID)
+	_, _ = run(ctx, &out, c.Bin, "ps", "-aq", "--filter", "label=probaci.run="+e.rec.ID)
 	for _, id := range strings.Fields(out.String()) {
 		_, _ = run(ctx, io.Discard, c.Bin, "rm", "-f", "-v", id)
 	}

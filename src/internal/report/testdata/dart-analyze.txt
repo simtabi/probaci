@@ -1,0 +1,8 @@
+Analyzing work...
+
+  error - lib/sample.dart:2:24 - A value of type 'int' can't be assigned to a variable of type 'String'. Try changing the type of the variable, or casting the right-hand type to 'String'. - invalid_assignment
+  error - lib/sample.dart:2:50 - The function 'missing' isn't defined. Try importing the library that defines 'missing', correcting the name to the name of an existing function, or defining a function named 'missing'. - undefined_function
+warning - lib/sample.dart:2:20 - The value of the local variable 's' isn't used. Try removing the variable or using it. - unused_local_variable
+warning - lib/sample.dart:2:31 - The value of the local variable 'unused' isn't used. Try removing the variable or using it. - unused_local_variable
+
+4 issues found.

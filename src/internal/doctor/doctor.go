@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -383,5 +384,5 @@ func firstLine(s string) string {
 }
 
 func formatGB(gb float64) string {
-	return strings.TrimRight(strings.TrimRight(strconvF(gb), "0"), ".") + " GiB"
+	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(gb, 'f', 1, 64), "0"), ".") + " GiB"
 }

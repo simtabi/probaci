@@ -101,6 +101,30 @@ func TestAWorkspaceMemberUsesTheManagerOfItsWorkspace(t *testing.T) {
 	}
 }
 
+// mix does not know which files to look at without that file, and fails.
+func TestElixirIsFormattedOnlyWithItsSettings(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"mix.exs": "x", "mix.lock": ""})
+	if j, ok := jobs["format"]; ok || jobs["test"].Run == "" {
+		t.Errorf("%+v", j)
+	}
+}
+
+// R leaves a folder for packages that is not there out of its search path.
+func TestRMakesItsFolderForPackages(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"DESCRIPTION": "Package: shop\n", "NAMESPACE": ""})
+	if j := jobs["check"]; !strings.Contains(j.Install, `dir.create(l, FALSE, TRUE)`) || !strings.Contains(j.Install, `Sys.getenv("R_LIBS_USER")`) {
+		t.Errorf("%s", j.Install)
+	}
+}
+
+// sbt fetches the bridge to the compiler only when it compiles, and tests have no network.
+func TestScalaFetchesItsCompilerBeforeTheTests(t *testing.T) {
+	_, jobs := generated(t, map[string]string{"build.sbt": "scalaVersion := \"3.7.3\"\n", "project/build.properties": "sbt.version=1.11.7\n"})
+	if j := jobs["test"]; !strings.Contains(j.Install, "scalaCompilerBridgeBinaryJar") {
+		t.Errorf("%s", j.Install)
+	}
+}
+
 // Every formatter that is one of the project's packages needs them installed.
 func TestAFormatJobInstallsWhatItRuns(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -112,10 +136,10 @@ func TestAFormatJobInstallsWhatItRuns(t *testing.T) {
 		"uv":     {map[string]string{"pyproject.toml": "[project]\nname='x'\n# ruff\n", "uv.lock": ""}, "format", "uv sync"},
 		"poetry": {map[string]string{"pyproject.toml": "[tool.black]\n", "poetry.lock": ""}, "format", "poetry check --lock && POETRY_"},
 		"dotnet": {map[string]string{"a.csproj": "<Project/>"}, "format", "dotnet restore"},
-		"elixir": {map[string]string{"mix.exs": "x", "mix.lock": ""}, "format", "mix deps.get --check-locked"},
+		"elixir": {map[string]string{"mix.exs": "x", "mix.lock": "", ".formatter.exs": "[]"}, "format", "mix deps.get --check-locked"},
 		"node":   {map[string]string{"package.json": `{"devDependencies":{"prettier":"3"}}`, "package-lock.json": "{}"}, "format", "npm ci"},
 		"go":     {map[string]string{"go.mod": "module x\n"}, "gofmt", ""},
-		"rust":   {map[string]string{"Cargo.toml": "[package]\nname='x'\n", "Cargo.lock": ""}, "fmt", ""},
+		"rust":   {map[string]string{"Cargo.toml": "[package]\nname='x'\n", "Cargo.lock": ""}, "fmt", "cargo fetch --locked"}, // and rustfmt itself, which the image lacks
 	} {
 		_, jobs := generated(t, c.files)
 		if j, ok := jobs[c.job]; !ok || !strings.HasPrefix(j.Install, c.install) || c.install == "" && j.Install != "" {

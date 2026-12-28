@@ -38,11 +38,12 @@ import (
 type Connection struct {
 	Name     string `yaml:"name" json:"name"`
 	Platform string `yaml:"platform" json:"platform"`
-	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`   // OWNER/NAME, or GitLab's GROUP/PROJECT
-	Org      string `yaml:"org,omitempty" json:"org,omitempty"`     // or GitLab's group
-	API      string `yaml:"api,omitempty" json:"api,omitempty"`     // of a server of one's own; only GitHub and GitLab have another
-	Agent    string `yaml:"agent,omitempty" json:"agent,omitempty"` // HOST:PORT where Woodpecker's agents ask for work
-	Token    string `yaml:"token" json:"token_from"`                // where the token is, never the token
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`                      // OWNER/NAME, or GitLab's GROUP/PROJECT
+	Org      string `yaml:"org,omitempty" json:"org,omitempty"`                        // or GitLab's group, or ORGANISATION/CLUSTER and the like
+	API      string `yaml:"api,omitempty" json:"api,omitempty"`                        // of a server of one's own; only GitHub and GitLab have another
+	Agent    string `yaml:"agent,omitempty" json:"agent,omitempty"`                    // HOST:PORT where Woodpecker's agents ask for work
+	Token    string `yaml:"token" json:"token_from"`                                   // where the token is, never the token
+	Runner   string `yaml:"runner_token,omitempty" json:"runner_token_from,omitempty"` // where the one is that CircleCI's runners start with
 }
 
 // Place is the repository or organisation, or the project or group.
@@ -72,7 +73,7 @@ func sameWhere(text string) string {
 type Pool struct {
 	Name    string   `yaml:"name" json:"name"`
 	On      string   `yaml:"on" json:"on"`
-	Backend string   `yaml:"backend" json:"backend"` // vm | container | host
+	Backend string   `yaml:"backend" json:"backend"` // vm | container | server | host
 	Labels  []string `yaml:"labels" json:"labels"`
 	Min     int      `yaml:"min" json:"min"`
 	Max     int      `yaml:"max" json:"max"`
@@ -80,7 +81,8 @@ type Pool struct {
 	Memory  string   `yaml:"memory" json:"memory"`
 	Timeout string   `yaml:"timeout" json:"timeout"` // the longest a job may take
 	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
-	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"`       // the one cloned for each job; "" is BaseVM
+	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"` // the one cloned for each job; "" is BaseVM
+	Server  *Server  `yaml:"server,omitempty" json:"server,omitempty"`
 	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
 	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
 	Changed string   `yaml:"changed,omitempty" json:"changed,omitempty"` // when it was edited; runners from before are replaced
@@ -93,10 +95,13 @@ type Setup struct {
 }
 
 var (
-	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
-	repoRe   = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
-	groupRe  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
+	nameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	repoRe  = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	orgRe   = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+	groupRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
+	// An organisation, and in it a cluster of Buildkite or a pool of Azure, which can have spaces.
+	partRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$`)
+	azureRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(=.*)?$`) // it goes through a variable of the environment
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}(=[A-Za-z0-9._/-]{1,64})?$`)
 	agentRe  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}:[1-9][0-9]{0,4}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
@@ -205,7 +210,7 @@ func (s *Setup) apply(change func(*Setup) error) error {
 // where that is not known. A pool that already asked for as much goes on working, so
 // that it can still be paused or made smaller.
 func (p Pool) fits(gigabytes int, was Pool) error {
-	if all := p.memory(); gigabytes > 0 && all > gigabytes && all > was.memory() {
+	if all := p.memory(); p.Backend != "server" && gigabytes > 0 && all > gigabytes && all > was.memory() {
 		return fmt.Errorf("%s: %d runners with %s each do not fit in the %dg of this computer", p.Name, p.Max, p.Memory, gigabytes)
 	}
 	before, _ := time.ParseDuration(was.Timeout)
@@ -302,8 +307,10 @@ func (c Connection) check() error {
 		return c.checkForge()
 	case c.Platform == "woodpecker":
 		return c.checkWoodpecker()
+	case c.Platform == "buildkite" || c.Platform == "azure" || c.Platform == "circleci":
+		return c.checkService()
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea, forgejo and woodpecker are", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea, forgejo, woodpecker, buildkite, azure and circleci are", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
@@ -375,18 +382,43 @@ func (c Connection) checkWoodpecker() error {
 	return nil
 }
 
+// checkService is for those whose agents register themselves.
+func (c Connection) checkService() error {
+	place := map[string]string{"buildkite": "a cluster (ORGANISATION/CLUSTER)", "azure": "an agent pool (ORGANISATION/POOL)", "circleci": "a resource class (NAMESPACE/CLASS)"}[c.Platform]
+	switch {
+	case c.Repo != "" || !partRe.MatchString(c.Org):
+		return fmt.Errorf("%q is not %s", c.Repo+c.Org, place)
+	case !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		return fmt.Errorf("%s: that does not say where the token is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	case c.Platform == "circleci" && !envRe.MatchString(c.Runner) && !refRe.MatchString(c.Runner):
+		return fmt.Errorf("%s: that does not say where the token of the resource class is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	}
+	if u, err := url.Parse(c.API); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" {
+		return fmt.Errorf("%s: the API address must be like https://HOST/PATH", c.Name)
+	}
+	return nil
+}
+
 // suits says why a pool cannot serve the place it is on.
 func (p Pool) suits(c Connection) error {
+	pairs := []string{"woodpecker", "buildkite", "azure"}
 	for _, l := range p.Labels {
 		key, _, pair := strings.Cut(l, "=")
 		switch {
-		case pair && c.Platform != "woodpecker":
-			return fmt.Errorf("%s: %q cannot be a label of %s; only those of Woodpecker have an equals sign", p.Name, l, c.Site())
+		case c.Platform == "circleci":
+			return fmt.Errorf("%s: a pool on CircleCI has no labels; a job names the resource class", p.Name)
+		case c.Platform == "azure" && !azureRe.MatchString(l):
+			return fmt.Errorf("%s: %q cannot be a capability here: letters, digits and underscores, or NAME=VALUE", p.Name, l)
+		case pair && !slices.Contains(pairs, c.Platform):
+			return fmt.Errorf("%s: %q cannot be a label of %s; only those of Woodpecker, Buildkite and Azure Pipelines have an equals sign", p.Name, l, c.Site())
 		case !pair && c.Platform == "woodpecker":
 			return fmt.Errorf("%s: %q is not a label of Woodpecker's, which are like KEY=VALUE", p.Name, l)
 		case pair && slices.Contains(ownLabels, key):
 			return fmt.Errorf("%s: the runner itself says its %s, so that cannot be a label", p.Name, key)
 		}
+	}
+	if c.Platform == "buildkite" && queueOf(p.Labels) == "" {
+		return fmt.Errorf("%s: a pool on Buildkite needs the queue it serves; use --labels queue=NAME", p.Name)
 	}
 	if c.Platform != "github" {
 		if p.Backend != "vm" {
@@ -409,16 +441,24 @@ func (p Pool) check() error {
 	switch {
 	case !nameRe.MatchString(p.Name):
 		return fmt.Errorf("%q cannot be a name: small letters, digits and dashes, 31 at most", p.Name)
-	case !slices.Contains([]string{"vm", "container", "host"}, p.Backend):
-		return fmt.Errorf("%s: jobs can run in vm, container or host, not %q", p.Name, p.Backend)
+	case !slices.Contains([]string{"vm", "container", "server", "host"}, p.Backend):
+		return fmt.Errorf("%s: jobs can run in vm, container, server or host, not %q", p.Name, p.Backend)
 	case p.Max < 1 || p.Min < 0 || p.Min > p.Max:
 		return fmt.Errorf("%s: from %d to %d runners is not possible; the most is at least 1 and the least is not above it", p.Name, p.Min, p.Max)
 	case p.Limit != 0 && p.Max > p.Limit:
 		return fmt.Errorf("%s: %d runners are more than the limit of %d set in the terminal", p.Name, p.Max, p.Limit)
-	case p.CPUs < 1 || p.Max > runtime.NumCPU()/p.CPUs:
+	case p.CPUs < 1 || p.Backend != "server" && p.Max > runtime.NumCPU()/p.CPUs:
 		return fmt.Errorf("%s: %d runners of %d processors do not fit in the %d of this computer", p.Name, p.Max, p.CPUs, runtime.NumCPU())
 	case !memoryRe.MatchString(p.Memory):
 		return fmt.Errorf("%s: memory %q is not a size like 8g", p.Name, p.Memory)
+	}
+	if (p.Server != nil) != (p.Backend == "server") {
+		return fmt.Errorf("%s: --backend server needs --server-type and --server-token-from, and only it takes them", p.Name)
+	}
+	if p.Server != nil {
+		if err := p.Server.check(); err != nil {
+			return fmt.Errorf("%s: %w", p.Name, err)
+		}
 	}
 	if p.Image != "" && (p.Backend != "container" || !imageRe.MatchString(p.Image)) {
 		return fmt.Errorf("%s: an image is for --backend container, and is named with its checksum: NAME@sha256:…", p.Name)
@@ -559,30 +599,32 @@ func (s *Setup) ScaleWithin(name string, least, most int) error {
 // Most is how many runners the terminal allowed.
 func (p Pool) Most() int { return cmp.Or(p.Limit, p.Max) }
 
-// OnlyVMs reports that every pool runs its jobs in VMs, so no container runtime is needed.
+// OnlyVMs reports that every pool runs its jobs in VMs or on rented servers, so no container runtime is needed.
 func (s *Setup) OnlyVMs() bool {
-	return len(s.Pools) > 0 && !slices.ContainsFunc(s.Pools, func(p Pool) bool { return p.Backend != "vm" })
+	return len(s.Pools) > 0 && !slices.ContainsFunc(s.Pools, func(p Pool) bool { return p.Backend != "vm" && p.Backend != "server" })
 }
 
 // Obstacle says why probaci runners up cannot serve a pool, or "".
 func (s *Setup) Obstacle(p Pool) string {
 	if p.Backend == "host" {
-		return "it runs jobs directly on this computer, which probaci cannot start yet; use a pool with --backend vm or container"
+		return "it runs jobs directly on this computer, which probaci cannot start yet; use a pool with --backend vm, container or server"
 	}
 	return ""
 }
 
 // Secret reads the connection's token from where it is kept.
-func (c Connection) Secret() (string, error) {
+func (c Connection) Secret() (string, error) { return c.secretAt(c.Token) }
+
+func (c Connection) secretAt(from string) (string, error) {
 	var token string
 	var err error
-	if c.Token == "gh" {
+	if from == "gh" {
 		token, err = status.Token(c.API)
 	} else {
-		def := config.Secret{From: "1password", Ref: c.Token}
-		if name, ok := strings.CutPrefix(c.Token, "env:"); ok {
+		def := config.Secret{From: "1password", Ref: from}
+		if name, ok := strings.CutPrefix(from, "env:"); ok {
 			def = config.Secret{From: "env", Ref: name}
-		} else if name, ok := strings.CutPrefix(c.Token, "keychain:"); ok {
+		} else if name, ok := strings.CutPrefix(from, "keychain:"); ok {
 			def = config.Secret{From: "keychain", Ref: name}
 		}
 		var got map[string]string

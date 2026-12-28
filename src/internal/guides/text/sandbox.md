@@ -14,7 +14,7 @@ What the launcher enforces:
 | Only the project is writable | the project is the only bind mount; the root filesystem is read-only; `/tmp` and `$HOME` are tmpfs |
 | Not root | uid 10001, `--cap-drop ALL`, `--security-opt no-new-privileges` |
 | Limits | `--pids-limit 2048`, `--cpus` (`PROBACI_CPUS`, default 4), `--memory` (`PROBACI_MEMORY`, default 8g); jobs inside keep their own timeouts |
-| Egress off by default | the container sits on an `--internal` network; its only route out is a proxy sidecar (`probaci egress-proxy`) that allows package registries plus `PROBACI_ALLOW` |
+| Egress off by default | the container sits on an `--internal` network; its only route out is a proxy sidecar (`probaci egress-proxy`) that allows [the registries every project reaches](configuration.md#registries) plus `PROBACI_ALLOW`. It does not know the project, so name the host of a tool such as `opam` or `cabal` there |
 | No host runtime socket | not mounted unless `PROBACI_DOCKER_SOCKET=1` |
 
 A program that ignores proxy variables cannot get out either: the internal network has no gateway.

@@ -46,16 +46,17 @@ func TestTheCatalogIsComplete(t *testing.T) {
 			}
 		}
 	}
-	if runners != 7 || len(ids) < 16 {
+	if runners != 8 || len(ids) < 16 {
 		t.Errorf("%d runners among %d", runners, len(ids))
 	}
 }
 
 func TestEachSystemGetsTheRunnersThereAre(t *testing.T) {
 	for want, on := range map[string]string{
-		"github gitlab gitea forgejo buildkite azure woodpecker": "linux-arm64 linux-x64",
-		"github gitlab gitea buildkite azure woodpecker":         "macos-arm64 windows-x64",
-		"github gitlab gitea buildkite azure":                    "windows-arm64",
+		"github gitlab gitea forgejo buildkite azure woodpecker circleci": "linux-arm64 linux-x64",
+		"github gitlab gitea buildkite azure woodpecker circleci":         "macos-arm64",
+		"github gitlab gitea buildkite azure woodpecker":                  "windows-x64",
+		"github gitlab gitea buildkite azure":                             "windows-arm64",
 	} {
 		for _, target := range strings.Fields(on) {
 			guest, processor, _ := strings.Cut(target, "-")
@@ -78,7 +79,7 @@ func TestEachSystemGetsTheRunnersThereAre(t *testing.T) {
 			lacks[it.ID] = it.Lacks()
 		}
 	}
-	if len(lacks) != 2 || lacks["forgejo"] != "Windows or macOS" || lacks["woodpecker"] != "Windows on arm64" {
+	if len(lacks) != 3 || lacks["circleci"] != "Windows" || lacks["forgejo"] != "Windows or macOS" || lacks["woodpecker"] != "Windows on arm64" {
 		t.Errorf("%v", lacks)
 	}
 }
@@ -119,8 +120,8 @@ func TestAChoiceTakesWhatItNames(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	for want, c := range map[string]Choice{
-		"github gitlab gitea forgejo buildkite azure woodpecker":         {},
-		"github gitlab gitea forgejo buildkite azure woodpecker go node": {Languages: true},
+		"github gitlab gitea forgejo buildkite azure woodpecker circleci":         {},
+		"github gitlab gitea forgejo buildkite azure woodpecker circleci go node": {Languages: true},
 		"gitlab forgejo": {Only: []string{"forgejo", "gitlab"}},
 	} {
 		if got := names(c); got != want {

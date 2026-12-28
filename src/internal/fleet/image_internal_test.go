@@ -113,7 +113,7 @@ func (w *shopWorld) state(name string) string {
 func TestAnImageIsBuiltAndWrittenDown(t *testing.T) {
 	w := newShop(t)
 	made := w.build("probaci-base", Choice{})
-	if !made.Made || made.VM != "ID-1" || made.System != "ubuntu" || made.Processor != "arm64" || len(made.Of("runner")) != 7 || len(made.Of("tool")) != 7 || made.version("package", "git") != "1:2.51" || made.Built == "" {
+	if !made.Made || made.VM != "ID-1" || made.System != "ubuntu" || made.Processor != "arm64" || len(made.Of("runner")) != 8 || len(made.Of("tool")) != 7 || made.version("package", "git") != "1:2.51" || made.Built == "" {
 		t.Errorf("%+v", made)
 	}
 	if got := w.vms(); got != "probaci-base=ID-1=stopped" {
@@ -379,7 +379,7 @@ func TestImagesOfWindowsAndMacOS(t *testing.T) {
 		has, not []string
 	}{
 		"windows": {5, []string{"create download:windows ", `--admin --timeout 2h -- powershell.exe `, `-File C:\Users\Public\probaci-prepare.ps1`}, []string{"--terminal-only", "password"}},
-		"macos":   {6, []string{"create download:macOS ", "--password-file ", "exec one --timeout 2h -- /bin/bash probaci-prepare.sh", "one:probaci-password"}, []string{"--terminal-only", "--admin"}},
+		"macos":   {7, []string{"create download:macOS ", "--password-file ", "exec one --timeout 2h -- /bin/bash probaci-prepare.sh", "one:probaci-password"}, []string{"--terminal-only", "--admin"}},
 	} {
 		w := newShop(t)
 		made, err := w.shop.Build(context.Background(), "one", system, "arm64", Choice{})

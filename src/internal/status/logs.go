@@ -219,6 +219,20 @@ func (c Client) Call(ctx context.Context, method, path string, body io.Reader, l
 	return call(c.HTTP, req, limit)
 }
 
+// CallAs is Call for a service whose way to sign in is its own: auth is the Authorization header.
+func CallAs(ctx context.Context, hc *http.Client, auth, method, address string, body io.Reader, limit int) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, address, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", auth)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return call(hc, req, limit)
+}
+
 // call sends req. Of an answer longer than limit it keeps the end, which is where a
 // log says what failed. Following a redirect to a log storage elsewhere, Go's client
 // leaves the token behind.

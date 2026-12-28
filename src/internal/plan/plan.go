@@ -23,7 +23,9 @@ type Request struct {
 	Relaxed     []string // what a flag or setting outside the reviewed file changed; the run is partial
 	ChangedOnly bool
 	OnlyFailed  bool
-	Changed     []string       // changed paths, when ChangedOnly
+	TIA         bool           // jobs with a tia command run only the tests the change can break
+	Changed     []string       // changed paths, when ChangedOnly or TIA
+	Deleted     []string       // those of Changed that are gone
 	Last        *report.Record // previous run, when OnlyFailed
 }
 
@@ -32,6 +34,8 @@ type Item struct {
 	Job    config.Job
 	Skip   bool
 	Reason string
+	TIA    bool     // the job runs its tia command
+	Files  []string // the changed files it is given, from its folder
 }
 
 // alwaysRun are builtins that a narrowed run still executes: skipping guardrails
@@ -109,6 +113,9 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 	default:
 		return nil, fmt.Errorf("unknown tier %q (pre-commit, pre-push, full)", req.Tier)
 	}
+	if req.TIA && req.Tier == "full" {
+		return nil, fmt.Errorf("--tia leaves tests out, and the full tier is the run that leaves none out; use another tier")
+	}
 	passed, failed := map[string]bool{}, map[string]bool{}
 	if req.OnlyFailed {
 		if req.Last == nil {
@@ -148,6 +155,18 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 			it.Skip, it.Reason = true, "left out with --skip"
 		case req.ChangedOnly && !failed[j.Name] && !alwaysRun[j.Builtin] && !Affected(j, req.Changed):
 			it.Skip, it.Reason = true, "not affected by changed files"
+		case req.TIA && j.TIA != "" && j.VM == "":
+			it.Files, it.Reason = Selectable(j, req.Changed, req.Deleted)
+			switch {
+			case it.Reason != "": // every test runs
+			case len(it.Files) == 0:
+				it.Skip, it.Reason = true, "--tia: no code changed, so no test was chosen"
+			default:
+				it.TIA, it.Job.Run = true, j.TIA
+				it.Reason = fmt.Sprintf("only the tests that %d changed file(s) can break", len(it.Files))
+			}
+		case req.TIA && j.Builtin == "coverage":
+			it.Skip, it.Reason = true, "--tia: coverage needs every test"
 		}
 		items = append(items, it)
 	}
@@ -189,6 +208,39 @@ func skippable(jobs []config.Job, left map[string]bool) error {
 	return nil
 }
 
+// code is what test tools follow from file to file. A change of anything else may matter
+// to any test.
+var code = regexp.MustCompile(`\.(go|[cm]?[jt]sx?|vue|svelte|php|py)$`)
+
+// shared are files a tool does not see its tests use: settings, set-up, fixtures.
+var shared = regexp.MustCompile(`(?i)(^|/)(\.[^/]*|[^/]*(config|setup|bootstrap|helper|fixture|mock|conftest)[^/]*|testdata)(/|$)|\.d\.[cm]?ts$`)
+
+// noTest are files no test depends on.
+var noTest = regexp.MustCompile(`(?i)^\.probaci/runs/|(^|/)(docs/.*|[^/]*\.(md|txt|rst)|LICENSE|NOTICE)$`)
+
+// Selectable returns the changed files a job's tia command can go by, as paths from the
+// job's folder. When they do not say enough, it says why every test has to run.
+func Selectable(j config.Job, changed, deleted []string) (files []string, everything string) {
+	for _, f := range changed {
+		rel, in := f, true
+		if j.Dir != "" && j.Dir != "." {
+			rel, in = strings.CutPrefix(f, j.Dir+"/")
+		}
+		switch {
+		case !strings.Contains(f, "testdata/") && noTest.MatchString(f) && !strings.HasSuffix(f, "requirements.txt"):
+		case slices.Contains(deleted, f):
+			return nil, "every test: " + f + " was deleted"
+		case !in:
+			return nil, "every test: " + f + " is outside " + j.Dir
+		case !code.MatchString(f) || shared.MatchString(rel):
+			return nil, "every test: any of them may depend on " + f
+		default:
+			files = append(files, "./"+rel) // so that no name reads as an option
+		}
+	}
+	return files, ""
+}
+
 // Affected reports whether any changed path falls in the job's package and
 // matches its path globs, or matches one of its affected_by globs (a workspace
 // dependency). A job with no globs is affected by any change in its directory.
@@ -221,7 +273,7 @@ func Affected(j config.Job, changed []string) bool {
 // Partial reports whether the selection narrowed the tier. A partial run can
 // never be posted as a commit status or count as "last passing".
 func Partial(req Request) bool {
-	return len(req.Jobs) > 0 || len(req.Skip) > 0 || len(req.Relaxed) > 0 || req.ChangedOnly || req.OnlyFailed
+	return len(req.Jobs) > 0 || len(req.Skip) > 0 || len(req.Relaxed) > 0 || req.ChangedOnly || req.OnlyFailed || req.TIA
 }
 
 func contains(l []string, s string) bool {

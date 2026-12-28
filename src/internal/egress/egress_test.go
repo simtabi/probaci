@@ -75,6 +75,9 @@ func TestProxyAllowsBlocksAndRecords(t *testing.T) {
 	if resp.StatusCode != http.StatusProxyAuthRequired {
 		t.Fatalf("unknown token must be refused, got %d", resp.StatusCode)
 	}
+	if got := resp.Header.Get("Proxy-Authenticate"); !strings.HasPrefix(got, "Basic ") {
+		t.Errorf("git and .NET wait for this before they send the token: %q", got)
+	}
 	evs := p.Events("job1")
 	paid := 0
 	for _, e := range evs {

@@ -122,6 +122,47 @@ unset t; cd "$HOME" && exec env WOODPECKER_AGENT_SECRET_FILE="$d/token" WOODPECK
   WOODPECKER_GRPC_SECURE=true WOODPECKER_GRPC_SKIP_VERIFY=false WOODPECKER_BACKEND="$b" WOODPECKER_AGENT_SINGLE_WORKFLOW=true WOODPECKER_AGENT_CONFIG_FILE= \
   WOODPECKER_HEALTHCHECK=false WOODPECKER_LOG_LEVEL=debug WOODPECKER_DEBUG_PRETTY=false "$r"`
 
+// inCloneBuildkite does the same for Buildkite's agent, which reads its token from a file.
+const inCloneBuildkite = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/buildkite/buildkite-agent
+{ read -r t; read -r n; read -r l; } <"$j"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no Buildkite agent in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH" ;; esac
+case ":$PATH:" in *:/opt/probaci/runners/buildkite:*) ;; *) PATH="$PATH:/opt/probaci/runners/buildkite" ;; esac; export PATH
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/token" || exit 78
+{ printf '%s' "$t" >"$d/token"; rm -f "$d/token"; } >/dev/null 2>&1 &
+unset t; cd "$HOME" && exec "$r" start --token "file://$d/token" --name "$n" --tags "$l" --build-path "$HOME/builds" --disconnect-after-job --no-color`
+
+// inCloneAzure registers the agent, which needs the token, and starts it without: what it
+// keeps of that is a key of its own. The labels are capabilities as variables.
+const inCloneAzure = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/azure
+{ read -r u; read -r t; read -r p; read -r n; read -r l; } <"$j"; rm -f "$j"
+[ -x "$r/config.sh" ] || { echo "the VM has no Azure Pipelines agent in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
+cd "$r" && VSTS_AGENT_INPUT_URL="$u" VSTS_AGENT_INPUT_AUTH=pat VSTS_AGENT_INPUT_TOKEN="$t" VSTS_AGENT_INPUT_POOL="$p" VSTS_AGENT_INPUT_AGENT="$n" VSTS_AGENT_INPUT_WORK=_work \
+  ./config.sh --unattended </dev/null || exit 78
+unset t; IFS=,; for c in $l; do case "$c" in *=*) export "$c" ;; *) export "$c=true" ;; esac; done; unset IFS
+exec ./run.sh --once`
+
+// inWindowsAzure does the same there.
+const inWindowsAzure = `$ErrorActionPreference = 'Stop'; $j = Join-Path $HOME 'probaci-jit'; $r = 'C:\probaci\runners\azure'
+$u, $t, $p, $n, $l = Get-Content $j; Remove-Item -Force $j
+if (-not (Test-Path "$r\config.cmd")) { [Console]::Error.WriteLine('the VM has no Azure Pipelines agent in it; run: probaci runners image build, or vm prepare for a VM of yours'); exit 78 }
+Set-Location $r; $env:VSTS_AGENT_INPUT_URL = $u; $env:VSTS_AGENT_INPUT_AUTH = 'pat'; $env:VSTS_AGENT_INPUT_TOKEN = $t; $env:VSTS_AGENT_INPUT_POOL = $p; $env:VSTS_AGENT_INPUT_AGENT = $n; $env:VSTS_AGENT_INPUT_WORK = '_work'
+& .\config.cmd --unattended; $code = $LASTEXITCODE; $t = $null; Get-ChildItem env:VSTS_AGENT_INPUT_* | Remove-Item; if ($code -ne 0) { exit 78 }
+foreach ($c in ($l -split ',' | Where-Object { $_ })) { $k, $v = $c -split '=', 2; if ($null -eq $v) { $v = 'true' }; Set-Item "env:$k" $v }
+& .\run.cmd --once; exit $LASTEXITCODE`
+
+// inCloneCircleCI does the same for CircleCI's runner, which reads a settings file. It
+// downloads the program that does the job by itself.
+const inCloneCircleCI = `j="$HOME/probaci-jit"; r=/opt/probaci/runners/circleci/circleci-runner
+{ read -r t; read -r u; read -r n; } <"$j"; rm -f "$j"
+[ -x "$r" ] || { echo "the VM has no CircleCI runner in it; run: probaci runners image build, or vm prepare for a VM of yours" >&2; exit 78; }
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH"; export PATH ;; esac
+d="$(mktemp -d "$HOME/probaci-XXXXXX")" && mkfifo -m 600 "$d/config.yaml" || exit 78
+{ printf 'api:\n  auth_token: "%s"\n' "$t" >"$d/config.yaml"; rm -f "$d/config.yaml"; } >/dev/null 2>&1 &
+unset t; cd "$HOME" && exec env CIRCLECI_RUNNER_API_URL="$u" CIRCLECI_RUNNER_NAME="$n" CIRCLECI_RUNNER_MODE=single-task CIRCLECI_RUNNER_MAX_RUN_TIME=24h \
+  CIRCLECI_RUNNER_WORK_DIR="$HOME/work" CIRCLECI_RUNNER_LOGGING_FORMAT=json "$r" machine --config "$d/config.yaml"`
+
 // around keeps how vmpal ended, and the registration no longer than that. The lock is its file 3.
 const around = `echo $$ >&3; exit=$1 jit=$2; shift 2
 "$@"
@@ -159,6 +200,12 @@ func VMArgs(p Pool, platform, guest, name, jit string) []string {
 		unix, windows = inCloneForgejo, "" // there is none for Windows, so no image has it
 	case "woodpecker":
 		unix, windows = inCloneWoodpecker, "" // CheckBase refuses Windows
+	case "buildkite":
+		unix, windows = inCloneBuildkite, "" // and here
+	case "azure":
+		unix, windows = inCloneAzure, inWindowsAzure
+	case "circleci":
+		unix, windows = inCloneCircleCI, "" // and here
 	}
 	start := []string{"/bin/sh", "-c", unix}
 	if guest == "windows" {
@@ -211,8 +258,8 @@ func CheckBase(ctx context.Context, bin, name, platform string) error {
 	if known && !i.Has(platform) {
 		return exitcode.New(exitcode.Environment, "%s's runner is not in the image %s", Connection{Platform: platform}.Site(), name)
 	}
-	if platform == "woodpecker" && vm.Guest == "windows" {
-		return exitcode.New(exitcode.Environment, "%s has Windows, where probaci cannot run Woodpecker's jobs yet; use a VM with Linux or macOS", name)
+	if vm.Guest == "windows" && slices.Contains([]string{"woodpecker", "buildkite", "circleci"}, platform) {
+		return exitcode.New(exitcode.Environment, "%s has Windows, where probaci cannot run %s's jobs yet; use a VM with Linux or macOS", name, Connection{Platform: platform}.Site())
 	}
 	if !known && (vm.Guest != "linux" || platform != "github") { // ci-vm made only Linux ones for GitHub
 		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)

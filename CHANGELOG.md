@@ -6,6 +6,61 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Three more CI services, seven more languages, and Pest's test selection
+
+- **Your own runners serve [Buildkite](docs/runners.md#connect-buildkite), [Azure Pipelines](docs/runners.md#connect-azure-pipelines) and
+  [CircleCI](docs/runners.md#connect-circleci)**: `runners connect buildkite|azure|circleci`, in the terminal and in the browser, one job for each
+  VM. Images hold CircleCI's runner too. They were tested with stand-ins for the servers; no job of a real account has run yet.
+- **Seven more kinds of project** in `init`: Lua, Meson, Nim, OCaml, PowerShell, Solidity and Zig. Each ran with its real tools and with a planted mistake.
+- **`probaci run --tia` works with Pest 5.** probaci brings an image with PCOV and keeps Pest's map between runs.
+- **Changed: a project reaches only the registries its own tools need.** Hosts such as CPAN or Hackage are open only where a job uses their
+  tool ([list](docs/configuration.md#registries)).
+- Failures are read from the output of Zig, Nim, dune, Alcotest, Foundry, `forge fmt` and gosec.
+- **A job of Go tests that is cut off names the tests that were still running**, so a hang is found without reading the log.
+- **Tried for real:** webhooks with Mattermost, results in sange, MongoDB, and `install.ps1` building from the source on Windows 11.
+- The docs say why Jenkins, TeamCity, GoCD, Bitbucket, Semaphore, HCP Terraform, OneDev and Crow CI [cannot be connected](docs/runners.md#other-services).
+
+### Hooks, one-step setup, more languages, and rented servers
+
+- **[Hooks](docs/hooks.md)**: `hooks:` starts commands, sends webhooks (JSON, Slack or Discord, signed if you want) or reports to GitHub,
+  GitLab and sange before a run, after each job and after the run. A hook that a branch adds or changes sends nothing until it is merged.
+  `probaci notify` shows or sends a test message.
+- **`probaci setup`** prepares a project in one step, and the install scripts build probaci from the source while there is no release.
+  FreeBSD, and Linux on riscv64, ppc64le and s390x, are new.
+- **`probaci run --tia`** runs only the tests a change can break, for Go, Vitest and Jest. It is for while you work and never enough to push.
+- **16 more kinds of project** in `init`: C and C++ with CMake, Clojure, Crystal, Deno, Erlang, Gleam, Haskell, Julia, Kubernetes, OpenAPI, OpenTofu, Perl,
+  Protobuf, R, Scala and SQL. Each ran with its real tools ([list](docs/detectors.md#what-is-recognised)).
+- **More tools**: Psalm, PHP_CodeSniffer, Deptrac, Rector, stylelint, knip, ty, pyrefly, Bandit, Brakeman, Sorbet and Dialyzer where a project uses
+  them; OSV-Scanner and zizmor with `init --with osv,workflows`.
+- **20 services for tests**, 14 of them new, each with a check that it is ready. `ready:` does the same for an image of your own. MariaDB and
+  OpenSearch projects are tested with those, no longer with MySQL and Elasticsearch.
+- **[A rented server for each job](docs/servers.md#a-server-for-each-job)** of GitHub: `runners pool add --backend server`, at Hetzner Cloud.
+- **[Privacy and compliance](docs/privacy.md)**: `probaci privacy` lists what is kept and what leaves this computer. `clean --baselines` removes every
+  run. The page names the controls that help with HIPAA, FERPA and the GDPR.
+- **Fixed: Maven, Gradle, Poetry, Pipenv, uv, Ruby and Elixir projects could not install in a container**, as their images lacked the tool, a
+  compiler or certificates, or the tool did not know of probaci's proxy.
+- **Fixed: PHP projects needed an image of their own**, because the default one has no Composer.
+- **Fixed: images with a program of their own as entry point** (Terraform, Buf) could not run a job.
+- Failures are read from the output of RSpec, ExUnit, RuboCop, Sorbet, Gleam, Erlang, Clojure, Julia, Perl, R, SQLFluff, Terraform, OpenTofu and Redocly.
+- **Fixed: a service that stops** is reported at once with its last words, not after two minutes.
+- When a registry's download limit stops a job, probaci says so and names the ways out.
+
+### Better results in more languages, and statuses at GitLab
+
+- **`probaci status post` works with GitLab**, on gitlab.com or, with `--api-url`, on a server of your own. It needs `GITLAB_TOKEN`
+  with the `api` scope.
+- **A result for each test** of Bun, Node's own test runner, Playwright, `cargo test` and .NET. `parser: cargo-test` is new, and
+  `junit:` takes `.trx` files.
+- **File and line for the errors** of rustc, clippy, rustfmt, MSBuild, `dotnet format`, Maven, Kotlin, `dart analyze`, oxlint, xo and
+  standard. The same line is listed once, and warnings only when there is no error.
+- `init` runs oxlint, xo and standard where a project uses them, checks the lock files of Swift, Dart and Elixir for known
+  vulnerabilities, finds Visual Basic projects, and finds the services that .NET, Swift and Dart projects need.
+- **Fixed: .NET and Swift could not download their packages in a container.** probaci's proxy did not ask for the job's name the way
+  they expect, so every download was refused with status 407.
+- **Fixed: `cargo fmt` and `cargo clippy` could not run in a container.** The official Rust image has neither, so the install step
+  fetches them once.
+- `probaci runners doctor` asks GitHub until when it accepts the runner probaci uses, instead of only estimating it.
+
 ### Where jobs can run, and what comes next
 
 - **[Servers that save CI minutes](docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,

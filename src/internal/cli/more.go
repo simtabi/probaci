@@ -60,16 +60,19 @@ func cmdStatus(g *globals) *cobra.Command {
 	var apiURL, runID string
 	post := &cobra.Command{
 		Use:   "post [path]",
-		Short: "Post a GitHub commit status for HEAD from the last passing run",
+		Short: "Post a commit status to GitHub or GitLab for HEAD from the last passing run",
 		Long: `post sets the commit status (context from remote.status_context, default
 probaci/pre-push) on the exact HEAD commit. It refuses unless the run passed, was
 a whole pre-push or full tier (not partial), ran on a clean tree at that commit,
 its record hash verifies, and this machine's key signed it. The description carries short forms of the config
 hash, the image digest and the record hash; the full values are in --json.
 
-The token comes from GITHUB_TOKEN or GH_TOKEN, else ` + "`gh auth token`" + `. It needs
-permission to write commit statuses on the repository.`,
-		Example: "  probaci status post\n  probaci status post --dry-run --json",
+It asks the server that origin is on. For GitHub the token comes from GITHUB_TOKEN or
+GH_TOKEN, else ` + "`gh auth token`" + `, and needs permission to write commit statuses. For
+GitLab it comes from GITLAB_TOKEN and needs the api scope and the Developer role; the
+status is a job of the commit's newest pipeline, or of one that GitLab makes for it.
+A server of your own is named with --api-url.`,
+		Example: "  probaci status post\n  probaci status post --dry-run --json\n  probaci status post --api-url https://git.example.com/api/v4",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			notPosted := func(why string) error {
@@ -102,14 +105,14 @@ permission to write commit statuses on the repository.`,
 			}
 			p.DryRun = dry
 			if !dry {
-				tok, err := status.Token(apiURL)
+				send, err := status.Sender(root, apiURL)
 				if err != nil {
 					if ifConfigured {
 						return notPosted(err.Error())
 					}
 					return exitcode.New(exitcode.Environment, "%v", err)
 				}
-				code, err := status.Client{BaseURL: apiURL, Token: tok}.Send(c.Context(), p.Repo, p.SHA, p.Payload)
+				code, err := send(c.Context(), p.Repo, p.SHA, p.Payload)
 				p.HTTPStatus = code
 				if ifConfigured && errors.Is(err, status.ErrNotPushed) {
 					return notPosted(err.Error())
@@ -129,7 +132,7 @@ permission to write commit statuses on the repository.`,
 	}
 	post.Flags().BoolVar(&dry, "dry-run", false, "check eligibility and print the payload without posting")
 	post.Flags().BoolVar(&ifConfigured, "if-configured", false, "do nothing (exit 0) when not configured or not eligible; for hooks")
-	post.Flags().StringVar(&apiURL, "api-url", "https://api.github.com", "GitHub API base URL (GitHub Enterprise: https://HOST/api/v3)")
+	post.Flags().StringVar(&apiURL, "api-url", "", "API base URL of another server (GitHub Enterprise: https://HOST/api/v3, GitLab: https://HOST/api/v4)")
 	post.Flags().StringVar(&runID, "run", "", "run ID to post (default: the last run)")
 	c.AddCommand(post)
 	return c

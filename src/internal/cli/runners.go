@@ -40,7 +40,7 @@ func connectionName(place string) string {
 
 func runnersConnect(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets\n  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners"}
-	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"), connectWoodpecker(g))
+	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"), connectWoodpecker(g), connectBuildkite(g), connectAzure(g), connectCircleCI(g))
 	return c
 }
 
@@ -146,6 +146,70 @@ never the token.`,
 	return c
 }
 
+func connectBuildkite(g *globals) *cobra.Command {
+	return connectService(g, "buildkite", "https://api.buildkite.com/v2", &cobra.Command{
+		Use: "buildkite <ORGANISATION/CLUSTER>", Short: "Add a cluster of Buildkite",
+		Long: `buildkite adds a cluster, by its name or its ID, after asking Buildkite whether the token
+may manage its agents. One with a pipeline that is public or builds pull requests from
+forks is refused, because people you did not invite could run code on this computer.
+
+The token is an API access token with the scopes read_agents, write_agents, read_clusters,
+write_clusters, read_builds and read_pipelines, of someone who manages the cluster. Each
+agent gets a token of its own, for one queue and one hour. Only where the API token is
+gets kept, never the token.`,
+		Example: "  probaci runners connect buildkite 'acme/Default cluster' --token-from keychain:acme-buildkite\n  probaci runners pool add fast --on default-cluster --labels queue=linux",
+	})
+}
+
+func connectAzure(g *globals) *cobra.Command {
+	return connectService(g, "azure", "https://dev.azure.com", &cobra.Command{
+		Use: "azure <ORGANISATION/POOL>", Short: "Add an agent pool of Azure Pipelines",
+		Long: `azure adds a self-hosted agent pool after asking Azure DevOps whether the token may manage
+its agents. An organisation with a public project, or with a pipeline that builds pull
+requests from forks, is refused, because people you did not invite could run code on
+this computer.
+
+The token is a personal access token with the scopes Agent Pools (read and manage),
+Build (read) and Project and Team (read), of someone who administers the pool. Azure has
+no token for one agent, so each VM gets this one to register with; it is gone from there
+before the agent asks for a job. Only where it is gets kept, never the token.`,
+		Example: "  probaci runners connect azure acme/office --token-from keychain:acme-azure\n  probaci runners connect azure tfs/office --api-url https://tfs.example.com --token-from env:AZURE_TOKEN",
+	})
+}
+
+func connectCircleCI(g *globals) *cobra.Command {
+	return connectService(g, "circleci", "https://runner.circleci.com/api/v3", &cobra.Command{
+		Use: "circleci <NAMESPACE/CLASS>", Short: "Add a resource class of CircleCI",
+		Long: `circleci adds a resource class for self-hosted runners after asking CircleCI for its
+runners. Two tokens are needed: a personal API token, to see what waits, and the token of
+the resource class, which its runners start with and CircleCI shows once, when you make
+the class. Only where they are gets kept, never the tokens.
+
+CircleCI gives self-hosted runners no job of a public project that builds pull requests
+from forks. It says nothing about a class's projects, so probaci cannot check that itself.`,
+		Example: "  probaci runners connect circleci acme/office --token-from keychain:acme-circleci --runner-token-from keychain:acme-office-class",
+	})
+}
+
+// connectService finishes the command of a service that has organisations, and in them what
+// its agents belong to.
+func connectService(g *globals, platform, api string, c *cobra.Command) *cobra.Command {
+	conn := fleet.Connection{Platform: platform}
+	var dry bool
+	c.Args = cobra.ExactArgs(1)
+	c.RunE = func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], true, dry) }
+	c.Flags().StringVar(&conn.Token, "token-from", "", "where the token is: env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
+	c.Flags().StringVar(&conn.API, "api-url", api, "API address, for a server of your own")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask the service, but keep nothing")
+	_ = c.MarkFlagRequired("token-from")
+	if platform == "circleci" {
+		c.Flags().StringVar(&conn.Runner, "runner-token-from", "", "where the token of the resource class is, in the same way")
+		_ = c.MarkFlagRequired("runner-token-from")
+	}
+	return c
+}
+
 // connect adds a place once its platform has said that the token will do.
 func connect(cc *cobra.Command, g *globals, conn fleet.Connection, place string, whole, dry bool) error {
 	if whole {
@@ -223,7 +287,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab, gitea, forgejo or woodpecker, adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect followed by another service, adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {
@@ -283,6 +347,7 @@ func change(c *cobra.Command, dry bool, f func(*fleet.Setup) error) (*fleet.Setu
 // poolFlags are what a pool can be told, and copies those that were given to another.
 type poolFlags struct {
 	p          fleet.Pool
+	server     fleet.Server
 	understood bool
 	flags      *pflag.FlagSet
 }
@@ -291,7 +356,7 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	v := &poolFlags{flags: c.Flags()}
 	f, p := c.Flags(), &v.p
 	f.StringVar(&p.On, "on", "", "the connection it serves")
-	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container or host")
+	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container, server (rented at Hetzner for each job; it costs money) or host")
 	f.StringSliceVar(&p.Labels, "labels", nil, "labels a job asks for, or tags in GitLab (at GitHub self-hosted is always one)")
 	f.IntVar(&p.Min, "min", 0, "how many wait for work")
 	f.IntVar(&p.Max, "max", 1, "how many run at once")
@@ -299,6 +364,10 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	f.StringVar(&p.Memory, "memory", "8g", "memory for each")
 	f.StringVar(&p.Image, "image", "", "container image with GitHub's runner, as NAME@sha256:… (default: GitHub's own)")
 	f.StringVar(&p.VM, "vm", "", "the VM to clone for each job (default: "+fleet.BaseVM+")")
+	f.StringVar(&v.server.Type, "server-type", "", "with --backend server: Hetzner's name of the size, such as cx33 (x64) or cax21 (arm64)")
+	f.StringVar(&v.server.Region, "server-region", "", "with --backend server: where, such as nbg1 (default: Hetzner chooses)")
+	f.StringVar(&v.server.Token, "server-token-from", "", "with --backend server: where Hetzner's token is kept: env:NAME, keychain:NAME or op://…")
+	f.StringVar(&v.server.Image, "server-image", "", "with --backend server: Hetzner's image (default: "+fleet.ServerImage+")")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
 	f.BoolVar(&v.understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
 	return v
@@ -313,6 +382,22 @@ func (v *poolFlags) check() error {
 
 // onto changes in p what was given.
 func (v *poolFlags) onto(p *fleet.Pool) {
+	given := func(name string) bool { return v.flags.Changed(name) }
+	if p.Backend == "server" || given("backend") && v.p.Backend == "server" {
+		s := fleet.Server{}
+		if p.Server != nil {
+			s = *p.Server
+		}
+		for name, to := range map[string][2]*string{"server-type": {&s.Type, &v.server.Type}, "server-region": {&s.Region, &v.server.Region}, "server-token-from": {&s.Token, &v.server.Token}, "server-image": {&s.Image, &v.server.Image}} {
+			if given(name) {
+				*to[0] = *to[1]
+			}
+		}
+		p.Server = &s
+	}
+	if given("backend") && v.p.Backend != "server" {
+		p.Server = nil
+	}
 	for name, set := range map[string]func(){
 		"on": func() { p.On = v.p.On }, "backend": func() { p.Backend = v.p.Backend }, "labels": func() { p.Labels = v.p.Labels },
 		"min": func() { p.Min = v.p.Min }, "max": func() { p.Max, p.Limit = v.p.Max, 0 },
@@ -326,6 +411,10 @@ func (v *poolFlags) onto(p *fleet.Pool) {
 }
 
 func describePool(w io.Writer, done string, p fleet.Pool) {
+	if p.Server != nil {
+		fmt.Fprintf(w, "%s %s: %d to %d rented servers of type %s for %s, labels %s; each costs money until its job ends\n", done, p.Name, p.Min, p.Max, p.Server.Type, p.On, strings.Join(p.Labels, ", "))
+		return
+	}
 	fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s\n", done, p.Name, p.Min, p.Max, p.Backend, p.On, strings.Join(p.Labels, ", "))
 }
 
@@ -357,6 +446,9 @@ and Forgejo a pool needs a label.`,
 			}
 			if err := v.check(); err != nil {
 				return err
+			}
+			if v.p.Backend == "server" || v.server != (fleet.Server{}) {
+				v.p.Server = &v.server
 			}
 			s, err := change(cc, dry, func(s *fleet.Setup) error { return s.AddPool(v.p) })
 			if err != nil {

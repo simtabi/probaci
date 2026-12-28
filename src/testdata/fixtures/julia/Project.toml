@@ -1,0 +1,9 @@
+name = "Shop"
+uuid = "7c1f3a52-0d4e-4a5b-9b1e-2f6c8d9e0a11"
+version = "0.1.0"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]

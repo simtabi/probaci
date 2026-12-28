@@ -52,6 +52,7 @@ type Check struct {
 	Name    string   `json:"name" yaml:"name"`
 	Kind    string   `json:"kind" yaml:"kind"`
 	Run     string   `json:"run,omitempty" yaml:"run,omitempty"`
+	TIA     string   `json:"tia,omitempty" yaml:"tia,omitempty"` // runs only the tests a change can break
 	Builtin string   `json:"builtin,omitempty" yaml:"builtin,omitempty"`
 	Tiers   []string `json:"tiers" yaml:"tiers"`
 	Parser  string   `json:"parser,omitempty" yaml:"parser,omitempty"`
@@ -450,28 +451,46 @@ func aiProviders(manifests ...string) []string {
 	return out
 }
 
+// knownServices are the words in a project's files that tell of a service it uses. One
+// is left out where the service in not was found. Laravel lists memcached and Mailpit in
+// every .env.example, so only a client or an image counts for those.
+var knownServices = []struct {
+	name, not string
+	marks     []string
+}{
+	{"pgvector", "", []string{"pgvector"}},
+	{"postgres", "pgvector", []string{"postgres", "pgsql", "psycopg", "\"pg\"", "github.com/jackc/pgx", "github.com/lib/pq", "npgsql"}},
+	{"mariadb", "", []string{"mariadb"}},
+	{"mysql", "mariadb", []string{"mysql", "pymysql", "mysql2"}},
+	{"valkey", "", []string{"valkey"}},
+	{"redis", "valkey", []string{"redis", "predis", "ioredis"}},
+	{"mongo", "", []string{"mongodb", "mongoose", "pymongo"}},
+	{"rabbitmq", "", []string{"rabbitmq", "amqplib", "pika"}},
+	{"kafka", "", []string{"kafka"}},
+	{"nats", "", []string{"nats-io/nats.go", "nats-py", "\"nats\"", "async-nats", "nats.net", "image: nats"}},
+	{"elasticsearch", "", []string{"elasticsearch"}},
+	{"opensearch", "", []string{"opensearch"}},
+	{"meilisearch", "", []string{"meilisearch"}},
+	{"qdrant", "", []string{"qdrant"}},
+	{"clickhouse", "", []string{"clickhouse"}},
+	{"cassandra", "", []string{"cassandra", "gocql"}},
+	{"neo4j", "", []string{"neo4j"}},
+	{"memcached", "", []string{"pymemcache", "pylibmc", "gomemcache", "ext-memcached", "\"memcached\"", "image: memcached"}},
+	{"mailpit", "", []string{"image: axllent/mailpit", "image: mailhog/"}},
+	{"moto", "", []string{"image: motoserver/moto"}},
+}
+
 // servicesIn scans manifests, compose files and env examples for backing services.
 func servicesIn(t Tree, dir string, manifests ...string) []string {
 	text := strings.ToLower(strings.Join(manifests, "\n") + t.Read(join(dir, ".env.example")) +
 		t.Read(join(dir, "docker-compose.yml")) + t.Read(join(dir, "compose.yaml")) + t.Read(join(dir, "compose.yml")) + t.Read(join(dir, "docker-compose.yaml")))
 	var out []string
-	if has(text, "postgres", "pgsql", "psycopg", "\"pg\"", "github.com/jackc/pgx", "github.com/lib/pq", "npgsql") {
-		out = append(out, "postgres")
+	for _, k := range knownServices {
+		// The more exact name comes first: a client for the general one speaks to both.
+		if has(text, k.marks...) && !slices.Contains(out, k.not) {
+			out = append(out, k.name)
+		}
 	}
-	if has(text, "mysql", "mariadb", "pymysql", "mysql2") {
-		out = append(out, "mysql")
-	}
-	if has(text, "redis", "predis", "ioredis") {
-		out = append(out, "redis")
-	}
-	if has(text, "mongodb", "mongoose", "pymongo") {
-		out = append(out, "mongo")
-	}
-	if has(text, "rabbitmq", "amqplib", "pika") {
-		out = append(out, "rabbitmq")
-	}
-	if has(text, "elasticsearch", "opensearch") {
-		out = append(out, "elasticsearch")
-	}
+	slices.Sort(out)
 	return out
 }

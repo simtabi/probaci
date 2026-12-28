@@ -101,6 +101,16 @@ func (g GitHub) Usable(ctx context.Context, c Connection) error {
 	return err
 }
 
+// LastDay is when GitHub stops giving jobs to the runner probaci uses. It is zero while
+// GitHub has not set one.
+func (g GitHub) LastDay(ctx context.Context, c Connection) (time.Time, error) {
+	var got struct {
+		Runtime time.Time `json:"runtime_deprecates_at"`
+	}
+	err := g.get(ctx, c.path()+"/actions/runners/deprecations/"+runnerVersion, &got)
+	return got.Runtime, err
+}
+
 // Open says why anyone could run code on this computer through the place, or "" when
 // only its members can.
 func (g GitHub) Open(ctx context.Context, c Connection) (string, error) {
@@ -321,16 +331,23 @@ func Pace(asked, limit, connections int) time.Duration {
 
 // serves reports whether a runner with the labels has gets a job that asks for wants. In
 // GitLab one without any gets the jobs without, and in Woodpecker every runner gets those.
-// Only GitHub and Gitea take no notice of capitals.
+// Only GitHub, Gitea and Azure take no notice of capitals. In Azure and CircleCI a job that
+// asks for nothing is for every agent of the pool, and in Buildkite * is any value.
 func (c Connection) serves(has, wants []string) bool {
 	same := strings.EqualFold
-	if c.Platform != "github" && c.Platform != "gitea" {
+	if !slices.Contains([]string{"github", "gitea", "azure"}, c.Platform) {
 		same = func(a, b string) bool { return a == b }
+	}
+	if c.Platform == "buildkite" {
+		same = func(a, b string) bool {
+			key, any := strings.CutSuffix(b, "=*")
+			return a == b || any && strings.HasPrefix(a, key+"=")
+		}
 	}
 	for _, w := range wants {
 		if !slices.ContainsFunc(has, func(h string) bool { return same(h, w) }) {
 			return false
 		}
 	}
-	return len(wants) > 0 || c.Platform == "woodpecker" || c.Platform == "gitlab" && len(has) == 0
+	return len(wants) > 0 || slices.Contains([]string{"woodpecker", "azure", "circleci"}, c.Platform) || c.Platform == "gitlab" && len(has) == 0
 }

@@ -27,7 +27,7 @@ func Generate(res *detect.Result) *Config {
 		}
 		for _, ch := range p.Checks {
 			j := Job{
-				Name: ch.Name, Kind: ch.Kind, Tiers: ch.Tiers, Dir: p.Dir, Run: ch.Run, Builtin: ch.Builtin,
+				Name: ch.Name, Kind: ch.Kind, Tiers: ch.Tiers, Dir: p.Dir, Run: ch.Run, TIA: ch.TIA, Builtin: ch.Builtin,
 				Image: img, Parser: ch.Parser, JUnit: ch.JUnit, SARIF: ch.SARIF, Paths: ch.Paths, Tool: ch.Tool, Network: ch.Network,
 			}
 			if ch.Image != "" {
@@ -47,7 +47,7 @@ func Generate(res *detect.Result) *Config {
 				j.Network = "none"
 			}
 			// These formatters come with the language and read no package of the project.
-			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem != "go" && p.Ecosystem != "rust" && p.Ecosystem != "dart"
+			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem != "go" && p.Ecosystem != "dart"
 			if p.Install != "" && needsDeps && ch.Image == "" {
 				j.Install = p.Install
 			}
@@ -91,7 +91,9 @@ func Generate(res *detect.Result) *Config {
 	if len(services) > 0 {
 		c.Services = map[string]Service{}
 		for s := range services {
-			c.Services[s] = ServiceImages[s]
+			own := ServiceImages[s]
+			own.Ready = nil // the built-in one is used while the file names none
+			c.Services[s] = own
 		}
 	}
 	c.Guardrails = Guardrails{BaseBranch: "main", ApprovalsFile: ".probaci/approvals.yml", MaxTestDrop: 0}
