@@ -1,0 +1,9 @@
+  /work/a.js:1:10: 'f' is defined but never used. (no-unused-vars)
+  /work/a.js:1:11: Missing space before function parentheses. (space-before-function-paren)
+  /work/a.js:1:16: Unexpected 'debugger' statement. (no-debugger)
+  /work/a.js:1:41: Expected a conditional expression and instead saw an assignment. (no-cond-assign)
+  /work/a.js:1:41: Unexpected constant condition. (no-constant-condition)
+  /work/a.js:1:41: 'x' is assigned a value but never used. (no-unused-vars)
+  /work/a.js:1:48: Empty block statement. (no-empty)
+standard: Use JavaScript Standard Style (https://standardjs.com)
+standard: Run `standard --fix` to automatically fix some problems.

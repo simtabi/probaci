@@ -33,17 +33,17 @@ Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/
 
 | Detector | Recognises |
 |---|---|
-| node | npm, pnpm, yarn, bun; vitest, jest, mocha, playwright, cypress; eslint, biome, prettier; React, Next, Vue, Svelte, Angular, Express, Nest, Electron, React Native; pnpm/npm/yarn/bun workspaces, Turborepo, Nx, Lerna, Rush |
+| node | npm, pnpm, yarn, bun; vitest, jest, mocha, playwright, cypress, `node --test`, `bun test`; eslint, biome, oxlint, xo, standard, prettier; React, Next, Vue, Svelte, Angular, Express, Nest, Electron, React Native; pnpm/npm/yarn/bun workspaces, Turborepo, Nx, Lerna, Rush |
 | php | Composer, Laravel, Symfony; Pest, PHPUnit; Pint, PHP-CS-Fixer, PHPStan/Larastan; migrations; Composer path repositories |
 | python | pip, uv, poetry, pipenv; pytest; ruff, black, mypy, pyright; Django, FastAPI, Flask, Airflow, dbt |
 | go | modules, `go.work`, `replace => ../x`; gofmt, vet, golangci-lint, govulncheck |
 | rust | Cargo, workspaces; rustfmt, clippy, cargo-audit |
 | jvm | Maven (and `mvnw`), Gradle (and `gradlew`), Kotlin, Spring Boot, Android |
-| dotnet | solutions and projects (a project under a solution is not double-counted) |
+| dotnet | solutions and projects in C#, F# and Visual Basic (a project under a solution is not double-counted) |
 | ruby | Bundler, Rails, RSpec, minitest, RuboCop, bundler-audit |
-| swift | SwiftPM, Xcode projects; iOS/macOS targets flagged as needing macOS |
-| dart | Dart and Flutter |
-| elixir | Mix, Phoenix, Credo, mix_audit |
+| swift | SwiftPM, Xcode projects; trivy on `Package.resolved`; iOS/macOS targets flagged as needing macOS |
+| dart | Dart and Flutter; trivy on `pubspec.lock` |
+| elixir | Mix, Phoenix, Credo, mix_audit; trivy on `mix.lock` |
 | infra | Terraform (fmt, validate, tflint), Helm, Pulumi, Ansible |
 | docker | Dockerfiles: hadolint, trivy, and a warning for any base image not pinned by digest |
 | shell | shellcheck, shfmt |
@@ -99,7 +99,7 @@ Concurrency: each git worktree has its own `.probaci/`, every run has a unique I
 | Coverage | per job, checked by the `coverage` builtin | Go profiles, lcov, Cobertura |
 | Human summary | stdout, `runs/<id>/summary.txt` | people |
 
-Parsers turn tool output into failures: JUnit XML, SARIF, `go test -json`, and a generic `file:line[:col]: message` parser that covers go vet, eslint (unix), ruff (concise), phpstan (raw), shellcheck (gcc), tsc, rubocop (emacs) and most compilers. A failing job with no recognisable lines still yields a failure with the tail of its log, so nothing fails silently. A job whose network access failed (DNS, TLS, refused connections) is reported as an environment error, because fixing code would not help.
+Parsers turn tool output into failures: JUnit XML, TRX (.NET), SARIF, `go test -json`, the text of `cargo test`, and a generic `file:line[:col]: message` parser that covers go vet, eslint (unix), ruff (concise), phpstan (raw), shellcheck (gcc), tsc, rubocop (emacs), oxlint, xo, standard, rustc, clippy, rustfmt, MSBuild, `dotnet format`, Maven, Kotlin, `dart analyze` and most other compilers. Warnings are listed only when there is no error. A failing job with no recognisable lines still yields a failure with the tail of its log, so nothing fails silently. A job whose network access failed (DNS, TLS, refused connections) is reported as an environment error, because fixing code would not help.
 
 ## Why the guardrails are diff-based
 

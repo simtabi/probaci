@@ -228,6 +228,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host, _, _ = net.SplitHostPort(r.Host)
 	}
 	if !known {
+		// git and .NET send their name only once they are asked for it this way.
+		w.Header().Set("Proxy-Authenticate", `Basic realm="probaci"`)
 		http.Error(w, "probaci egress: unknown job token", http.StatusProxyAuthRequired)
 		return
 	}

@@ -60,8 +60,8 @@
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
 | `install` | dependency install, run once per package per run with registry network. One that takes too long gives exit 6 and one that cannot reach the network exit 4, as for `run`; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
-| `parser` | `generic`, `go-test`, `junit`, `sarif`, `eslint-unix`, `none` |
-| `junit`, `sarif` | report globs; `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
+| `parser` | `generic`, `go-test`, `cargo-test`, `junit`, `sarif`, `eslint-unix`, `none` |
+| `junit`, `sarif` | report globs; `junit` takes .NET's `.trx` files too. `$PROBACI_OUT` is the job's output directory. A declared report that is missing or unreadable fails the job |
 | `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |

@@ -16,7 +16,7 @@ Twenty-six commands, each with `--help`, examples and `--json`.
 | `vendor run [path]` | the CI jobs in the vendor's own local runner, with arguments for it after `--`. These programs run as you, outside the sandbox, and their result is not a run: no hook or status counts it. Exit 1 when one fails, 4 when it is not installed |
 | `hooks install\|uninstall [path]` | git hooks for the project in `path`; `--manager git\|lefthook\|auto` |
 | `status [path]` | configuration and last run |
-| `status post [path]` | GitHub commit status for HEAD, on github.com or, with `--api-url`, on a GitHub Enterprise server; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
+| `status post [path]` | Commit status for HEAD on GitHub or GitLab, wherever `origin` is; `--api-url` names a server of your own; `--dry-run`, `--if-configured`, `--api-url`, `--run` |
 | `verify <record.json>` | check a record's hash and signature, and whether this machine signed it |
 | `vm build <template>` | `packer init` and `packer build` on `vm/packer/<template>`; `--only` |
 | `vm start\|reset\|stop <name>` | lifecycle of a VM declared in the config |

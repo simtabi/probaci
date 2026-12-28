@@ -47,7 +47,7 @@ func Generate(res *detect.Result) *Config {
 				j.Network = "none"
 			}
 			// These formatters come with the language and read no package of the project.
-			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem != "go" && p.Ecosystem != "rust" && p.Ecosystem != "dart"
+			needsDeps := j.Kind != detect.KindFormat || p.Ecosystem != "go" && p.Ecosystem != "dart"
 			if p.Install != "" && needsDeps && ch.Image == "" {
 				j.Install = p.Install
 			}

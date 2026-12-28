@@ -598,13 +598,7 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 	if err != nil {
 		return -1, envErr("%v", err)
 	}
-	wd := s.VM.Workdir
-	if wd == "" {
-		wd = "/tmp/probaci"
-		if s.VM.OS == "windows" {
-			wd = "C:/probaci"
-		}
-	}
+	wd := guestDir(*s.VM)
 	// Without ssh:, Vagrant finds the machine by its Vagrantfile's folder.
 	remote := func(stdin io.Reader, stdout io.Writer, script string) (int, error) {
 		err := run(ctx, s.VM.Dir, stdin, stdout, ssh[0], append(slices.Clone(ssh[1:]), script)...)
@@ -680,6 +674,17 @@ func (v VMExec) Exec(ctx context.Context, s Spec) (int, error) {
 		return code, envErr("copy %s/out back from %s: %v", wd, s.VM.Name, err)
 	}
 	return code, nil
+}
+
+// guestDir is the folder in a VM that a job runs in.
+func guestDir(v config.VM) string {
+	switch {
+	case v.Workdir != "":
+		return v.Workdir
+	case v.OS == "windows":
+		return "C:/probaci"
+	}
+	return "/tmp/probaci"
 }
 
 // remotePath quotes p for the guest's shell, keeping a leading ~ expandable so

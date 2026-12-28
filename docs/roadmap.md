@@ -15,7 +15,7 @@ flowchart LR
 
 | Part | What you get |
 |---|---|
-| 1 | results for each test in Bun, Node.js, Playwright, Rust and .NET; file and line for errors of Rust, .NET, Maven, Kotlin and Dart; commit statuses at GitLab |
+| 1, built | results for each test in Bun, Node.js, Playwright, Rust and .NET; file and line for errors of Rust, .NET, Maven, Kotlin and Dart; known vulnerabilities in Swift, Dart and Elixir; commit statuses at GitLab |
 | 2 | `--tia`: only the tests a change can break, first for Go, Pest, Vitest and Jest |
 | 3 | Buildkite, Azure Pipelines and CircleCI; a quicker way to hear of GitHub's jobs |
 | 4 | a VM or a rented server for each job on Linux, so GitLab, Gitea, Forgejo and Woodpecker run there too |

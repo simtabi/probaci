@@ -150,9 +150,9 @@ probaci status post
 | | GitHub | GitLab |
 |---|---|---|
 | Written with | `POST /repos/{owner}/{repo}/statuses/{sha}` | `POST /projects/:id/statuses/:sha` |
-| Token | *Commit statuses: write*, or `repo:status` | one that may write to the project |
+| Token | *Commit statuses: write*, or `repo:status` | `GITLAB_TOKEN` with the `api` scope and the Developer role |
 | Can it be required? | yes, but not in private repositories of the free plan | not checked |
-| In probaci | yes | [planned](roadmap.md) |
+| In probaci | yes | yes |
 
 [Trust after push](trust.md) says why a reviewer can believe such a status.
 

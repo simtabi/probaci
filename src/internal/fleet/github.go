@@ -101,6 +101,16 @@ func (g GitHub) Usable(ctx context.Context, c Connection) error {
 	return err
 }
 
+// LastDay is when GitHub stops giving jobs to the runner probaci uses. It is zero while
+// GitHub has not set one.
+func (g GitHub) LastDay(ctx context.Context, c Connection) (time.Time, error) {
+	var got struct {
+		Runtime time.Time `json:"runtime_deprecates_at"`
+	}
+	err := g.get(ctx, c.path()+"/actions/runners/deprecations/"+runnerVersion, &got)
+	return got.Runtime, err
+}
+
 // Open says why anyone could run code on this computer through the place, or "" when
 // only its members can.
 func (g GitHub) Open(ctx context.Context, c Connection) (string, error) {

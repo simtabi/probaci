@@ -53,3 +53,36 @@ func TestAStatusForACommitGitHubLacks(t *testing.T) {
 	set(http.StatusCreated, "{}")
 	post(0, "probaci/pre-push", "--if-configured")
 }
+
+// The same command posts to GitLab when that is where the project is.
+func TestAStatusGoesToTheProjectsGitLab(t *testing.T) {
+	testutil.RequireListen(t)
+	testutil.Isolate(t)
+	t.Setenv("GITLAB_TOKEN", testutil.Hex(t, 20))
+	paths := make(chan string, 9)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.EscapedPath()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer api.Close()
+	dir := testutil.Repo(t, map[string]string{
+		".probaci.yml": "version: 1\nrunner: {isolation: host}\njobs:\n  - {name: a, kind: custom, tiers: [pre-push], run: 'true'}\n",
+		".gitignore":   ".probaci/\n",
+	})
+	testutil.Git(t, dir, "remote", "add", "origin", api.URL+"/group/sub/app.git")
+	if out, code := pbc(t, dir, "run", "--tier", "pre-push", "--json"); code != 0 {
+		t.Fatal(out)
+	}
+	args := []string{"status", "post", "--api-url", api.URL + "/api/v4"}
+	if out, code := pbc(t, dir, append(args, "--dry-run")...); code != 0 || !strings.Contains(out, "would post probaci/pre-push=success on group/sub/app@") || len(paths) != 0 {
+		t.Errorf("exit %d, %d sent: %s", code, len(paths), out)
+	}
+	out, code := pbc(t, dir, args...)
+	if code != 0 || len(paths) != 1 {
+		t.Fatalf("exit %d, %d sent: %s", code, len(paths), out)
+	}
+	if got := <-paths; !strings.HasPrefix(got, "/api/v4/projects/group%2Fsub%2Fapp/statuses/") {
+		t.Error(got)
+	}
+}

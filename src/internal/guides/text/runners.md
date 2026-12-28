@@ -265,7 +265,7 @@ Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work 
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 
-The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner some time after a newer one is out. probaci counts 63 days, which was a little before the real date for the versions looked up in December 2026. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
+The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner some time after a newer one is out. probaci counts 63 days, which was a little before the real date for the versions looked up in December 2026. `probaci runners pins --check` says when that is. `probaci runners doctor` asks GitHub for the real date with the token of your connection, and keeps the estimate where the server does not answer; `--image NAME@sha256:…` chooses a newer one before probaci does.
 
 ## What they did
 

@@ -637,7 +637,7 @@ var DefaultPaidHosts = []string{
 // DefaultRegistries is the egress allowlist for dependency installs.
 var DefaultRegistries = []string{
 	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
-	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io",
+	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io", "static.rust-lang.org",
 	"repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "api.nuget.org", "rubygems.org", "index.rubygems.org", "pub.dev", "hex.pm", "repo.hex.pm",
 	"registry.terraform.io", "releases.hashicorp.com", "deb.debian.org", "security.debian.org", "dl-cdn.alpinelinux.org", "osv.dev", "api.osv.dev", "mirror.gcr.io",
 }

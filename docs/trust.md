@@ -7,6 +7,7 @@ Reviewers need to know a local run really passed, for this exact commit, under t
 ```sh
 probaci status post            # after a passing pre-push run on a clean tree
 probaci status post --dry-run --json
+probaci status post --api-url https://git.example.com/api/v4   # a GitLab of your own
 ```
 
 posts `probaci/pre-push` (`remote.status_context`) = `success` on HEAD, with a description carrying the first eight characters of the config hash, the image digest (a hash over every image reference the run used) and the record hash. `--json` prints the full values. It refuses unless the run passed, was a whole pre-push or full tier (not `--job`, `--changed-only` or `--only-failed`), ran on a clean tree at that commit, its record hash verifies, and this machine's key signed it. Post from the machine that ran the tier. Anyone can check a record:
@@ -15,7 +16,16 @@ posts `probaci/pre-push` (`remote.status_context`) = `success` on HEAD, with a d
 probaci verify .probaci/runs/<id>/record.json
 ```
 
-Records are signed with an ed25519 key kept in the user's config directory (`~/Library/Application Support/probaci` on macOS, `~/.config/probaci` on Linux), outside every project, so a sandboxed agent that sees only the project cannot sign one. An agent that runs as you, without a sandbox, can read the key. `verify` reports `signed_by_this_machine`; an unsigned record can still be `valid`, which only means its hash matches. The token comes from `GITHUB_TOKEN`/`GH_TOKEN` or `gh auth token`; it needs commit-status write access.
+Records are signed with an ed25519 key kept in the user's config directory (`~/Library/Application Support/probaci` on macOS, `~/.config/probaci` on Linux), outside every project, so a sandboxed agent that sees only the project cannot sign one. An agent that runs as you, without a sandbox, can read the key. `verify` reports `signed_by_this_machine`; an unsigned record can still be `valid`, which only means its hash matches.
+
+It posts to the server that `origin` pushes to:
+
+| Server | Token | What it needs |
+|---|---|---|
+| github.com, or GitHub Enterprise with `--api-url https://HOST/api/v3` | `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token` | *Commit statuses: write* |
+| gitlab.com, or your own GitLab with `--api-url https://HOST/api/v4` | `GITLAB_TOKEN` | the `api` scope and the Developer role |
+
+GitLab shows the status as a job in the newest pipeline of the commit. Where the commit has none, GitLab makes one for it, called *external*. The token goes to that server only.
 
 ## Bypasses are visible
 

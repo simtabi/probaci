@@ -741,7 +741,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
 	}
 	if e.inContainer() && vmCfg == nil {
-		script = fetchNodeTools(e.work, j) + script
+		script = fetchNodeTools(e.work, j) + fetchRustTools(j) + script
 	}
 	// Every executor sets $PROBACI_OUT for the place the job runs in. The script
 	// keeps the variable: a path pasted into it would be read as shell.
@@ -789,7 +789,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	if keepErr != nil {
 		return code, report.Parsed{}, report.StatusError, "keep the first attempt's reports: " + keepErr.Error()
 	}
-	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Log: logText}
+	in := report.ParseInput{Job: j.Name, Kind: j.Kind, Dir: j.Dir, Roots: jobRoots(work, vmCfg), Log: logText}
 	missing := ""
 	var maskErr error
 	if in.JUnit, maskErr = e.maskReports(report.ExpandReports(filepath.Join(work, j.Dir), []string{inOut(j.JUnit, out)}), work, out); maskErr == nil {
@@ -857,6 +857,19 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	}
 	p.Failures = nil
 	return code, p, report.StatusPass, ""
+}
+
+// jobRoots lists where the project may be in the paths a job prints: its folder here,
+// also as a tool sees it that follows links, and the one in a VM.
+func jobRoots(work string, v *config.VM) []string {
+	roots := []string{work}
+	if v != nil {
+		roots = append(roots, guestDir(*v))
+	}
+	if real, err := filepath.EvalSymlinks(work); err == nil && real != work {
+		roots = append(roots, real)
+	}
+	return roots
 }
 
 func (e *engine) tagJob(tok, job string) {
@@ -1008,7 +1021,11 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, statu
 			j.Dir = ""
 		}
 	}
-	key := j.Dir + "\x00" + j.Install + "\x00" + e.cfg.Image(j)
+	fetch := ""
+	if e.inContainer() {
+		fetch = fetchNodeTools(e.work, j) + fetchRustTools(j)
+	}
+	key := j.Dir + "\x00" + fetch + j.Install + "\x00" + e.cfg.Image(j)
 	e.instMu.Lock()
 	ir := e.installs[key]
 	if ir == nil {
@@ -1050,7 +1067,7 @@ func (e *engine) install(ctx context.Context, j config.Job) (ok bool, msg, statu
 		e.started(&spec)
 		if e.inContainer() {
 			spec.Caches = cache
-			spec.Script = fetchNodeTools(e.work, j) + j.Install
+			spec.Script = fetch + j.Install
 		}
 		proxy, perr := e.installProxy()
 		if perr != nil && e.inContainer() {

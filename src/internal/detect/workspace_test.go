@@ -115,7 +115,7 @@ func TestAFormatJobInstallsWhatItRuns(t *testing.T) {
 		"elixir": {map[string]string{"mix.exs": "x", "mix.lock": ""}, "format", "mix deps.get --check-locked"},
 		"node":   {map[string]string{"package.json": `{"devDependencies":{"prettier":"3"}}`, "package-lock.json": "{}"}, "format", "npm ci"},
 		"go":     {map[string]string{"go.mod": "module x\n"}, "gofmt", ""},
-		"rust":   {map[string]string{"Cargo.toml": "[package]\nname='x'\n", "Cargo.lock": ""}, "fmt", ""},
+		"rust":   {map[string]string{"Cargo.toml": "[package]\nname='x'\n", "Cargo.lock": ""}, "fmt", "cargo fetch --locked"}, // and rustfmt itself, which the image lacks
 	} {
 		_, jobs := generated(t, c.files)
 		if j, ok := jobs[c.job]; !ok || !strings.HasPrefix(j.Install, c.install) || c.install == "" && j.Install != "" {

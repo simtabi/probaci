@@ -1,6 +1,7 @@
 package status
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,7 +33,7 @@ func IsGitLab(remote, apiURL string) bool {
 	return strings.HasSuffix(strings.TrimRight(apiURL, "/"), gitLabAPI) || apiURL == "" && m != nil && strings.EqualFold(m[1], gitLabHost)
 }
 
-// GitLab reads one GitLab server.
+// GitLab is one GitLab server.
 type GitLab struct {
 	BaseURL string // https://gitlab.com/api/v4
 	Token   string
@@ -42,6 +43,18 @@ type GitLab struct {
 // NewGitLab returns the server that remote is on, and the project's path there. The
 // token goes to gitlab.com, or to the server that apiURL names, and to no other.
 func NewGitLab(remote, apiURL string) (GitLab, string, error) {
+	g, project, err := gitLabProject(remote, apiURL)
+	if err != nil {
+		return g, "", err
+	}
+	if g.Token = os.Getenv("GITLAB_TOKEN"); g.Token == "" {
+		return g, "", fmt.Errorf("no token for %s: set GITLAB_TOKEN to one with the api scope, or with read_api if it only reads logs", webHost(g.BaseURL))
+	}
+	return g, project, nil
+}
+
+// gitLabProject is NewGitLab without the token.
+func gitLabProject(remote, apiURL string) (GitLab, string, error) {
 	g := GitLab{BaseURL: strings.TrimRight(apiURL, "/")}
 	if g.BaseURL == "" {
 		g.BaseURL = GitLabCom
@@ -60,10 +73,31 @@ func NewGitLab(remote, apiURL string) (GitLab, string, error) {
 			return g, "", fmt.Errorf("%q is not a GitLab project", project)
 		}
 	}
-	if g.Token = os.Getenv("GITLAB_TOKEN"); g.Token == "" {
-		return g, "", fmt.Errorf("no token for %s: set GITLAB_TOKEN to one with the read_api scope", u.Hostname())
-	}
 	return g, project, nil
+}
+
+// Send posts p for sha. GitLab shows it as a job of the commit's newest pipeline, or of
+// one it makes for it.
+func (g GitLab) Send(ctx context.Context, project, sha string, p Payload) (int, error) {
+	if !shaRe.MatchString(sha) {
+		return 0, fmt.Errorf("%q is not a commit SHA", sha)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return 0, err
+	}
+	body, status, err := g.Call(ctx, http.MethodPost, "/projects/"+url.PathEscape(project)+"/statuses/"+sha, bytes.NewReader(b), 4096)
+	if err != nil {
+		return status, err
+	}
+	text := strings.TrimSpace(report.Plain(string(body)))
+	switch {
+	case status == http.StatusCreated:
+		return status, nil
+	case status == http.StatusNotFound && (strings.Contains(text, "Commit Not Found") || strings.Contains(text, "References for commit Not Found")):
+		return status, fmt.Errorf("GitLab does not have this commit yet; %w", ErrNotPushed)
+	}
+	return status, fmt.Errorf("GitLab answered %d: %s", status, text)
 }
 
 var (

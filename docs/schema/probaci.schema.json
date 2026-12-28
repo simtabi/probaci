@@ -23,7 +23,7 @@
         "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint"]},
         "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
-        "parser": {"enum": ["generic", "go-test", "junit", "sarif", "eslint-unix", "none"]},
+        "parser": {"enum": ["generic", "go-test", "cargo-test", "junit", "sarif", "eslint-unix", "none"]},
         "junit": {"type": "string"},
         "sarif": {"type": "string"},
         "needs": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Jobs of the same run that must pass before this one starts; if one does not, this job is skipped and the run fails for that one."},

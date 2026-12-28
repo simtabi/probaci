@@ -22,6 +22,8 @@ Every default image (`src/internal/config/images.go`) is pinned by the digest of
 | terraform | `hashicorp/terraform:1.13` |
 | alpine | `alpine:3.22` |
 
+The Rust image has neither `rustfmt` nor `clippy`. The install step of a job that uses them fetches them from `static.rust-lang.org` into the project's cache, once for each version; a `rust-toolchain.toml` decides the version.
+
 There is no official multi-arch Flutter image; set `images.flutter` or route Flutter jobs to a VM. To move every pin, in the job defaults and in `image/Dockerfile` together, to the digest its tag has now:
 
 ```sh

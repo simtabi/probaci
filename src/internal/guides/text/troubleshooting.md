@@ -12,6 +12,7 @@ Start with `probaci doctor`; every failing check has a fix line.
 | Exit 4, `network unreachable` | a job allowed network could not reach it: proxy, DNS or certificates; on macOS inside some sandboxes Go programs cannot verify TLS certificates |
 | Exit 4, `not checked: no commit shared with the base branch` | fetch the base branch with its history, or set `guardrails.base_branch` to the branch changes merge into |
 | `push refused` | the pre-push hook allows only the checked-out commit with no uncommitted changes; check that commit out, and commit or stash the rest |
+| `GitLab answered 403: … insufficient_scope` | give `GITLAB_TOKEN` a token with the `api` scope; `read_api` can only read logs |
 | `was not signed by this machine's key` | run the tier on this machine, then `probaci status post` |
 | Exit 5 | a guardrail tripped; `probaci failures` names the rule, `probaci explain <rule>` says what to do |
 | Exit 5 `approval-invalid` | commit the approvals file yourself (not as an agent identity) |

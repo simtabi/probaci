@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Better results in more languages, and statuses at GitLab
+
+- **`probaci status post` works with GitLab**, on gitlab.com or, with `--api-url`, on a server of your own. It needs `GITLAB_TOKEN`
+  with the `api` scope.
+- **A result for each test** of Bun, Node's own test runner, Playwright, `cargo test` and .NET. `parser: cargo-test` is new, and
+  `junit:` takes `.trx` files.
+- **File and line for the errors** of rustc, clippy, rustfmt, MSBuild, `dotnet format`, Maven, Kotlin, `dart analyze`, oxlint, xo and
+  standard. The same line is listed once, and warnings only when there is no error.
+- `init` runs oxlint, xo and standard where a project uses them, checks the lock files of Swift, Dart and Elixir for known
+  vulnerabilities, finds Visual Basic projects, and finds the services that .NET, Swift and Dart projects need.
+- **Fixed: .NET and Swift could not download their packages in a container.** probaci's proxy did not ask for the job's name the way
+  they expect, so every download was refused with status 407.
+- **Fixed: `cargo fmt` and `cargo clippy` could not run in a container.** The official Rust image has neither, so the install step
+  fetches them once.
+- `probaci runners doctor` asks GitHub until when it accepts the runner probaci uses, instead of only estimating it.
+
 ### Where jobs can run, and what comes next
 
 - **[Servers that save CI minutes](docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,

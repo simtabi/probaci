@@ -69,6 +69,9 @@ func upstreamChecks(u fleet.Upstream, err error, now time.Time, ours bool) []doc
 		version.Detail = "not checked: every pool names an image of its own"
 		return []doctor.Check{clock, version}
 	}
+	if u.Deadline.IsZero() && u.Latest != "" && u.Latest != fleet.Pins()[0].Version {
+		version.Detail = u.Latest + " is newer; GitHub has not said until when this one gets jobs"
+	}
 	if !u.Deadline.IsZero() {
 		version.Detail = fmt.Sprintf("%s is newer; GitHub gives this one jobs until %s", u.Latest, u.Deadline.Format(time.DateOnly))
 		switch left := u.Deadline.Sub(now); {
@@ -85,6 +88,20 @@ func upstreamChecks(u fleet.Upstream, err error, now time.Time, ours bool) []doc
 		version.Fix = "update probaci, then run probaci runners image refresh for each image; " + again + " shows more"
 	}
 	return []doctor.Check{clock, version}
+}
+
+// lastDay asks GitHub until when the runner gets jobs. Where it does not say, as an older
+// GitHub Enterprise server, the estimate stays.
+func lastDay(ctx context.Context, conn fleet.Connection, estimate time.Time) time.Time {
+	token, err := conn.Secret()
+	if err != nil {
+		return estimate // the check of the connection reports it
+	}
+	day, err := fleet.GitHub{BaseURL: conn.API, Token: token}.LastDay(ctx, conn)
+	if err != nil {
+		return estimate
+	}
+	return day
 }
 
 // imageDoctor says what is known of a VM that can be cloned.
@@ -157,6 +174,9 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 	if pools := setup.PoolsOn("github"); ask && len(pools) > 0 {
 		u, err := fleet.Newest(ctx)
 		ours := slices.ContainsFunc(pools, func(p fleet.Pool) bool { return p.Image == "" })
+		if conn, ok := setup.Connection(pools[0].On); ok && ours && !u.Deadline.IsZero() {
+			u.Deadline = lastDay(ctx, conn, u.Deadline)
+		}
 		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {

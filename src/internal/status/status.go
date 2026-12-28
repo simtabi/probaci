@@ -1,6 +1,6 @@
-// Package status posts a GitHub commit status for a passing local run, generates
-// the trimmed remote workflow, estimates hosted-CI cost, and reads the logs of failed
-// GitHub and GitLab jobs. It is the only part of probaci that depends on either.
+// Package status posts a commit status to GitHub or GitLab for a passing local run,
+// generates the trimmed remote workflow, estimates hosted-CI cost, and reads the logs of
+// failed GitHub and GitLab jobs. It is the only part of probaci that depends on either.
 package status
 
 import (
@@ -25,7 +25,7 @@ import (
 	"github.com/simtabi/probaci/src/internal/report"
 )
 
-// Payload is the commit-status body (POST /repos/{owner}/{repo}/statuses/{sha}).
+// Payload is the commit-status body, which GitHub and GitLab read alike.
 type Payload struct {
 	State       string `json:"state"`
 	TargetURL   string `json:"target_url,omitempty"`
@@ -68,7 +68,7 @@ func Repo(remote, apiURL string) (string, error) {
 	}
 	host := strings.ToLower(m[1])
 	if host != publicHost && host != webHost(apiURL) {
-		return "", fmt.Errorf("origin is on %s, not on %s; for GitHub Enterprise pass --api-url https://%s/api/v3, and for GitLab (remote logs) https://%s/api/v4", host, webHost(apiURL), host, host)
+		return "", fmt.Errorf("origin is on %s, not on %s; for GitHub Enterprise pass --api-url https://%s/api/v3, and for GitLab https://%s/api/v4", host, webHost(apiURL), host, host)
 	}
 	return m[2] + "/" + m[3], nil
 }
@@ -193,9 +193,9 @@ type Client struct {
 	HTTP    *http.Client
 }
 
-// ErrNotPushed is GitHub's answer for a commit it does not have. git runs the
+// ErrNotPushed is in the error for a commit the server does not have. git runs the
 // pre-push hook before it sends the commit, so the hook's own post can meet it.
-var ErrNotPushed = errors.New("GitHub does not have this commit yet; when the push is through, run `probaci status post`")
+var ErrNotPushed = errors.New("when the push is through, run `probaci status post`")
 
 // Send posts p for sha.
 func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, error) {
@@ -208,12 +208,23 @@ func (c Client) Send(ctx context.Context, repo, sha string, p Payload) (int, err
 		return status, err
 	}
 	if status == http.StatusUnprocessableEntity && strings.Contains(string(body), "No commit found") {
-		return status, ErrNotPushed
+		return status, fmt.Errorf("GitHub does not have this commit yet; %w", ErrNotPushed)
 	}
 	if status != http.StatusCreated {
 		return status, answered(status, body)
 	}
 	return status, nil
+}
+
+// Sender returns what posts to the server that root's remote is on, the one Prepare
+// chose. Its only fault is a missing token.
+func Sender(root, apiURL string) (func(ctx context.Context, repo, sha string, p Payload) (int, error), error) {
+	if remote := gitx.PushURL(root); IsGitLab(remote, apiURL) {
+		server, _, err := NewGitLab(remote, apiURL)
+		return server.Send, err
+	}
+	token, err := Token(apiURL)
+	return Client{BaseURL: apiURL, Token: token}.Send, err
 }
 
 // Prepare checks eligibility and builds the post for the current HEAD.
@@ -232,7 +243,11 @@ func Prepare(root string, r *report.Record, ctxName, apiURL string) (*Post, erro
 	if err := Eligible(r, sha, key); err != nil {
 		return nil, err
 	}
-	repo, err := Repo(gitx.PushURL(root), apiURL)
+	remote := gitx.PushURL(root)
+	repo, err := Repo(remote, apiURL)
+	if IsGitLab(remote, apiURL) {
+		_, repo, err = gitLabProject(remote, apiURL)
+	}
 	if err != nil {
 		return nil, err
 	}
