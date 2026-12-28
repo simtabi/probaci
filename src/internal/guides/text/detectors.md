@@ -25,11 +25,13 @@ A detector recognises one ecosystem in one directory and suggests checks for it.
 | Solidity | `forge fmt`; tests of Foundry |
 | Terraform, OpenTofu, Helm, Kubernetes, Dockerfiles | format, validation, tests, and scans for mistakes |
 | Protobuf, SQL, OpenAPI, shell | Buf, SQLFluff, Redocly, ShellCheck and shfmt |
+| Any project with `.pre-commit-config.yaml` | the hooks of [pre-commit](https://pre-commit.com), on every file |
 
 A check is added only where the project uses the tool. Security scans of secrets, dependencies and licences come on top, and more are [off until you ask](configuration.md#checks-that-are-off-until-you-ask). Every row ran with real tools on a small project, once as it should be and once with a mistake in it, the last ones on 2026-12-28. Flutter, Helm, Brakeman, Dialyzer and Playwright follow the documentation of the tools. A real project can still need a change to its jobs.
 
 What some of them do that you would not expect:
 
+- **pre-commit** checks every file as one new commit in a repository of its own, as a run has no git history. Hooks that compare with earlier commits see none. A hook that needs a language which the image lacks, such as Go or Ruby, may have to be left out with `SKIP`, or the job given another image.
 - **OCaml** builds its own compiler the first time, which took about six minutes, and keeps it in the cache.
 - **Zig, Lua and Meson** come from PyPI and LuaRocks into a folder of the project's copy (`.zig-venv`, `.lua`, `.meson-venv`), because none has an official image. Your checkout is not touched.
 - **Solidity** gets no [git submodules](limitations.md), where `forge install` puts libraries. Take them from [Soldeer](https://getfoundry.sh/projects/soldeer/), or fetch them in the job's `install`; `init` says so.

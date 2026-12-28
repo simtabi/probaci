@@ -177,9 +177,14 @@ services:
 | Vitest | `vitest related` |
 | Jest | `jest --findRelatedTests` |
 | Pest 5 and newer | `pest --tia`, with a map of which test uses which file. probaci keeps the map between runs, outside the project |
+| pytest | testmon, where the project has `pytest-testmon` and runs in a container. probaci keeps its map of which test runs which line |
+| Rust workspaces | cargo-nextest runs the packages that changed and those that use them, where the project has `.config/nextest.toml`. Tests in documentation all run |
+| Elixir | `mix test --stale`. probaci keeps the build it compares with |
 | Others | all of them run, or what the job's own `tia:` command chooses |
 
 PHP projects with Pest 5 get an image with PCOV, which Pest needs to make its map. The first run with `--tia` runs every test to make it. After that a change to one class runs the tests of that class, and a change that no test uses runs none. A comment alone counts as no change. Pest compares with a git history of its own that probaci keeps beside the map; your repository is not touched. With Pest 4 or older, or PHPUnit, every test runs.
+
+With testmon and mix, too, the first run is a whole one, a change that no test uses runs none, and a test that failed is chosen again until it passes. What probaci keeps for them is thrown away when a file other than their source code changed, such as a template or a data file, as neither sees which test reads it. testmon leaves out coverage from `pytest-cov`, since some of the tests cannot reach a project's minimum. On the host every pytest test runs, because the project is at a new path each time.
 
 Everything runs when a lock file, a setting or a container file changed. When a whole run later fails in a test that the choice left out, probaci says so.
 

@@ -82,11 +82,22 @@ func (repoDetector) Detect(t Tree, dir string) (*Package, bool) {
 			break
 		}
 	}
+	if t.Exists(".pre-commit-config.yaml") {
+		p.Checks = append(p.Checks, Check{Name: "pre-commit", Kind: KindLint, Run: preCommit, Tool: "pre-commit", Image: "python-full", Tiers: pp, Network: "registry"})
+	}
 	if commitlint.Find(t.Root) != "" {
 		p.Checks = append(p.Checks, Check{Name: "commitlint", Kind: KindLint, Builtin: "commitlint", Tiers: pp})
 	}
 	return p, len(p.Checks) > 0
 }
+
+// preCommit needs a git history, which a run leaves out. The branch has a name that no hook
+// refuses commits on.
+const preCommit = `if [ ! -e .git ]; then
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+  git init --quiet --initial-branch=probaci && git add --all
+fi
+pre-commit run --all-files --show-diff-on-failure --color never`
 
 // semgrepDetector adds static security analysis where the project has its own
 // Semgrep rules. probaci ships none: Semgrep's rules may not be redistributed.

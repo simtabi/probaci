@@ -55,7 +55,7 @@ Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/
 | zig, nim, ocaml, lua, powershell, solidity | formatter or linter, build and tests, with a toolchain from PyPI, LuaRocks or an image where there is no official one |
 | kubernetes, opentofu | kubeconform and other checks of manifests; format, validation and tests |
 | protobuf, sql, openapi | Buf, SQLFluff, Redocly |
-| repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint and commitlint where the project configures them |
+| repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint, pre-commit and commitlint where the project configures them |
 | semgrep | the project's own Semgrep rules (`.semgrep.yml`, `.semgrep/`); none are shipped |
 
 Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `replace` to a path) become `affected_by` globs, so `--changed-only` rebuilds dependents of a changed package. The modules of a Maven or Gradle build and the members of a Cargo workspace have no jobs of their own, as the root's commands check them; `probaci detect --json` shows the root as `covered_by`. Adding an ecosystem is [one file and one line](detectors.md).
