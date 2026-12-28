@@ -77,6 +77,22 @@ func TestDetectors(t *testing.T) {
 		"terraform":     {dir: ".", eco: "infra", pm: "terraform", lock: ".terraform.lock.hcl", check: "tflint"},
 		"docker":        {dir: ".", eco: "docker", check: "image-scan"},
 		"shell":         {dir: ".", eco: "shell", check: "shellcheck"},
+		"deno":          {dir: ".", eco: "deno", pm: "deno", test: "deno test", check: "typecheck"},
+		"cmake":         {dir: ".", eco: "cmake", pm: "cmake", test: "ctest", check: "lint"},
+		"protobuf":      {dir: ".", eco: "protobuf", pm: "buf", check: "lint"},
+		"kubernetes":    {dir: ".", eco: "kubernetes", pm: "kustomize", check: "kubeconform"},
+		"opentofu":      {dir: ".", eco: "opentofu", pm: "opentofu", test: "tofu test", check: "tofu-test"},
+		"gleam":         {dir: ".", eco: "gleam", pm: "gleam", test: "gleeunit", check: "typecheck"},
+		"erlang":        {dir: ".", eco: "erlang", pm: "rebar3", test: "eunit", check: "test"},
+		"clojure":       {dir: ".", eco: "clojure", pm: "clojure", test: "clojure.test", check: "test"},
+		"haskell":       {dir: ".", eco: "haskell", pm: "cabal", test: "cabal test", check: "test"},
+		"julia":         {dir: ".", eco: "julia", pm: "pkg", test: "Pkg.test", check: "test"},
+		"r":             {dir: ".", eco: "r", pm: "cran", test: "R CMD check", check: "check"},
+		"perl":          {dir: ".", eco: "perl", pm: "cpanm", test: "prove", check: "test"},
+		"crystal":       {dir: ".", eco: "crystal", pm: "shards", test: "crystal spec", check: "format"},
+		"scala":         {dir: ".", eco: "scala", pm: "sbt", test: "sbt test", check: "test"},
+		"sql":           {dir: ".", eco: "sql", pm: "pip", check: "sqlfluff"},
+		"openapi":       {dir: ".", eco: "openapi", check: "redocly"},
 	}
 	entries, _ := os.ReadDir(testutil.Fixtures(t))
 	covered := 0
@@ -129,7 +145,7 @@ func TestDetectors(t *testing.T) {
 			}
 		}
 	}
-	if covered < 20 || single < 20 {
+	if covered < 36 || single < 36 {
 		t.Fatalf("only %d cases over %d fixtures; the table must cover every ecosystem", covered, single)
 	}
 }

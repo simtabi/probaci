@@ -20,7 +20,10 @@ var downloads = map[string][]string{
 	"uv": {"pypi.org", "files.pythonhosted.org"}, "poetry": {"pypi.org", "files.pythonhosted.org"}, "python3": {"pypi.org", "files.pythonhosted.org"},
 	"cargo": {"index.crates.io", "static.crates.io", "static.rust-lang.org"}, "mvn": {"repo.maven.apache.org"}, "gradle": {"repo.maven.apache.org", "plugins.gradle.org"},
 	"dotnet": {"api.nuget.org"}, "bundle": {"rubygems.org", "index.rubygems.org"}, "swift": {"github.com"},
-	"dart": {"pub.dev"}, "flutter": {"pub.dev"}, "mix": {"repo.hex.pm"},
+	"dart": {"pub.dev"}, "flutter": {"pub.dev"}, "mix": {"repo.hex.pm", "builds.hex.pm"},
+	"deno": {"jsr.io", "npm.jsr.io", "registry.npmjs.org"}, "gleam": {"repo.hex.pm"}, "rebar3": {"repo.hex.pm"}, "clojure": {"repo.clojars.org", "repo1.maven.org", "github.com"},
+	"cabal": {"hackage.haskell.org"}, "julia": {"pkg.julialang.org", "storage.julialang.net"}, "Rscript": {"p3m.dev", "rspm-sync.rstudio.com", "cloud.r-project.org"},
+	"cpanm": {"cpanmetadb.plackperl.org", "www.cpan.org"}, "shards": {"github.com"}, "sbt": {"repo1.maven.org", "repo.scala-sbt.org"},
 }
 
 func TestEveryDetectorHasAnImageAndARegistry(t *testing.T) {
@@ -65,7 +68,7 @@ func TestEveryDetectorHasAnImageAndARegistry(t *testing.T) {
 			}
 		}
 	}
-	if len(ecosystems) < 13 || len(installs) < 10 {
+	if len(ecosystems) < 29 || len(installs) < 20 {
 		t.Fatalf("only %d ecosystems and %d installs inspected", len(ecosystems), len(installs))
 	}
 }

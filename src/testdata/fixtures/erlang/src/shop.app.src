@@ -1,0 +1,1 @@
+{application, shop, [{description, "shop"}, {vsn, "0.1.0"}, {applications, [kernel, stdlib]}, {modules, []}]}.

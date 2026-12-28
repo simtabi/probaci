@@ -160,6 +160,13 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 			line += "  " + j.Reason
 		}
 		fmt.Fprintln(w, line)
+		if j.Selected != "" {
+			fmt.Fprintf(w, "       --tia ran %s", j.Selected)
+			if len(j.Tests) > 0 { // not every tool names its tests
+				fmt.Fprintf(w, ": %d test(s)", len(j.Tests))
+			}
+			fmt.Fprintln(w)
+		}
 		for _, s := range j.Warnings {
 			fmt.Fprintf(w, "       %s %s\n", paint("33", "warning:"), s)
 		}

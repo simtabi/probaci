@@ -27,6 +27,8 @@ It posts to the server that `origin` pushes to:
 
 GitLab shows the status as a job in the newest pipeline of the commit. Where the commit has none, GitLab makes one for it, called *external*. The token goes to that server only.
 
+A [hook](hooks.md) can post the status after each run, show that a run is going on, and write a summary on the pull request.
+
 ## Bypasses are visible
 
 The pre-push git hook (`probaci hooks install`) refuses a push of anything but the checked-out commit with no uncommitted changes, because that is all the tier tests. It then runs the pre-push tier, blocks a failing push, and posts the status if GitHub already has the commit. git runs the hook before it sends a new commit, so for one of those the hook asks you to run `probaci status post` once the push is through. The status goes to the repository that `origin` pushes to. Deleting a remote branch is allowed. To push another branch or an older tag, check it out first. The hooks run with `--reviewed-only`, which refuses a run that `.env`, a variable or a flag changes. A hook installed by an earlier version lacks these checks until you run `probaci hooks install` again; `doctor` says when that is so.

@@ -1,11 +1,8 @@
-//go:build !windows
+//go:build linux || darwin
 
 package doctor
 
-import (
-	"strconv"
-	"syscall"
-)
+import "syscall"
 
 func freeBytes(path string) (uint64, bool) {
 	var st syscall.Statfs_t
@@ -14,5 +11,3 @@ func freeBytes(path string) (uint64, bool) {
 	}
 	return st.Bavail * uint64(st.Bsize), true
 }
-
-func strconvF(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) }

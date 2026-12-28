@@ -13,25 +13,28 @@ Works on macOS (Apple Silicon and Intel), Linux and Windows, with Docker, OrbSta
 
 ## Install
 
-Download the binary for your platform from the [GitHub release](https://github.com/simtabi/probaci/releases) once one is published, and check it against that release's `checksums.txt`; there is no package-manager or `go install` channel. `src/scripts/install.sh` and `install.ps1` do both. Or build from source, which needs Go (the version `src/go.mod` names), `git` and `make`:
+One script downloads or builds probaci, checks it and puts it in `~/.local/bin`. It never asks for root. Read it first, then run it:
 
 ```sh
-git clone https://github.com/simtabi/probaci ~/src/probaci
-make -C ~/src/probaci build      # -> build/<os>/probaci (build/macos/ on a Mac)
-install -m 0755 ~/src/probaci/build/macos/probaci ~/.local/bin/probaci   # build/linux/ on Linux
-probaci doctor
+curl -fsSLo /tmp/install-probaci.sh https://raw.githubusercontent.com/simtabi/probaci/main/src/scripts/install.sh && less /tmp/install-probaci.sh && bash /tmp/install-probaci.sh
 ```
+
+Then, in any project:
+
+```sh
+probaci setup
+```
+
+There is no release yet, so the script builds from the source for now, with your Go or one it fetches from go.dev and removes again. It works on macOS, Linux and FreeBSD; `install.ps1` is for Windows. Binaries come from the [GitHub release](https://github.com/simtabi/probaci/releases) once one is published, and from nowhere else. [Installation](docs/installation.md) has the other ways.
 
 ## Quick start guide and usage
 
 ### Getting started
 
-In any project, `init` detects the stack and writes `.probaci.yml`, a devcontainer, a pinned CI Dockerfile and a marked section in `AGENTS.md`/`CLAUDE.md`. Nothing else is required: a container runtime is used when present, and `probaci doctor` says what is missing and how to fix it.
+`probaci setup` finds out what the project is made of, writes `.probaci.yml`, a devcontainer, a pinned CI Dockerfile and a marked section in `AGENTS.md`/`CLAUDE.md`, installs the git hooks, and says what is missing on this computer and how to get it. A configuration that is there stays as it is.
 
 ```sh
-cd ~/code/shop
-probaci init --hooks          # config, devcontainer, agent docs, git hooks
-probaci doctor
+cd ~/code/shop && probaci setup
 ```
 
 ### Usage
@@ -40,6 +43,7 @@ For humans: run the fast tier while editing, the full gate before pushing, and r
 
 ```sh
 probaci run --tier pre-commit     # < 30 s: format, lint, types, secrets, guardrails on changed files
+probaci run --tia                 # while working: only the tests your change can break
 probaci run --tier pre-push       # < 10 min: tests, services, build, audit, SBOM, coverage
 probaci failures                  # what failed last time, without re-running
 ```
@@ -68,6 +72,8 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/p
 - [Agents](docs/agents.md) — JSON contract, MCP server, agent docs and hooks
 - [Guardrails](docs/guardrails.md) — what counts as weakening a check, and human approvals
 - [AI and paid APIs](docs/ai.md) — offline replay, local models, the capped eval job, goldens
+- [Hooks, events and reports](docs/hooks.md) — do something before, during and after a run, and tell GitHub, GitLab, a chat or sange
+- [Privacy and compliance](docs/privacy.md) — what is kept, what can leave, and what helps with HIPAA, FERPA and the GDPR
 - [Trust after push](docs/trust.md) — commit statuses, the trimmed remote workflow, branch protection, cost
 - [Release](docs/release.md) — how a release is cut (a version tag, or on request)
 

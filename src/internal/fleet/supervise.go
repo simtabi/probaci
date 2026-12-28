@@ -113,6 +113,7 @@ type machine struct {
 	limit          time.Duration // the longest its job may take; 0 is not known
 	alive          bool
 	vm             bool
+	rent           string // where the token of its rented server is kept; "" for other machines
 	exit           int
 	runner         int64
 	started        time.Time
@@ -699,7 +700,8 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 	}
 	for name, ms := range idle {
 		for _, m := range ms {
-			if m.vm && m.limit > 0 && s.Now().Sub(m.started)+m.limit > cloneLimit && !drain {
+			old := m.vm && m.limit > 0 && s.Now().Sub(m.started)+m.limit > cloneLimit || m.rent != "" && s.Now().Sub(m.started) > idleServer
+			if old && !drain {
 				if err := retire(m, "it has waited so long that its VM could end in the middle of a job"); err != nil {
 					return alive, err
 				}
@@ -835,6 +837,9 @@ func (s *Supervisor) start(ctx context.Context, g Platform, c Connection, p Pool
 	}
 	limit, _ := time.ParseDuration(p.Timeout) // checked when the pool was read
 	m := machine{name: name, pool: p.Name, on: c.Name, place: c.where(), limit: limit, alive: true, vm: p.Backend == "vm", runner: id, started: s.Now()}
+	if p.Server != nil {
+		m.rent = p.Server.Token
+	}
 	if err := s.launch(ctx, c, p, m, registration); err != nil {
 		_ = s.remove(ctx, m)
 		_, removed := g.Remove(ctx, c, id)
@@ -847,6 +852,9 @@ func (s *Supervisor) start(ctx context.Context, g Platform, c Connection, p Pool
 func (s *Supervisor) launch(ctx context.Context, c Connection, p Pool, m machine, registration string) error {
 	if m.vm {
 		return s.launchVM(c, p, m, registration)
+	}
+	if p.Server != nil {
+		return s.launchServer(ctx, p, m, registration)
 	}
 	dir, err := Dir()
 	if err != nil {
@@ -884,6 +892,9 @@ func Args(p Pool, name, on, place, id string, number int64, started time.Time, e
 func (s *Supervisor) fetch(ctx context.Context, c Connection, p Pool) error {
 	if p.Backend == "vm" {
 		return CheckBase(ctx, s.VMPal, p.Base(), c.Platform)
+	}
+	if p.Server != nil {
+		return nil
 	}
 	if s.Bin == "" {
 		return exitcode.New(exitcode.Environment, "pool %s needs a container runtime, and none was found; install Docker or Podman", p.Name)
@@ -924,6 +935,9 @@ func (s *Supervisor) halt(ctx context.Context, m machine) error {
 	if m.vm {
 		return haltVM(m)
 	}
+	if m.rent != "" {
+		return s.haltServer(ctx, m)
+	}
 	_, err := s.docker(ctx, "stop", "-t", "30", m.name)
 	return err
 }
@@ -933,6 +947,9 @@ func (s *Supervisor) remove(ctx context.Context, m machine) error {
 	if m.vm {
 		return s.removeVM(ctx, m)
 	}
+	if m.rent != "" {
+		return s.removeServer(ctx, m)
+	}
 	_, err := s.docker(ctx, "rm", "-f", "-v", m.name)
 	return err
 }
@@ -940,7 +957,11 @@ func (s *Supervisor) remove(ctx context.Context, m machine) error {
 // machines finds every runner. off says why those in containers cannot be seen, where a
 // pool needs them; the VMs are looked after all the same.
 func (s *Supervisor) machines(ctx context.Context, setup *Setup) (found []machine, off, err error) {
-	if found, err = s.vms(); err != nil || s.Bin == "" {
+	if found, err = s.vms(); err != nil {
+		return found, nil, err
+	}
+	rented, err := s.servers(ctx, setup)
+	if found = append(found, rented...); err != nil || s.Bin == "" {
 		return found, nil, err
 	}
 	more, off := s.containers(ctx)
@@ -1119,6 +1140,9 @@ func Log(ctx context.Context, bin, name string) (string, error) {
 	}
 	if text, ok := vmLog(name); ok {
 		return text, nil
+	}
+	if isServer(name) {
+		return noLog, nil
 	}
 	if bin == "" {
 		return "", exitcode.New(exitcode.Usage, "there is no log of %s", name)

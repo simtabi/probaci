@@ -80,6 +80,9 @@ Tiers, guardrails and spending caps exist only in this file. No flag, environmen
 Every run starts clean:
 
 - **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.probaci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
+- **Tools that do not know the proxy are told in their own way**: Java by its settings, Maven by a settings file, and sbt, which cannot send a password, by a small relay inside the job's container.
+- **Hooks are jobs or messages.** A command runs in the same sandbox as a job. A message is sent by probaci itself, and only when the hook is the same in the commit the branch started from, so a branch cannot send results or secrets elsewhere.
+- **A service is asked whether it is ready** before a job that needs it starts. One that stops says why at once.
 - **Install once per package per run** with `network: registry` (through the egress proxy) and the shared cache lock; checks then run with `network: none` by default.
 - **A copy per job.** After its install a job gets its own copy of the snapshot and works there, as on a hosted CI service, so it cannot change what another job tests. On APFS, Btrfs and XFS the copy shares its disk blocks until something changes. Hand files over through `$PROBACI_OUT` or build them again; a project whose jobs need one folder sets `runner.workspace: shared`.
 - **Container.** Each job is a fresh `run --rm` named `probaci-<run>-<job>`, with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--pids-limit` (1024 by default), CPU and memory limits, the host user's uid, a tmpfs `/tmp`, the job's copy at `/work` and `$PROBACI_OUT` at `/out`. The host runtime socket is mounted only into a job with `socket: true`, which also needs `runner.allow_socket_mount`. Services run on a per-run `--internal` network.

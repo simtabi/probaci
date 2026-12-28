@@ -122,7 +122,7 @@ func narrowedBy(s report.Selection) string {
 	for _, f := range []struct {
 		on   bool
 		name string
-	}{{len(s.Jobs) > 0, "--job"}, {len(s.Skip) > 0, "--skip"}, {s.ChangedOnly, "--changed-only"}, {s.OnlyFailed, "--only-failed"}} {
+	}{{len(s.Jobs) > 0, "--job"}, {len(s.Skip) > 0, "--skip"}, {s.ChangedOnly, "--changed-only"}, {s.OnlyFailed, "--only-failed"}, {s.TIA, "--tia"}} {
 		if f.on {
 			by = append(by, f.name)
 		}

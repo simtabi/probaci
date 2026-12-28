@@ -29,6 +29,7 @@ import (
 type globals struct {
 	json     bool
 	verbose  bool
+	out      io.Writer // where a document goes, when not to standard output
 	settings settings.Settings
 }
 
@@ -161,9 +162,9 @@ Exit codes: 0 pass, 1 check failed, 2 usage, 3 config invalid, 4 environment,
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return exitcode.New(exitcode.Usage, "%v", err) })
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(
-		cmdDetect(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
+		cmdDetect(g), cmdSetup(g), cmdInit(g), cmdRun(g), cmdFailures(g), cmdExplain(g), cmdHooks(g), cmdStatus(g), cmdVM(g),
 		cmdMCP(g), cmdAgentDocs(g), cmdDoctor(g), cmdClean(g), cmdConfig(g), cmdSchema(g), cmdLicenses(g), cmdRemote(g), cmdServe(g), cmdTUI(g), cmdVersion(g), cmdHook(g), cmdVerify(g), cmdEgressProxy(g), cmdReplayRelay(),
-		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g), cmdRunners(g),
+		cmdDocs(g), cmdLogs(g), cmdInstall(g), cmdUninstall(g), cmdVendor(g), cmdRunners(g), cmdNotify(g), cmdPrivacy(g),
 	)
 	for _, c := range root.Commands() {
 		refuseUnknown(c)
@@ -200,7 +201,13 @@ func refuseUnknown(c *cobra.Command) {
 	}
 }
 
-func printer(g *globals) *output.Printer { return output.New(g.json) }
+func printer(g *globals) *output.Printer {
+	p := output.New(g.json)
+	if g.out != nil {
+		p.Out = g.out
+	}
+	return p
+}
 
 func pathArg(args []string) string {
 	if len(args) > 0 {

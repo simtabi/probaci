@@ -3,17 +3,21 @@
 package runner
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -413,8 +417,37 @@ func (c Container) Args(s Spec) []string {
 	if s.Caches != "" {
 		start = "export PATH=\"$PATH:" + cacheEnv["GOPATH"] + "/bin\" && " + start // where go install puts a program
 	}
-	return append(args, s.Image, "sh", "-c", start+s.Script)
+	if s.Caches != "" {
+		// Java asks for the user's entry in /etc/passwd where others read HOME, and there is none.
+		java := "-Duser.home=/tmp/home"
+		start += `mkdir -p "$HOME/.m2" && ln -sfn /cache/m2 "$HOME/.m2/repository" && { mkdir -p /cache/m2 /cache/terraform 2>/dev/null || :; } && `
+		if at, err := url.Parse(s.Proxy); err == nil && s.Network == "registry" && at.User != nil {
+			// It reads no HTTPS_PROXY either, and Maven only its own settings.
+			password, _ := at.User.Password()
+			if sbtRe.MatchString(s.Script) {
+				start += fmt.Sprintf("cat > /tmp/Relay.java <<'RELAY'\n%sRELAY\n{ java /tmp/Relay.java %s %s %s %s > /tmp/relay 2>&1 & } && for i in $(seq 100); do [ -s /tmp/relay ] && break; sleep 0.2; done && ", javaRelay, at.Hostname(), at.Port(), at.User.Username(), password)
+				at = &url.URL{Host: "127.0.0.1:3128", User: at.User}
+			}
+			for _, scheme := range []string{"http", "https"} {
+				java += fmt.Sprintf(" -D%[1]s.proxyHost=%[2]s -D%[1]s.proxyPort=%[3]s -D%[1]s.proxyUser=%[4]s -D%[1]s.proxyPassword=%[5]s", scheme, at.Hostname(), at.Port(), at.User.Username(), password)
+			}
+			java += " -Djdk.http.auth.tunneling.disabledSchemes="
+			start += fmt.Sprintf(`echo '<settings><proxies><proxy><id>probaci</id><active>true</active><protocol>http</protocol><host>%s</host><port>%s</port><username>%s</username><password>%s</password></proxy></proxies></settings>' > "$HOME/.m2/settings.xml" && `,
+				at.Hostname(), at.Port(), at.User.Username(), password)
+		}
+		args = append(args, "-e", "JAVA_TOOL_OPTIONS="+java)
+	}
+	// An image can have a program of its own as its entry point.
+	return append(args, "--entrypoint", "sh", s.Image, "-c", start+s.Script)
 }
+
+// sbt's launcher and its downloader answer a proxy that asks for a name with an error, so
+// they get one inside the container that does not ask.
+var (
+	sbtRe = regexp.MustCompile(`(?m)(^|\s)(\./)?sbt\s`)
+	//go:embed Relay.java
+	javaRelay string
+)
 
 // runtimeSocket is the socket of the container runtime and the group that may use it.
 // On macOS and Windows the socket is inside the runtime's own VM, where it is root's.
@@ -467,6 +500,9 @@ var cacheEnv = map[string]string{
 	"GOPATH": "/cache/go", "GOMODCACHE": "/cache/gomod", "GOCACHE": "/cache/gobuild", "CARGO_HOME": "/cache/cargo", "GRADLE_USER_HOME": "/cache/gradle",
 	"MAVEN_OPTS": "-Dmaven.repo.local=/cache/m2", "NUGET_PACKAGES": "/cache/nuget", "BUNDLE_PATH": "/cache/bundle", "PUB_CACHE": "/cache/pub",
 	"MIX_HOME": "/cache/mix", "HEX_HOME": "/cache/hex", "TF_PLUGIN_CACHE_DIR": "/cache/terraform",
+	"DENO_DIR": "/cache/deno", "GITLIBS": "/cache/gitlibs", "BUF_CACHE_DIR": "/cache/buf", "REBAR_CACHE_DIR": "/cache/rebar3", "CABAL_DIR": "/cache/cabal", "JULIA_DEPOT_PATH": "/cache/julia:",
+	"R_LIBS_USER": "/cache/r", "PERL_CPANM_HOME": "/cache/cpanm", "SHARDS_CACHE_PATH": "/cache/shards", "COURSIER_CACHE": "/cache/coursier",
+	"SBT_OPTS":        "-Dsbt.boot.directory=/cache/sbt/boot -Dsbt.global.base=/cache/sbt/global -Dsbt.ivy.home=/cache/ivy",
 	"TRIVY_CACHE_DIR": "/cache/trivy", "GRYPE_DB_CACHE_DIR": "/cache/grype",
 }
 
@@ -500,7 +536,8 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 			defer stop()
 		}
 	}
-	code, err := run(ctx, s.Stdout, c.Bin, c.Args(s)...)
+	out := &pullWatch{Writer: s.Stdout}
+	code, err := run(ctx, out, c.Bin, c.Args(s)...)
 	if ctx.Err() != nil {
 		// The CLI was killed with the context; make sure the container goes too.
 		cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -512,10 +549,26 @@ func (c Container) Exec(ctx context.Context, s Spec) (int, error) {
 		return -1, envErr("%s: %v", c.Bin, err)
 	}
 	// 125 is the runtime's own "could not start the container" status.
+	if code == 125 && out.limited {
+		return code, envErr("the registry of %s lets this address download no more images for now; wait up to 6 hours, sign in with `%s login`, or name a mirror as runner.registry_mirror", s.Image, c.Bin)
+	}
 	if code == 125 {
 		return code, envErr("%s could not start the container (image pull, daemon or flag problem); see the job log", c.Bin)
 	}
 	return code, nil
+}
+
+// pullWatch passes on what the runtime prints, and notes when a registry's limit stopped it.
+type pullWatch struct {
+	io.Writer
+	limited bool
+}
+
+func (w *pullWatch) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("pull rate limit")) || bytes.Contains(b, []byte("toomanyrequests")) {
+		w.limited = true
+	}
+	return w.Writer.Write(b)
 }
 
 // DetectRuntime picks the first Docker-compatible CLI on PATH.

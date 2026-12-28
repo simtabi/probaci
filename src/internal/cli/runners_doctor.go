@@ -148,6 +148,13 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 	checked := map[string]bool{}
 	for _, p := range setup.Pools {
 		conn, _ := setup.Connection(p.On)
+		if p.Server != nil && ask {
+			if price, err := p.Server.Price(ctx); err != nil {
+				add("servers of "+p.Name, "fail", err.Error(), "probaci runners pool edit "+p.Name+" --server-type cx33 --server-token-from env:NAME")
+			} else {
+				add("servers of "+p.Name, "ok", fmt.Sprintf("a %s costs %s; at most %d run at once", p.Server.Type, price, p.Max), "")
+			}
+		}
 		if p.Backend != "vm" || checked[conn.Platform+" "+p.Base()] {
 			continue
 		}

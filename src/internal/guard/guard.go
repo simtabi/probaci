@@ -119,6 +119,20 @@ func configAt(root, rev string) (string, bool) {
 	return gitx.Show(root, rev, config.OldFileName)
 }
 
+// Reviewed reports whether h, with the secrets it names, is the same in the configuration
+// that is committed at rev. Nothing is sent for a hook that a branch added or changed.
+func Reviewed(root, rev string, h config.Hook, defs map[string]config.Secret) bool {
+	raw, ok := configAt(root, rev)
+	if rev == "" || !ok {
+		return false
+	}
+	old := lenient(raw)
+	if old == nil || !slices.ContainsFunc(old.Hooks, func(o config.Hook) bool { return reflect.DeepEqual(o, h) }) {
+		return false
+	}
+	return !slices.ContainsFunc(h.SecretNames(), func(n string) bool { return old.Secrets[n] != defs[n] })
+}
+
 // rulesAt reads the guardrail settings committed at rev, or false if the project
 // had no config there. A config that no longer parses counts as having set nothing.
 func rulesAt(root, rev string) (config.Guardrails, bool) {

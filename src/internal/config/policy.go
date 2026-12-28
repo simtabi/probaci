@@ -30,6 +30,11 @@ func (c *Config) CheckPinned() error {
 			}
 		}
 	}
+	for _, h := range c.Hooks {
+		if ref := c.Image(Job{Image: h.Image}); h.Run != "" && !allowed(ref) {
+			return fmt.Errorf("hook %q: image %s %s", h.Name, ref, what)
+		}
+	}
 	return nil
 }
 
@@ -44,6 +49,9 @@ func (c *Config) UnpinnedAllowed(ref string) bool {
 // Service returns a service of the configuration, or the built-in one of that name.
 func (c *Config) Service(name string) Service {
 	if s, ok := c.Services[name]; ok {
+		if s.Ready == nil {
+			s.Ready = ServiceImages[name].Ready
+		}
 		return s
 	}
 	return ServiceImages[name]

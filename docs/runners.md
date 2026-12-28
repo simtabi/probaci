@@ -98,6 +98,7 @@ probaci runners pools
 |---|---|
 | `vm` | a new clone of [a VM of yours](#jobs-in-a-vm), which keeps the job furthest from your computer. The default where `vmpal` is installed |
 | `container` | a container, which shares this computer's kernel or its Linux VM |
+| `server` | a server that is [rented at Hetzner for this job](servers.md#a-server-for-each-job) and deleted after it. It costs money, and serves GitHub only |
 | `host` | directly on this computer, as you. It needs `--i-understand` |
 
 All runners of a pool together cannot have more processors or memory than the computer. A job in a VM can take 22 hours at most, because a clone lives for one day. Each place can be connected once.

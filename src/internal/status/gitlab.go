@@ -82,6 +82,12 @@ func (g GitLab) Send(ctx context.Context, project, sha string, p Payload) (int, 
 	if !shaRe.MatchString(sha) {
 		return 0, fmt.Errorf("%q is not a commit SHA", sha)
 	}
+	switch p.State { // GitLab's own words
+	case "failure":
+		p.State = "failed"
+	case "error":
+		p.State = "canceled"
+	}
 	b, err := json.Marshal(p)
 	if err != nil {
 		return 0, err

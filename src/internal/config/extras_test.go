@@ -8,7 +8,7 @@ import (
 
 func TestEveryExtraIsAValidJob(t *testing.T) {
 	names := Extras()
-	if len(names) != 3 {
+	if len(names) != 5 {
 		t.Fatalf("extras %v", names)
 	}
 	for _, name := range names {

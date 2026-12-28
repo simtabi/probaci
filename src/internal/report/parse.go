@@ -101,13 +101,39 @@ func parseGeneric(in ParseInput) []Failure {
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], "\r")
 	}
-	xo := ""
+	xo, sql, api := "", "", ""
 	for i, l := range lines {
 		if len(out) >= 200 {
 			break
 		}
 		if f, warning, ok := compilerLine(in, l); ok {
 			add(f, warning)
+			continue
+		}
+		if f, ok := testBlock(in, lines, i); ok {
+			add(f, false)
+			continue
+		}
+		if f, ok := hclBlock(in, lines, i); ok {
+			add(f, false)
+			continue
+		}
+		if m := apiFile.FindStringSubmatch(l); m != nil {
+			api = m[1]
+			continue
+		}
+		if m := apiLine.FindStringSubmatch(l); m != nil && api != "" {
+			n, _ := strconv.Atoi(m[1])
+			add(Failure{Job: in.Job, Check: in.Kind, File: in.rel(api), Line: n, Rule: m[3], Message: m[4]}, m[2] == "warning")
+			continue
+		}
+		if m := sqlFile.FindStringSubmatch(l); m != nil {
+			sql = m[1]
+			continue
+		}
+		if m := sqlLine.FindStringSubmatch(l); m != nil && sql != "" {
+			n, _ := strconv.Atoi(m[1])
+			add(Failure{Job: in.Job, Check: in.Kind, File: in.rel(sql), Line: n, Rule: m[2], Message: m[3]}, false)
 			continue
 		}
 		if f, warning, ok := rustBlock(in, lines, i); ok {
@@ -128,11 +154,17 @@ func parseGeneric(in ParseInput) []Failure {
 			continue
 		}
 		n, _ := strconv.Atoi(m[2])
-		msg := strings.TrimSpace(m[5])
+		msg := strings.TrimPrefix(strings.TrimSpace(m[5]), "- ")
+		if msg == ":" || msg == "(test)" { // a line of Sorbet's explanation, or of ExUnit's stack
+			continue
+		}
 		f := Failure{Job: in.Job, Check: in.Kind, File: in.rel(m[1]), Line: n, Message: msg}
 		if r := bracketRule.FindStringSubmatch(msg); r != nil {
 			f.Rule = r[1] + r[2] + r[3]
 			f.Message = strings.TrimSpace(msg[:len(msg)-len(r[0])])
+		}
+		if r := rubocopMsg.FindStringSubmatch(msg); r != nil {
+			f.Rule, f.Message = r[1], r[2]
 		}
 		if i+1 < len(lines) && strings.HasPrefix(lines[i+1], "\t") {
 			f.Log = []string{strings.TrimSpace(lines[i+1])}
@@ -264,6 +296,9 @@ var junitLoc = regexp.MustCompile(`([A-Za-z0-9_./-]+\.[a-z]+):(\d+)`)
 
 // junitPlace finds the file and line of a failure in its text, first in the test's own file.
 func junitPlace(file, body string) []string {
+	if m := hclPlace.FindStringSubmatch(strings.Join(hclLines.FindStringSubmatch(body), "")); m != nil {
+		return m
+	}
 	all := junitLoc.FindAllStringSubmatch(body, -1)
 	for _, m := range all {
 		if file != "" && path.Base(m[1]) == path.Base(filepath.ToSlash(file)) {
@@ -286,6 +321,8 @@ func parseJUnitFile(in ParseInput, name string) (Parsed, bool) {
 	if trx, ok := parseTRX(in, b); ok {
 		return trx, true
 	}
+	// Deno colours what it writes there, and XML allows no such character.
+	b = []byte(StripANSI(string(b)))
 	var root junitSuites
 	if xml.Unmarshal(b, &root) != nil || len(root.Suites)+len(root.Cases) == 0 {
 		var single junitSuite
@@ -317,8 +354,12 @@ func parseJUnitFile(in ParseInput, name string) (Parsed, bool) {
 			p.Tests = append(p.Tests, tc)
 			if tc.Status == "fail" {
 				f := Failure{Job: in.Job, Check: "test", Test: test, File: in.rel(tc.File), Line: c.Line, Message: firstLine(firstNonEmpty(msg, body, "failed")), Next: "probaci run --only-failed"}
-				if f.Line == 0 {
-					if m := junitPlace(tc.File, body); m != nil {
+				file := tc.File
+				if file == "" && strings.Contains(c.Classname, "/") {
+					file = c.Classname // Deno names the file there
+				}
+				if f.Line == 0 || f.File == "" && file != "" {
+					if m := junitPlace(file, body); m != nil {
 						f.File = in.rel(m[1])
 						f.Line, _ = strconv.Atoi(m[2])
 					}

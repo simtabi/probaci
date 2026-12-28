@@ -24,6 +24,46 @@ var (
 	xoFile = regexp.MustCompile(`^\s+(\S+):\d+:\d+$`)
 	xoLine = regexp.MustCompile(`^\s+[✖⚠]\s+(\d+):\d+\s+(.+?)\s{2,}(\S+)$`)
 
+	// sqlfluff: == [models/a.sql] FAIL, then L:   2 | P:   1 | CP01 | text
+	sqlFile = regexp.MustCompile(`^== \[(.+)\] FAIL$`)
+	sqlLine = regexp.MustCompile(`^L:\s*(\d+) \| P:\s*\d+ \|\s*(\w+) \| (.+)$`)
+	// Perl's Test::More: a test, then its place on the next line.
+	perlTest  = regexp.MustCompile(`^\s*#\s+Failed test(?: '(.+)')?$`)
+	perlPlace = regexp.MustCompile(`^\s*#\s+at (.+) line (\d+)\.$`)
+	// rebar3 eunit: 1) shop_tests:add_test/0: module 'shop_tests', then why and where.
+	eunitTest  = regexp.MustCompile(`^\s+\d+\) (\w+:\w+/\d+)\b`)
+	eunitWhy   = regexp.MustCompile(`^\s+Failure/Error: (.+)$`)
+	eunitPlace = regexp.MustCompile(`^\s+%% (.+?):(\d+):in `)
+
+	// RSpec, at its end: rspec ./spec/sum_spec.rb:8 # sum fails
+	rspecRe    = regexp.MustCompile(`^(?:rspec|crystal spec) (\S+?):(\d+) # (.+)$`)
+	rubocopMsg = regexp.MustCompile(`^[CWEFIR]: (?:\[\w+\] )?([A-Z]\w*(?:/\w+)+): (.+)$`)
+	// ExUnit: 1) test fails (ShopTest), then the file and line, then why.
+	exunitTest  = regexp.MustCompile(`^\s+\d+\) test (.+) \(([\w.]+)\)$`)
+	exunitPlace = regexp.MustCompile(`^\s+(\S+\.exs):(\d+)$`)
+	// gleeunit: assert test/shop_test.gleam:9, then its name and what it asserted.
+	gleamPlace = regexp.MustCompile(`^(?:assert|let assert|panic|todo) (\S+\.gleam):(\d+)$`)
+	gleamTest  = regexp.MustCompile(`^\s*test: (\S+)$`)
+	gleamCode  = regexp.MustCompile(`^\s*code: (.+)$`)
+
+	// Julia: Shop: Test Failed at test/runtests.jl:4, then the expression.
+	juliaPlace = regexp.MustCompile(`^(?:.+: )?(?:Test Failed|Error During Test) at (\S+\.jl):(\d+)$`)
+	juliaWhat  = regexp.MustCompile(`^\s+(?:Expression|Test threw exception): (.+)$`)
+	// clojure.test: FAIL in (adds) (shop_test.clj:6), then what it expected.
+	cljPlace = regexp.MustCompile(`^(?:FAIL|ERROR) in \((\S+)\) \((\S+\.cljc?):(\d+)\)$`)
+	cljWhat  = regexp.MustCompile(`^(expected: .+)$`)
+	// R CMD check: Running the tests in ‘tests/add.R’ failed., then what R said.
+	rPlace = regexp.MustCompile(`^Running the tests in ‘(\S+)’ failed\.$`)
+	rWhat  = regexp.MustCompile(`^\s+Error(?: in .+? )?: (.+)$`)
+
+	// Terraform and OpenTofu: Error: text, then on main.tf line 5, in run "names":
+	hclError = regexp.MustCompile(`^[│\s]*Error: (.+)$`)
+	hclPlace = regexp.MustCompile(`^[│\s]*on (\S+) line (\d+)(?:, in (.+?))?:`)
+	hclLines = regexp.MustCompile(`(?m)^[│ ]*on \S+ line \d+.*:$`)
+	// Redocly: the file on a line of its own, then an indented line for each finding.
+	apiFile = regexp.MustCompile(`^(\S+\.(?:ya?ml|json)):$`)
+	apiLine = regexp.MustCompile(`^\s+(\d+):\d+\s+(error|warning)\s+([\w./-]+)\s+(.+)$`)
+
 	// rustc and clippy put the place on a line below the message.
 	rustHead   = regexp.MustCompile(`^(error|warning)(?:\[(E\d+)\])?: (.+)$`)
 	rustPlace  = regexp.MustCompile(`^\s*--> (.+?):(\d+):\d+$`)
@@ -168,4 +208,94 @@ func cargoDetail(in ParseInput, f *Failure, test string, output []string) {
 		}
 		return
 	}
+}
+
+// hclBlock reads the error that starts at lines[i], down to its place.
+func hclBlock(in ParseInput, lines []string, i int) (f Failure, ok bool) {
+	head := hclError.FindStringSubmatch(lines[i])
+	if head == nil {
+		return f, false
+	}
+	for _, l := range lines[i+1 : min(len(lines), i+4)] {
+		if m := hclPlace.FindStringSubmatch(l); m != nil {
+			n, _ := strconv.Atoi(m[2])
+			text := head[1]
+			if m[3] != "" {
+				text += " in " + m[3]
+			}
+			return Failure{Job: in.Job, Check: in.Kind, File: in.rel(m[1]), Line: n, Message: text}, true
+		}
+	}
+	return f, false
+}
+
+// testBlock reads a failed test of Perl, Erlang, Gleam or RSpec that starts at lines[i].
+func testBlock(in ParseInput, lines []string, i int) (f Failure, ok bool) {
+	f = Failure{Job: in.Job, Check: "test", Message: "test failed", Next: "probaci run --only-failed"}
+	if m := rspecRe.FindStringSubmatch(lines[i]); m != nil {
+		f.File, f.Test = in.rel(m[1]), m[3]
+		f.Line, _ = strconv.Atoi(m[2])
+		return f, true
+	}
+	if m := exunitTest.FindStringSubmatch(lines[i]); m != nil && i+2 < len(lines) {
+		if at := exunitPlace.FindStringSubmatch(lines[i+1]); at != nil {
+			f.File, f.Test, f.Message = in.rel(at[1]), m[2]+" "+m[1], strings.TrimSpace(lines[i+2])
+			f.Line, _ = strconv.Atoi(at[2])
+			return f, true
+		}
+	}
+	what := juliaWhat
+	if m := juliaPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.File = in.rel(m[1])
+		f.Line, _ = strconv.Atoi(m[2])
+	} else if m := cljPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.Test, f.File, what = m[1], in.rel(m[2]), cljWhat
+		f.Line, _ = strconv.Atoi(m[3])
+	} else if m := rPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.File, what = m[1], rWhat
+	}
+	if f.File != "" {
+		f.Message = "test failed"
+		for _, l := range lines[i+1 : min(len(lines), i+20)] {
+			if m := what.FindStringSubmatch(l); m != nil {
+				f.Message = m[1]
+				break
+			}
+		}
+		return f, true
+	}
+	if m := gleamPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.File = in.rel(m[1])
+		f.Line, _ = strconv.Atoi(m[2])
+		for _, l := range lines[i+1 : min(len(lines), i+3)] {
+			if m := gleamTest.FindStringSubmatch(l); m != nil {
+				f.Test = m[1]
+			} else if m := gleamCode.FindStringSubmatch(l); m != nil {
+				f.Message = m[1]
+			}
+		}
+		return f, true
+	}
+	place := eunitPlace
+	if m := perlTest.FindStringSubmatch(lines[i]); m != nil {
+		f.Test, place = m[1], perlPlace
+	} else if m := eunitTest.FindStringSubmatch(lines[i]); m != nil {
+		f.Test = m[1]
+	} else {
+		return f, false
+	}
+	for _, l := range lines[i+1 : min(len(lines), i+12)] {
+		if perlTest.MatchString(l) || eunitTest.MatchString(l) {
+			break
+		}
+		if m := eunitWhy.FindStringSubmatch(l); m != nil {
+			f.Message = m[1]
+		}
+		if m := place.FindStringSubmatch(l); m != nil {
+			f.File = in.rel(m[1])
+			f.Line, _ = strconv.Atoi(m[2])
+			break
+		}
+	}
+	return f, f.File != ""
 }

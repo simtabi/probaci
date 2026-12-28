@@ -6,6 +6,11 @@ linux amd64
 linux 386
 linux arm 7
 linux arm 6
+linux riscv64
+linux ppc64le
+linux s390x
+freebsd arm64
+freebsd amd64
 windows arm64
 windows amd64
 windows 386

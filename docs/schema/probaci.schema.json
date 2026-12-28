@@ -20,6 +20,7 @@
         "tiers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/tier"}, "uniqueItems": true},
         "dir": {"type": "string", "description": "Package directory relative to the project root."},
         "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $PROBACI_OUT."},
+        "tia": {"type": "string", "description": "Runs in place of run under --tia, with the changed files in $PROBACI_OUT/changed.txt."},
         "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint"]},
         "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
@@ -93,7 +94,7 @@
       "type": "object",
       "additionalProperties": {
         "type": "object", "additionalProperties": false, "required": ["image"],
-        "properties": {"image": {"type": "string"}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "port": {"type": "integer"}, "tmpfs": {"type": "string"}}
+        "properties": {"image": {"type": "string"}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "port": {"type": "integer"}, "tmpfs": {"type": "string"}, "ready": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Command, without a shell, that succeeds in the container once the service answers."}}
       }
     },
     "secrets": {
@@ -167,6 +168,29 @@
       "items": {
         "type": "object", "additionalProperties": false, "required": ["name"],
         "properties": {"name": {"type": "string"}, "platform": {"type": "string"}, "vm": {"type": "string"}, "kinds": {"$ref": "#/$defs/stringList"}}
+      }
+    },
+    "hooks": {
+      "type": "array", "description": "What to do before a run, after each job, and after the run.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "at"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "at": {"enum": ["before", "job", "after"]},
+          "when": {"enum": ["always", "pass", "fail"]},
+          "run": {"type": "string", "pattern": "\\S", "description": "Shell command, in the same sandbox as a job."},
+          "dir": {"type": "string"},
+          "image": {"type": "string"},
+          "network": {"enum": ["none", "registry"]},
+          "timeout": {"$ref": "#/$defs/duration"},
+          "secrets": {"$ref": "#/$defs/stringList"},
+          "webhook": {"type": "string", "pattern": "^(https?://|secret:)", "description": "Web address that gets the event, or secret:NAME."},
+          "format": {"enum": ["json", "slack", "discord"]},
+          "sign": {"type": "string", "description": "Name of the secret that signs the message with HMAC-SHA256."},
+          "report": {"enum": ["status", "comment", "sange"]},
+          "api_url": {"type": "string", "pattern": "^https://"},
+          "details": {"type": "boolean", "description": "Name the file, line and message of each failure. Off by default, as it leaves this machine."}
+        }
       }
     },
     "remote": {

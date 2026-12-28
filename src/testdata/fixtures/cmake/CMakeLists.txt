@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(shop CXX)
+enable_testing()
+add_library(sum src/sum.cpp)
+add_executable(sum_test tests/sum_test.cpp)
+target_link_libraries(sum_test sum)
+add_test(NAME sum COMMAND sum_test)

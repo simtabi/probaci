@@ -100,7 +100,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusUnprocessableEntity, "The configuration cannot be used", err.Error())
 		return
 	}
-	in := app.RunInput{Path: p.Root, Tier: r.PostFormValue("tier"), OnlyFailed: r.PostFormValue("only_failed") != "", Committed: r.PostFormValue("committed") != ""}
+	in := app.RunInput{Path: p.Root, Tier: r.PostFormValue("tier"), OnlyFailed: r.PostFormValue("only_failed") != "", TIA: r.PostFormValue("tia") != "", Committed: r.PostFormValue("committed") != ""}
 	if !slices.Contains(tiers, in.Tier) {
 		s.fail(w, r, http.StatusBadRequest, "No such tier", "Choose pre-commit, pre-push or full.")
 		return

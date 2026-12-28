@@ -2,7 +2,7 @@
 
 ## Build images
 
-Every default image (`src/internal/config/images.go`) is pinned by the digest of its multi-arch index, resolved from the registries on 2026-11-04, so an arm64 Mac and an amd64 Linux host pull their own architecture of the same release.
+Every default image (`src/internal/config/images.go`) is pinned by the digest of its multi-arch index, resolved from the registries between 2026-11-04 and 2026-12-28, so an arm64 Mac and an amd64 Linux host pull their own architecture of the same release.
 
 | Key | Image |
 |---|---|
@@ -11,16 +11,19 @@ Every default image (`src/internal/config/images.go`) is pinned by the digest of
 | node | `node:26-trixie-slim` |
 | bun | `oven/bun:1-slim` |
 | python | `python:3.15-slim-trixie` |
-| php | `php:8.5-cli-trixie` (+ `composer:2`) |
+| composer | `composer:2`, for PHP projects; it holds PHP |
+| php | `php:8.5-cli-trixie` |
 | rust | `rust:1-slim-trixie` |
 | temurin | `eclipse-temurin:21-jdk` |
 | dotnet | `mcr.microsoft.com/dotnet/sdk:10.0` |
-| ruby | `ruby:3.4-slim-trixie` |
+| maven, gradle | `maven:3-eclipse-temurin-21`, `gradle:9-jdk21`, for projects without a wrapper of their own |
+| ruby | `ruby:3.4-trixie` |
 | swift | `swift:6.2` |
 | dart | `dart:stable` |
-| elixir | `elixir:1.18-slim` |
+| elixir | `elixir:1.18` |
 | terraform | `hashicorp/terraform:1.13` |
 | alpine | `alpine:3.22` |
+| others | one each for Deno, C and C++, Protobuf, Kubernetes, OpenTofu, Gleam, Erlang, Clojure, Haskell, Julia, R, Perl, Crystal, Scala, SQL, OSV-Scanner and zizmor: see the file |
 
 The Rust image has neither `rustfmt` nor `clippy`. The install step of a job that uses them fetches them from `static.rust-lang.org` into the project's cache, once for each version; a `rust-toolchain.toml` decides the version.
 

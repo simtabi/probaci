@@ -361,6 +361,9 @@ func TestContainerExecStatuses(t *testing.T) {
 	fake := func(ctx context.Context, w io.Writer, name string, args ...string) (int, error) {
 		calls = append(calls, args)
 		if args[0] == "run" && strings.Contains(strings.Join(args, " "), "bad-image") {
+			if strings.Contains(strings.Join(args, " "), "limited") {
+				_, _ = io.WriteString(w, "docker: error from registry: You have reached your unauthenticated pull rate limit.\n")
+			}
 			return 125, nil
 		}
 		if args[0] == "run" && strings.Contains(strings.Join(args, " "), "slow") {
@@ -376,6 +379,9 @@ func TestContainerExecStatuses(t *testing.T) {
 	}
 	if _, err := c.Exec(context.Background(), runner.Spec{RunID: "r", Job: "j", Image: "bad-image", Stdout: io.Discard}); !runner.IsEnvironment(err) {
 		t.Fatalf("125 must be an environment error: %v", err)
+	}
+	if _, err := c.Exec(context.Background(), runner.Spec{RunID: "r", Job: "j", Image: "bad-image-limited", Stdout: io.Discard}); !runner.IsEnvironment(err) || !strings.Contains(err.Error(), "no more images for now") {
+		t.Fatalf("a registry's limit is not named: %v", err)
 	}
 	if _, err := c.Exec(context.Background(), runner.Spec{RunID: "r", Job: "j", Stdout: io.Discard}); !runner.IsEnvironment(err) {
 		t.Fatal("no image must be an environment error")
@@ -396,7 +402,7 @@ func TestToolsImageIsNeverPulled(t *testing.T) {
 	c := runner.Container{Bin: "docker"}
 	spec := runner.Spec{RunID: "R1", Job: "shellcheck", Image: config.ToolsImage, Work: "/w", Out: "/o", Script: "true", Network: "none"}
 	args := strings.Join(c.Args(spec), " ")
-	if !strings.Contains(args, "--pull never "+config.ToolsImage+" sh -c") {
+	if !strings.Contains(args, "--pull never --entrypoint sh "+config.ToolsImage+" -c") {
 		t.Fatalf("the tools image must run with --pull never: %s", args)
 	}
 	if other := strings.Join(c.Args(runner.Spec{RunID: "R1", Job: "j", Image: "golang@sha256:abc", Work: "/w", Out: "/o", Network: "none"}), " "); strings.Contains(other, "--pull") {

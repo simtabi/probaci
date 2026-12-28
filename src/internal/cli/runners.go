@@ -283,6 +283,7 @@ func change(c *cobra.Command, dry bool, f func(*fleet.Setup) error) (*fleet.Setu
 // poolFlags are what a pool can be told, and copies those that were given to another.
 type poolFlags struct {
 	p          fleet.Pool
+	server     fleet.Server
 	understood bool
 	flags      *pflag.FlagSet
 }
@@ -291,7 +292,7 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	v := &poolFlags{flags: c.Flags()}
 	f, p := c.Flags(), &v.p
 	f.StringVar(&p.On, "on", "", "the connection it serves")
-	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container or host")
+	f.StringVar(&p.Backend, "backend", "", "where jobs run: vm, container, server (rented at Hetzner for each job; it costs money) or host")
 	f.StringSliceVar(&p.Labels, "labels", nil, "labels a job asks for, or tags in GitLab (at GitHub self-hosted is always one)")
 	f.IntVar(&p.Min, "min", 0, "how many wait for work")
 	f.IntVar(&p.Max, "max", 1, "how many run at once")
@@ -299,6 +300,10 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	f.StringVar(&p.Memory, "memory", "8g", "memory for each")
 	f.StringVar(&p.Image, "image", "", "container image with GitHub's runner, as NAME@sha256:… (default: GitHub's own)")
 	f.StringVar(&p.VM, "vm", "", "the VM to clone for each job (default: "+fleet.BaseVM+")")
+	f.StringVar(&v.server.Type, "server-type", "", "with --backend server: Hetzner's name of the size, such as cx33 (x64) or cax21 (arm64)")
+	f.StringVar(&v.server.Region, "server-region", "", "with --backend server: where, such as nbg1 (default: Hetzner chooses)")
+	f.StringVar(&v.server.Token, "server-token-from", "", "with --backend server: where Hetzner's token is kept: env:NAME, keychain:NAME or op://…")
+	f.StringVar(&v.server.Image, "server-image", "", "with --backend server: Hetzner's image (default: "+fleet.ServerImage+")")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
 	f.BoolVar(&v.understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
 	return v
@@ -313,6 +318,22 @@ func (v *poolFlags) check() error {
 
 // onto changes in p what was given.
 func (v *poolFlags) onto(p *fleet.Pool) {
+	given := func(name string) bool { return v.flags.Changed(name) }
+	if p.Backend == "server" || given("backend") && v.p.Backend == "server" {
+		s := fleet.Server{}
+		if p.Server != nil {
+			s = *p.Server
+		}
+		for name, to := range map[string][2]*string{"server-type": {&s.Type, &v.server.Type}, "server-region": {&s.Region, &v.server.Region}, "server-token-from": {&s.Token, &v.server.Token}, "server-image": {&s.Image, &v.server.Image}} {
+			if given(name) {
+				*to[0] = *to[1]
+			}
+		}
+		p.Server = &s
+	}
+	if given("backend") && v.p.Backend != "server" {
+		p.Server = nil
+	}
 	for name, set := range map[string]func(){
 		"on": func() { p.On = v.p.On }, "backend": func() { p.Backend = v.p.Backend }, "labels": func() { p.Labels = v.p.Labels },
 		"min": func() { p.Min = v.p.Min }, "max": func() { p.Max, p.Limit = v.p.Max, 0 },
@@ -326,6 +347,10 @@ func (v *poolFlags) onto(p *fleet.Pool) {
 }
 
 func describePool(w io.Writer, done string, p fleet.Pool) {
+	if p.Server != nil {
+		fmt.Fprintf(w, "%s %s: %d to %d rented servers of type %s for %s, labels %s; each costs money until its job ends\n", done, p.Name, p.Min, p.Max, p.Server.Type, p.On, strings.Join(p.Labels, ", "))
+		return
+	}
 	fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s\n", done, p.Name, p.Min, p.Max, p.Backend, p.On, strings.Join(p.Labels, ", "))
 }
 
@@ -357,6 +382,9 @@ and Forgejo a pool needs a label.`,
 			}
 			if err := v.check(); err != nil {
 				return err
+			}
+			if v.p.Backend == "server" || v.server != (fleet.Server{}) {
+				v.p.Server = &v.server
 			}
 			s, err := change(cc, dry, func(s *fleet.Setup) error { return s.AddPool(v.p) })
 			if err != nil {

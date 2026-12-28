@@ -170,12 +170,28 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	} else if contains(p.Languages, "typescript") && t.Exists(join(dir, "tsconfig.json")) {
 		p.Checks = append(p.Checks, Check{Name: "typecheck", Kind: KindTypecheck, Run: exec + " tsc --noEmit --pretty false", Tiers: pc, Tool: firstWord(exec), Paths: paths})
 	}
+	if _, ok := deps["stylelint"]; ok && pj.Scripts["lint"] == "" {
+		p.Linters = append(p.Linters, "stylelint")
+		p.Checks = append(p.Checks, Check{Name: "stylelint", Kind: KindLint, Run: exec + ` stylelint --formatter unix --allow-empty-input "**/*.{css,scss}"`, Tiers: pc, Paths: []string{"**/*.css", "**/*.scss"}})
+	}
+	if _, ok := deps["knip"]; ok {
+		p.Linters = append(p.Linters, "knip")
+		p.Checks = append(p.Checks, Check{Name: "knip", Kind: KindLint, Run: exec + " knip --no-progress", Tiers: pp, Paths: paths})
+	}
 	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
 		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
 		c.Run, c.JUnit = reported(pm, pj.Scripts, "test", c.Run)
 		if contains(p.TestFrameworks, "vitest") {
 			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=\"$PROBACI_OUT/junit.xml\""
+			c.TIA = "xargs -0 " + exec + " vitest related --run --passWithNoTests --reporter=default --reporter=junit --outputFile=\"$PROBACI_OUT/junit.xml\" < \"$PROBACI_OUT/changed.txt\""
 			c.JUnit = "$PROBACI_OUT/junit.xml"
+		} else if contains(p.TestFrameworks, "jest") && c.JUnit == "" {
+			report := ""
+			if _, ok := deps["jest-junit"]; ok && strings.HasPrefix(pj.Scripts["test"], "jest") {
+				report = "JEST_JUNIT_OUTPUT_FILE=" + junitOut + " "
+				c.Run, c.JUnit = report+exec+" "+pj.Scripts["test"]+" --reporters=default --reporters=jest-junit", "$PROBACI_OUT/junit.xml"
+			}
+			c.TIA = report + "xargs -0 " + exec + " jest --passWithNoTests" + map[bool]string{true: " --reporters=default --reporters=jest-junit"}[report != ""] + " --findRelatedTests < \"$PROBACI_OUT/changed.txt\""
 		}
 		p.Checks = append(p.Checks, c)
 	}
@@ -369,7 +385,7 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	var cj composerJSON
 	_ = json.Unmarshal([]byte(raw), &cj)
-	p := &Package{Name: cj.Name, Languages: []string{"php"}, PackageManagers: []string{"composer"}, VersionFiles: map[string]string{}, Image: "php"}
+	p := &Package{Name: cj.Name, Languages: []string{"php"}, PackageManagers: []string{"composer"}, VersionFiles: map[string]string{}, Image: "composer"} // PHP's own image has no Composer
 	all := map[string]string{}
 	for k, v := range cj.Require {
 		all[k] = v
@@ -405,6 +421,17 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if _, ok := all["phpstan/phpstan"]; ok || larastan || t.Exists(join(dir, "phpstan.neon")) || t.Exists(join(dir, "phpstan.neon.dist")) {
 		p.Linters = append(p.Linters, "phpstan")
 		p.Checks = append(p.Checks, Check{Name: "phpstan", Kind: KindTypecheck, Run: "vendor/bin/phpstan analyse --no-progress --error-format=raw", Tiers: pc, Paths: paths})
+	}
+	for _, l := range []struct{ dep, file, name, run string }{
+		{"vimeo/psalm", "psalm.xml", "psalm", "vendor/bin/psalm --no-progress --output-format=emacs"},
+		{"squizlabs/php_codesniffer", "phpcs.xml", "phpcs", "vendor/bin/phpcs -q --report=emacs"},
+		{"deptrac/deptrac", "deptrac.yaml", "deptrac", "vendor/bin/deptrac analyse --no-progress --formatter=github-actions"},
+		{"rector/rector", "rector.php", "rector", "vendor/bin/rector process --dry-run --no-progress-bar"},
+	} {
+		if _, ok := all[l.dep]; ok && (t.Exists(join(dir, l.file)) || t.Exists(join(dir, l.file+".dist"))) {
+			p.Linters = append(p.Linters, l.name)
+			p.Checks = append(p.Checks, Check{Name: l.name, Kind: KindLint, Run: l.run, Tiers: pp, Paths: append(paths, l.file)})
+		}
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
@@ -561,6 +588,16 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if has(text, "flake8") {
 		p.Linters = append(p.Linters, "flake8")
 		p.Checks = append(p.Checks, Check{Name: "flake8", Kind: KindLint, Run: runner + "flake8 --extend-exclude=.venv .", Tiers: pc, Tool: tool("flake8"), Paths: paths})
+	}
+	for _, c := range []struct{ name, run string }{{"ty", "ty check --output-format concise"}, {"pyrefly", "pyrefly check --output-format min-text"}} {
+		if tomlOrLine(text, c.name) {
+			p.Linters = append(p.Linters, c.name)
+			p.Checks = append(p.Checks, Check{Name: c.name, Kind: KindTypecheck, Run: runner + c.run, Tiers: pc, Tool: tool(c.name), Paths: paths})
+		}
+	}
+	if tomlOrLine(text, "bandit") {
+		p.Linters = append(p.Linters, "bandit")
+		p.Checks = append(p.Checks, Check{Name: "bandit", Kind: KindSAST, Run: runner + `bandit -q -r . -x ./.venv,./tests,./test --format custom --msg-template '{relpath}:{line}:{col}: {test_id} {msg}'`, Tiers: pp, Tool: tool("bandit"), Paths: paths})
 	}
 	if has(text, "mypy") {
 		p.Linters = append(p.Linters, "mypy")
@@ -743,7 +780,7 @@ func (goDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks, Check{Name: "golangci-lint", Kind: KindLint, Run: goRun("golangci-lint", module, "run"), Tiers: pc, Network: "registry", Paths: paths})
 	}
 	p.Checks = append(p.Checks,
-		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$PROBACI_OUT/coverage.out\" ./...", Parser: "go-test", Tiers: pp, Paths: paths},
+		Check{Name: "test", Kind: KindTest, Run: "go test -json -count=1 -coverprofile=\"$PROBACI_OUT/coverage.out\" ./...", TIA: "go test -json ./...", Parser: "go-test", Tiers: pp, Paths: paths},
 		Check{Name: "build", Kind: KindBuild, Run: "go build ./...", Tiers: pp, Paths: paths},
 		Check{Name: "vulncheck", Kind: KindAudit, Run: goRun("govulncheck", govulncheck, "./..."), Tiers: pp, Network: "registry", Paths: paths})
 	p.BuildCommands = []string{"go build ./..."}
@@ -928,7 +965,9 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 				break
 			}
 		}
-		p.PackageManagers = []string{"maven"}
+		if p.PackageManagers = []string{"maven"}; mvn == "mvn" {
+			p.Image = "maven" // a wrapper brings its own
+		}
 		p.Install = mvn + " -B -q dependency:go-offline"
 		p.TestFrameworks = []string{"surefire"}
 		p.Checks = append(p.Checks,
@@ -939,7 +978,9 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if t.Exists(join(dir, "gradlew")) {
 			gw = "./gradlew"
 		}
-		p.PackageManagers = []string{"gradle"}
+		if p.PackageManagers = []string{"gradle"}; gw == "gradle" {
+			p.Image = "gradle"
+		}
 		if t.Exists(join(dir, "gradle.lockfile")) {
 			p.Lockfiles = []string{"gradle.lockfile"}
 		}
@@ -1183,9 +1224,20 @@ func (rubyDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Linters = append(p.Linters, "rubocop")
 		p.Checks = append(p.Checks, Check{Name: "rubocop", Kind: KindLint, Run: "bundle exec rubocop --format emacs", Tiers: pc, Paths: paths})
 	}
+	if has(gem, "brakeman") {
+		p.Linters = append(p.Linters, "brakeman")
+		p.Checks = append(p.Checks, Check{Name: "brakeman", Kind: KindSAST, Run: `bundle exec brakeman --quiet --no-pager --output "$PROBACI_OUT/brakeman.sarif"`, SARIF: "$PROBACI_OUT/brakeman.sarif", Tiers: pp, Paths: paths})
+	}
+	if t.Exists(join(dir, "sorbet/config")) {
+		p.Checks = append(p.Checks, Check{Name: "sorbet", Kind: KindTypecheck, Run: "bundle exec srb tc --remove-path-prefix=./", Tiers: pc, Paths: paths})
+	}
 	if has(gem, "rspec") || t.Exists(join(dir, "spec")) {
 		p.TestFrameworks = append(p.TestFrameworks, "rspec")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "bundle exec rspec", Tiers: pp, Paths: paths})
+		if has(gem, "rspec_junit_formatter") {
+			c := &p.Checks[len(p.Checks)-1]
+			c.Run, c.JUnit = "bundle exec rspec --format progress --format RspecJunitFormatter --out "+junitOut, "$PROBACI_OUT/junit.xml"
+		}
 	} else if t.Exists(join(dir, "test")) {
 		p.TestFrameworks = append(p.TestFrameworks, "minitest")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "bundle exec rake test", Tiers: pp, Paths: paths})
@@ -1321,10 +1373,19 @@ func (elixirDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	p.Install = locked(p, "mix deps.get", "mix deps.get --check-locked")
 	paths := []string{"**/*.ex", "**/*.exs", "mix.lock"}
+	if t.Exists(join(dir, ".formatter.exs")) { // without it mix does not know which files to look at
+		p.Checks = append(p.Checks, Check{Name: "format", Kind: KindFormat, Run: "mix format --check-formatted", Tiers: pc, Paths: paths})
+	}
 	p.Checks = append(p.Checks,
-		Check{Name: "format", Kind: KindFormat, Run: "mix format --check-formatted", Tiers: pc, Paths: paths},
 		Check{Name: "compile", Kind: KindTypecheck, Run: "mix compile --warnings-as-errors", Tiers: pc, Paths: paths},
 		Check{Name: "test", Kind: KindTest, Run: "mix test", Tiers: pp, Paths: paths})
+	if has(mix, ":junit_formatter") {
+		c := &p.Checks[len(p.Checks)-1]
+		c.Run, c.JUnit = "mix test --formatter JUnitFormatter --formatter ExUnit.CLIFormatter", "_build/test/lib/*/test-junit-report.xml"
+	}
+	if has(mix, ":dialyxir") {
+		p.Checks = append(p.Checks, Check{Name: "dialyzer", Kind: KindTypecheck, Run: "mix dialyzer", Tiers: full, Paths: paths})
+	}
 	if has(mix, ":credo") {
 		p.Linters = []string{"credo"}
 		p.Checks = append(p.Checks, Check{Name: "credo", Kind: KindLint, Run: "mix credo --strict", Tiers: pc, Paths: paths})
@@ -1348,6 +1409,9 @@ func (infraDetector) Name() string { return "infra" }
 
 func (infraDetector) Detect(t Tree, dir string) (*Package, bool) {
 	tf := t.Glob(dir, "*.tf")
+	if len(t.Glob(dir, "*.tofu")) > 0 {
+		tf = nil // OpenTofu reads these too
+	}
 	chart := t.Exists(join(dir, "Chart.yaml"))
 	pulumi := t.Exists(join(dir, "Pulumi.yaml"))
 	ansible := t.Exists(join(dir, "ansible.cfg")) || t.Exists(join(dir, "playbook.yml"))
@@ -1369,6 +1433,10 @@ func (infraDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks,
 			Check{Name: "terraform-fmt", Kind: KindFormat, Run: "terraform fmt -check -recursive", Tiers: pc, Paths: paths},
 			Check{Name: "terraform-validate", Kind: KindLint, Run: "terraform init -backend=false -input=false >/dev/null && terraform validate -no-color", Tiers: pp, Network: "registry", Paths: paths})
+		if hclTests(t, dir) {
+			p.TestFrameworks = append(p.TestFrameworks, "terraform test")
+			p.Checks = append(p.Checks, Check{Name: "terraform-test", Kind: KindTest, Run: "terraform init -backend=false -input=false >/dev/null && terraform test -no-color -junit-xml=" + junitOut, JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Network: "registry", Paths: append(paths, "**/*.tftest.hcl")})
+		}
 		if t.Exists(join(dir, ".tflint.hcl")) {
 			p.Linters = append(p.Linters, "tflint")
 			p.Checks = append(p.Checks, Check{Name: "tflint", Kind: KindLint, Run: "tflint --format compact", Tool: "tflint", Tiers: pc, Paths: paths})

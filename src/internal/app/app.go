@@ -119,6 +119,7 @@ type RunInput struct {
 	Detect          bool               `json:"-"` // for a project without .probaci.yml, run the checks init would write; the run is partial and cannot be posted
 	ChangedOnly     bool               `json:"changed_only,omitempty" jsonschema:"run only jobs affected by changed files"`
 	OnlyFailed      bool               `json:"only_failed,omitempty" jsonschema:"re-run only what failed in the last run"`
+	TIA             bool               `json:"tia,omitempty" jsonschema:"run only the tests that the changed files can break, where a job has a tia command; the run is partial and cannot be posted"`
 	Staged          bool               `json:"staged,omitempty" jsonschema:"test the git index instead of the work tree"`
 	Committed       bool               `json:"committed,omitempty" jsonschema:"test the last commit instead of the files on disk"`
 	Overrides       settings.Overrides `json:"-"` // what flags change of the configuration
@@ -304,7 +305,7 @@ func prepare(in RunInput) (runner.Options, error) {
 		in.Tier = last.Tier
 	}
 	in.Tier = cmp.Or(in.Tier, "pre-push")
-	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, Skip: in.Skip, Relaxed: relaxed, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed, Last: last}
+	req := plan.Request{Tier: in.Tier, AnyTier: anyTier, Jobs: in.Jobs, Skip: in.Skip, Relaxed: relaxed, ChangedOnly: in.ChangedOnly, OnlyFailed: in.OnlyFailed, TIA: in.TIA, Last: last}
 	if in.Tier == "pre-commit" && gitx.IsRepo(root) {
 		req.ChangedOnly = true // pre-commit is defined as "changed files only"; without git it runs everything
 	}

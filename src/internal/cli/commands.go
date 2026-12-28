@@ -358,7 +358,7 @@ JUnit XML, SARIF and a compact agent report under .probaci/runs/<id>/.
 
 Tiers and guardrails cannot be changed from the command line; only .probaci.yml,
 which is protected, can change them. --job, --skip, --changed-only, --only-failed,
---config and --detect narrow or change a run, and a narrowed run is marked partial: it never counts as the last
+--tia, --config and --detect narrow or change a run, and a narrowed run is marked partial: it never counts as the last
 passing run and can never be posted as a commit status.
 
 Without a path, PROBACI_PROJECTS names the projects, separated as in PATH.
@@ -369,6 +369,7 @@ with a report per project.`,
 		Example: `  probaci run --tier pre-commit
   probaci run --tier pre-push --json
   probaci run --only-failed --json
+  probaci run --tia                # while working: only the tests your change can break
   probaci run --tier full --dry-run
   probaci run --job go:test --job vet
   probaci run --job 'gha:ci:*'     # one GitHub workflow, whatever the tier of its jobs
@@ -456,6 +457,7 @@ with a report per project.`,
 	f.StringVar(&in.Tier, "tier", "pre-push", "pre-commit, pre-push or full")
 	f.BoolVar(&in.ChangedOnly, "changed-only", false, "run only jobs affected by files changed since the base branch")
 	f.BoolVar(&in.OnlyFailed, "only-failed", false, "re-run only jobs that failed in the last run")
+	f.BoolVar(&in.TIA, "tia", false, "test impact analysis: run only the tests that files changed since the base branch can break; the run is partial")
 	f.StringArrayVar(&in.Jobs, "job", nil, "run only this job, in any tier unless --tier is given (repeatable; * stands for any text); guardrails always run")
 	f.StringArrayVar(&in.Skip, "skip", nil, "leave this job out (repeatable; * stands for any text); the run is partial")
 	f.BoolVar(&in.ReviewedOnly, "reviewed-only", false, "refuse to run (exit 2) when a flag, a variable or .env changes what .probaci.yml asks for; the hooks use it")
@@ -785,7 +787,7 @@ type CleanResult struct {
 func cmdClean(g *globals) *cobra.Command {
 	var keep int
 	var older time.Duration
-	var dry, caches, containers, all bool
+	var dry, caches, containers, all, baselines bool
 	c := &cobra.Command{
 		Use:   "clean [path]",
 		Short: "Prune old run artifacts, leftover containers and networks, and (optionally) caches",
@@ -795,7 +797,7 @@ run) unless their run is still going or another user's, and with --caches the
 dependency caches of every project. It never deletes images you
 pulled yourself and never deletes VM snapshots: probaci only ever resets to your
 clean snapshot and creates no temporary ones, so there are none of its own to prune.`,
-		Example: "  probaci clean --dry-run\n  probaci clean --keep 5 --older-than 72h --containers\n  probaci clean --all --dry-run",
+		Example: "  probaci clean --dry-run\n  probaci clean --keep 5 --older-than 72h --containers\n  probaci clean --keep 0 --older-than 720h --baselines\n  probaci clean --all --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			root := absPath(pathArg(args))
@@ -820,7 +822,7 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 			passing := st.Passing() // later runs compare their test counts with these
 			cut := time.Now().Add(-older)
 			for i, id := range runs {
-				if len(runs)-i <= keep || id == last || slices.Contains(passing, id) || st.Live(id) {
+				if len(runs)-i <= keep || !baselines && (id == last || slices.Contains(passing, id)) || st.Live(id) {
 					continue
 				}
 				d := st.RunDir(id)
@@ -870,6 +872,7 @@ clean snapshot and creates no temporary ones, so there are none of its own to pr
 	}
 	c.Flags().IntVar(&keep, "keep", 20, "always keep this many most recent runs")
 	c.Flags().DurationVar(&older, "older-than", 7*24*time.Hour, "only remove runs older than this")
+	c.Flags().BoolVar(&baselines, "baselines", false, "also remove the last run and the passing ones that later runs are compared with; until the next one passes, probaci cannot tell that tests went missing")
 	c.Flags().BoolVar(&dry, "dry-run", false, "report what would be removed")
 	c.Flags().BoolVar(&caches, "caches", false, "also remove the dependency caches of every project")
 	c.Flags().BoolVar(&all, "all", false, "also remove the containers and networks of other users and of runs still going, which then fail")

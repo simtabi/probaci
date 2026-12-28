@@ -2,6 +2,26 @@
 
 A detector recognises one ecosystem in one directory and suggests checks for it.
 
+## What is recognised
+
+| Language or kind of file | What `init` adds |
+|---|---|
+| JavaScript, TypeScript | Biome, ESLint, Prettier, oxlint, xo, standard, stylelint, knip, `tsc`; tests of Vitest, Jest, Bun, Node.js and Playwright; the build |
+| PHP | Pint, PHP CS Fixer, PHPStan, Psalm, PHP_CodeSniffer, Deptrac, Rector; tests of Pest and PHPUnit |
+| Python | Ruff, Black, mypy, Pyright, ty, pyrefly, Bandit; pytest |
+| Go, Rust, .NET, Swift, Dart and Flutter | the format, lint, build and test commands of each |
+| Java, Kotlin | Maven or Gradle, with or without a wrapper |
+| Ruby | RuboCop, Sorbet, Brakeman; RSpec, minitest |
+| Elixir | `mix format`, compiler warnings, Dialyzer, tests |
+| C and C++ | CMake build, CTest, clang-format, clang-tidy |
+| Deno, Gleam, Erlang, Clojure, Crystal, Haskell, Julia, Perl, R, Scala | the format, check and test commands of each |
+| Terraform, OpenTofu, Helm, Kubernetes, Dockerfiles | format, validation, tests, and scans for mistakes |
+| Protobuf, SQL, OpenAPI, shell | Buf, SQLFluff, Redocly, ShellCheck and shfmt |
+
+A check is added only where the project uses the tool. Security scans of secrets, dependencies and licences come on top, and more are [off until you ask](configuration.md#checks-that-are-off-until-you-ask). Every row ran with real tools on a small project, once as it should be and once with a mistake in it, the last ones on 2026-12-28. Flutter, Helm, Brakeman, Dialyzer and Playwright follow the documentation of the tools. A real project can still need a change to its jobs.
+
+Not recognised: Meson, PowerShell, Solidity, OCaml, Lua, Nim, Zig, Nix and Bazel. A job you write yourself works for any language: a command, an image, and `junit:` where the tool writes such a file.
+
 ## The interface
 
 ```go

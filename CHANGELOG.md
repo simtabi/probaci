@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Hooks, one-step setup, more languages, and rented servers
+
+- **[Hooks](docs/hooks.md)**: `hooks:` starts commands, sends webhooks (JSON, Slack or Discord, signed if you want) or reports to GitHub,
+  GitLab and sange before a run, after each job and after the run. A hook that a branch adds or changes sends nothing until it is merged.
+  `probaci notify` shows or sends a test message.
+- **`probaci setup`** prepares a project in one step, and the install scripts build probaci from the source while there is no release.
+  FreeBSD, and Linux on riscv64, ppc64le and s390x, are new.
+- **`probaci run --tia`** runs only the tests a change can break, for Go, Vitest and Jest. It is for while you work and never enough to push.
+- **16 more kinds of project** in `init`: C and C++ with CMake, Clojure, Crystal, Deno, Erlang, Gleam, Haskell, Julia, Kubernetes, OpenAPI, OpenTofu, Perl,
+  Protobuf, R, Scala and SQL. Each ran with its real tools ([list](docs/detectors.md#what-is-recognised)).
+- **More tools**: Psalm, PHP_CodeSniffer, Deptrac, Rector, stylelint, knip, ty, pyrefly, Bandit, Brakeman, Sorbet and Dialyzer where a project uses
+  them; OSV-Scanner and zizmor with `init --with osv,workflows`.
+- **20 services for tests**, 14 of them new, each with a check that it is ready. `ready:` does the same for an image of your own. MariaDB and
+  OpenSearch projects are tested with those, no longer with MySQL and Elasticsearch.
+- **[A rented server for each job](docs/servers.md#a-server-for-each-job)** of GitHub: `runners pool add --backend server`, at Hetzner Cloud.
+- **[Privacy and compliance](docs/privacy.md)**: `probaci privacy` lists what is kept and what leaves this computer. `clean --baselines` removes every
+  run. The page names the controls that help with HIPAA, FERPA and the GDPR.
+- **Fixed: Maven, Gradle, Poetry, Pipenv, uv, Ruby and Elixir projects could not install in a container**, as their images lacked the tool, a
+  compiler or certificates, or the tool did not know of probaci's proxy.
+- **Fixed: PHP projects needed an image of their own**, because the default one has no Composer.
+- **Fixed: images with a program of their own as entry point** (Terraform, Buf) could not run a job.
+- **Changed: installs may reach more registries by default**, those of the new languages. `runner.registry_allowlist` narrows the list.
+- Failures are read from the output of RSpec, ExUnit, RuboCop, Sorbet, Gleam, Erlang, Clojure, Julia, Perl, R, SQLFluff, Terraform, OpenTofu and Redocly.
+- **Fixed: a service that stops** is reported at once with its last words, not after two minutes.
+- When a registry's download limit stops a job, probaci says so and names the ways out.
+
 ### Better results in more languages, and statuses at GitLab
 
 - **`probaci status post` works with GitLab**, on gitlab.com or, with `--api-url`, on a server of your own. It needs `GITLAB_TOKEN`

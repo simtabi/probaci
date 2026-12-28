@@ -16,6 +16,7 @@
 | `secrets` | none | where each secret comes from |
 | `guardrails` | see below | anti-weakening rules |
 | `coverage` | none | threshold for the `coverage` builtin |
+| `hooks` | none | what happens before a run, after each job and after the run: [Hooks, events and reports](hooks.md) |
 | `ai` | offline | paid-API protection |
 | `vms` | none | VM targets |
 | `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
@@ -65,9 +66,10 @@
 | `needs` | jobs with `run:` that must pass before this one starts. If one does not, this job is skipped, and `--only-failed` runs it again. One that is not part of the run, because of its tier or `--job`, holds nothing back |
 | `paths`, `affected_by` | globs for `--changed-only` (relative to `dir`, and to the root) |
 | `timeout` | duration, e.g. `90s` |
+| `tia` | the command `run --tia` uses in place of `run`; `$PROBACI_OUT/changed.txt` holds the changed files, with a NUL after each. [See below](#tia) |
 | `retries` | 0 or 1; a pass on retry is reported as flaky |
 | `secrets` | names declared under `secrets` |
-| `services` | names under `services` or built in (`postgres`, `mysql`, `redis`, `mongo`, `rabbitmq`, `elasticsearch`). A job starts once each service with one of these names answers, or fails with exit 4 after two minutes; for a name of your own, wait in `run` |
+| `services` | names under `services` or [built in](#services). A job starts once each of its services answers, or fails with exit 4 when one does not in time |
 | `network` | `none` (default), `registry` (allowlist proxy), `open` (any host except paid APIs, and except this machine itself unless `registry_allowlist` names it; other computers on your network are not excluded) |
 | `vm`, `platform` | run in a VM, or as another platform (`linux/amd64` on arm64 is emulated and flagged) |
 | `tool` | executable that must exist; missing is an environment error, never a skip |
@@ -82,7 +84,41 @@
 |---|---|---|---|
 | `semgrep-registry` | `sast-registry`, tier full | Semgrep with its own `p/default` rules, telemetry off | the rules are fetched from `semgrep.dev` on each run, and may not be shipped with probaci |
 | `fs-scan` | `fs-scan`, tiers pre-push and full | trivy on the project's files: vulnerable packages and misconfiguration, without a Dockerfile | the audit jobs read the same lockfiles |
+| `osv` | `osv`, tiers pre-push and full | OSV-Scanner on every lock file it knows, against the OSV database | the audit jobs read the same lock files, and it sends the names and versions of packages to `api.osv.dev` |
+| `workflows` | `workflows`, tiers pre-push and full | zizmor looks for security mistakes in GitHub workflows, offline | it reports much in older workflows |
 | `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
+
+## <a name="services"></a>`services`
+
+Name one of these in a job and it is there; `init` does so for what a project uses. All but `mongo` were started and used for real on 2026-12-28. MongoDB refuses to start on Linux kernels 6.19.0 to 7.0.13, which the test machine had, and a job then [says so](troubleshooting.md).
+
+| For | Names |
+|---|---|
+| Databases | `postgres`, `pgvector`, `mysql`, `mariadb`, `mongo`, `cassandra`, `clickhouse`, `neo4j` |
+| Caches | `redis`, `valkey`, `memcached` |
+| Queues | `rabbitmq`, `kafka`, `nats` |
+| Search | `elasticsearch`, `opensearch`, `meilisearch`, `qdrant` |
+| Stand-ins | `mailpit` catches mail (port 1025, pages at 8025); `moto` answers like Amazon's services, S3 among them (port 5000) |
+
+One of your own is any image. `ready` is a command that succeeds inside its container once it can be used:
+
+```yaml
+services:
+  search: {image: 'typesense/typesense:29.0', port: 8108, ready: ['bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8108']}
+```
+
+## <a name="tia"></a>Only the tests a change can break
+
+`probaci run --tia` chooses the tests that files changed since the base branch can break. It is for while you work. Such a run is partial: it cannot be posted, is never compared with, and a push still needs the whole tier.
+
+| Tests of | How it chooses |
+|---|---|
+| Go | the cache of `go test` leaves out packages that nothing changed for |
+| Vitest | `vitest related` |
+| Jest | `jest --findRelatedTests` |
+| Others | all of them run, or what the job's own `tia:` command chooses |
+
+Everything runs when a lock file, a setting or a container file changed. When a whole run later fails in a test that the choice left out, probaci says so.
 
 ## `secrets`
 

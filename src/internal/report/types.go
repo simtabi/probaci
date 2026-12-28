@@ -50,6 +50,7 @@ type JobResult struct {
 	DurationMS int64      `json:"duration_ms"`
 	LogPath    string     `json:"log_path,omitempty"`
 	OutDir     string     `json:"out_dir,omitempty"`
+	Selected   string     `json:"selected,omitempty"` // under --tia: which tests ran, and why
 	Failures   []Failure  `json:"failures,omitempty"`
 	Tests      []TestCase `json:"tests,omitempty"`
 	FlakyTests []string   `json:"flaky_tests,omitempty"`
@@ -82,6 +83,7 @@ type Selection struct {
 	Relaxed     []string `json:"relaxed,omitempty"` // what changed the reviewed configuration for this run
 	ChangedOnly bool     `json:"changed_only,omitempty"`
 	OnlyFailed  bool     `json:"only_failed,omitempty"`
+	TIA         bool     `json:"tia,omitempty"` // tests a change cannot break were left out
 	Staged      bool     `json:"staged_only,omitempty"`
 	Committed   string   `json:"committed,omitempty"` // the system and revision tested instead of the files on disk
 	Partial     bool     `json:"partial"`
