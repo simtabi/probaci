@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A job that times out says so when the computer was busy with other work, as another try may be enough then.
 - A job that fails without printing anything says that.
 - `runners image build`, `image refresh` and `vm prepare` start a VM once more when it did not start, before they give up.
+- shellcheck reads `install.sh` and the two scripts that fill a VM image, for Linux and macOS, before each commit.
 - Comments on pull requests were tried at GitHub: the second run changed the comment of the first.
 - [Follow-ups](docs/roadmap.md#follow-ups) lists what is built and still waits for an account, a computer or a decision.
 

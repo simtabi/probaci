@@ -60,3 +60,8 @@ approvals:
     base: 143194d806e47af38888123c35f2686d0a213402
     reason: "renamed from local-ci to probaci; the check itself is the same"
     by: Imani Manyara
+  - path: .probaci.yml
+    rule: config-weakened
+    sha256: 32678ea1a13ecc5f38c51e22d323e48c8d9e97fd9dcb82f034b5fdf425fcd9da
+    reason: "shellcheck reads three more scripts: install.sh, install-linux.sh and install-macos.sh"
+    by: Imani Manyara

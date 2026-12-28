@@ -42,7 +42,6 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 | Debian, Pop!_OS, Kali, Omarchy, Ubuntu 24.04, macOS before 27 | one try of each, from its installer to a job | the same | an image of each has run a job |
 | Images for x64 | a Mac with an Intel processor | the same | an x64 image has run a job |
 | The first release | a decision by the maintainers | [Release](release.md) | `install.sh` and `install.ps1` download it, instead of building from the source |
-| shellcheck for both scripts that install probaci | a person who approves the change to `.probaci.yml`, as it is protected | add them to the job `shellcheck` | the job reads them |
 
 ## Only the tests a change can break
 
