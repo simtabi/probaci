@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Where jobs can run, and what comes next
+
+- **[Servers that save CI minutes](docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,
+  when one pays off, and how the result reaches GitHub or GitLab.
+- **[What comes next](docs/roadmap.md)** lists CI services, languages, tools, services and test selection that are planned or do not
+  fit. The guides have diagrams now.
+
 ### How long jobs wait for a runner
 
 - **`probaci runners usage`** and the *Usage* page say how long jobs waited for a runner, on average and at most, by pool, by day

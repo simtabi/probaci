@@ -9,6 +9,8 @@
 
 Works on macOS (Apple Silicon and Intel), Linux and Windows, with Docker, OrbStack, Colima, Podman or Rancher Desktop, and Parallels, VMware or Vagrant for full-OS jobs.
 
+![probaci checks a project before you push, and runs the jobs of a CI service in a new VM or container](docs/assets/overview.svg)
+
 ## Install
 
 Download the binary for your platform from the [GitHub release](https://github.com/simtabi/probaci/releases) once one is published, and check it against that release's `checksums.txt`; there is no package-manager or `go install` channel. `src/scripts/install.sh` and `install.ps1` do both. Or build from source, which needs Go (the version `src/go.mod` names), `git` and `make`:
@@ -78,11 +80,13 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/p
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
 - [Your own runners](docs/runners.md) — run the jobs of GitHub, GitLab, Gitea, Forgejo and Woodpecker on this computer, in VMs or containers, and keep strangers out
+- [Servers that save CI minutes](docs/servers.md) — where jobs can run, what it costs, with and without AI, and how the result gets back
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
 - [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it
 - [Sandbox](docs/sandbox.md) — the agent image as a sandbox
 - [Research](docs/research.md) — the facts checked on 2026-11-04 and what they decided
 - [Troubleshooting](docs/troubleshooting.md)
+- [What comes next](docs/roadmap.md) — CI services, languages, tools and services that are planned, and those that do not fit
 - [Limitations](docs/limitations.md) — what probaci cannot do yet, and what it would take
 - [Migration parity](docs/migration-parity.md) — every feature of probaci 0.1 and FlowForge, and where it is now
 
