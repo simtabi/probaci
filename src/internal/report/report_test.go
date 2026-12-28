@@ -86,6 +86,23 @@ func TestTheTestsThatHangAreNamed(t *testing.T) {
 	}
 }
 
+func TestAJobThatPrintsNothingSaysSo(t *testing.T) {
+	for log, want := range map[string]string{" \n": report.NothingPrinted, "went wrong\n": report.NothingRead} {
+		if fs := report.Parse("generic", report.ParseInput{Log: log}, true).Failures; len(fs) != 1 || fs[0].Message != want {
+			t.Errorf("%q: %+v", log, fs)
+		}
+	}
+}
+
+func TestTheSummaryNamesTheTestsThatFailedAtFirst(t *testing.T) {
+	r := &report.Record{Jobs: []report.JobResult{{Name: "test", Status: report.StatusFlaky, FlakyTests: []string{"A", "B", "C", "D", "E", "F", "G"}}}}
+	var out strings.Builder
+	report.Human(&out, r, func(_, s string) string { return s })
+	if s := out.String(); strings.Count(s, "failed at first: ") != 5 || !strings.Contains(s, "failed at first: E\n") || !strings.Contains(s, "2 more") {
+		t.Error(s)
+	}
+}
+
 func TestJUnitAndSARIFInputs(t *testing.T) {
 	dir := t.TempDir()
 	junit := `<?xml version="1.0"?><testsuites><testsuite name="s"><testcase classname="Math" name="adds" file="tests/MathTest.php" line="14"><failure message="Failed asserting that 4 is 3">trace</failure></testcase><testcase classname="Math" name="subs"/><testcase name="later"><skipped/></testcase></testsuite></testsuites>`
