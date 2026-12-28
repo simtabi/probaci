@@ -39,16 +39,7 @@ func (s service) send(ctx context.Context, method, path string, body, into any) 
 		}
 		data = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, s.baseURL+path, data)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Authorization", s.auth)
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	got, code, err := status.Send(s.http, req, answerLimit)
+	got, code, err := status.CallAs(ctx, s.http, s.auth, method, s.baseURL+path, data, answerLimit)
 	if err != nil {
 		return 0, exitcode.New(exitcode.Environment, "%s cannot be reached: %v", s.site, err)
 	}
