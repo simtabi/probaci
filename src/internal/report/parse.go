@@ -37,6 +37,9 @@ type Parsed struct {
 // NothingRead is the message of a job that failed without a line that any parser knows.
 const NothingRead = "exited non-zero with no recognisable error lines"
 
+// NothingPrinted is the message of a job that failed without a word.
+const NothingPrinted = "failed without printing anything; let its command say what is wrong"
+
 // Parse dispatches on parser name. A failing job always yields at least one
 // failure, even when no parser recognised anything, so nothing fails silently.
 func Parse(parser string, in ParseInput, failed bool) Parsed {
@@ -76,6 +79,9 @@ func Parse(parser string, in ParseInput, failed bool) Parsed {
 	}
 	if failed && len(p.Failures) == 0 {
 		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: NothingRead, Log: tail(in.Log, 8)}}
+		if strings.TrimSpace(in.Log) == "" {
+			p.Failures[0].Message = NothingPrinted
+		}
 	}
 	return p
 }

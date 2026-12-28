@@ -24,6 +24,26 @@ flowchart LR
 | 7 | more linters and scanners in languages probaci already knew | built, but for mutation tests |
 | 8 | Jenkins, TeamCity, GoCD, Semaphore, Bitbucket, OneDev, Crow CI, HCP Terraform | looked at, and [not built](#do-not-fit-one-job-per-machine) |
 
+## Follow-ups
+
+These parts are built and tested with stand-ins or in small. Each still needs something that only a person can give. "Done when" is what to look for; then its line in [Limitations](limitations.md) goes away.
+
+| Follow-up | What it needs | How | Done when |
+|---|---|---|---|
+| A real job at Buildkite | an account and a token | [connect it](runners.md#connect-buildkite) | a job of a pool ends there, and `probaci runners usage` counts it |
+| A real job at Azure Pipelines | an organisation and a token | [connect it](runners.md#connect-azure-pipelines) | the same |
+| A real job at CircleCI | an account and a token | [connect it](runners.md#connect-circleci) | the same |
+| A real rented server | an account at Hetzner, about €0.02 | [a server for each job](servers.md#a-server-for-each-job) | the job ends, and Hetzner's console shows no server left |
+| A comment on a merge request | a project at GitLab with a token | [reports to GitLab](hooks.md#github-and-gitlab) | a second run changes the comment of the first |
+| sange starting probaci | a person who approves probaci in sange with a typed phrase | [sange](hooks.md#sange) | a push starts the run |
+| An image of macOS | a Mac with 78 GB free | [jobs in a VM](runners.md#jobs-in-a-vm) | a job of GitHub, GitLab, Gitea and Woodpecker each ends in one |
+| A real job in a Windows image | a repository with a Windows workflow | [jobs in a VM](runners.md#jobs-in-a-vm) | a GitHub job ends in it; jobs of GitLab and Gitea did |
+| Fedora | finding out what its setup waits for | `runners vm prepare` works in a VM that you set up | an image is made without anybody there |
+| Debian, Pop!_OS, Kali, Omarchy, Ubuntu 24.04, macOS before 27 | one try of each, from its installer to a job | the same | an image of each has run a job |
+| Images for x64 | a Mac with an Intel processor | the same | an x64 image has run a job |
+| The first release | a decision by the maintainers | [Release](release.md) | `install.sh` and `install.ps1` download it, instead of building from the source |
+| shellcheck for both scripts that install probaci | a person who approves the change to `.probaci.yml`, as it is protected | add them to the job `shellcheck` | the job reads them |
+
 ## Only the tests a change can break
 
 ![A full run leaves a map of tests and files; a change then runs only the tests that use the changed file, and everything when in doubt](assets/test-selection.svg)

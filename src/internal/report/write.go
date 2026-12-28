@@ -170,6 +170,13 @@ func Human(w io.Writer, r *Record, paint func(code, s string) string) {
 		for _, s := range j.Warnings {
 			fmt.Fprintf(w, "       %s %s\n", paint("33", "warning:"), s)
 		}
+		for i, t := range j.FlakyTests {
+			if i == 5 {
+				fmt.Fprintf(w, "       ... %d more, in record.json\n", len(j.FlakyTests)-5)
+				break
+			}
+			fmt.Fprintf(w, "       failed at first: %s\n", t)
+		}
 		for i, f := range j.Failures {
 			if i == 5 {
 				fmt.Fprintf(w, "       ... %d more (probaci failures)\n", len(j.Failures)-5)

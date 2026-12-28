@@ -471,7 +471,12 @@ func (w Workshop) install(ctx context.Context, name, guest, password string, c C
 		return "", err
 	}
 	say("starting " + name)
-	if _, err := vmpal(ctx, w.VMPal, 15*time.Minute, "start", name, "--background", "--wait"); err != nil {
+	start := []string{"start", name, "--background", "--wait"}
+	if _, err = vmpal(ctx, w.VMPal, 15*time.Minute, start...); err != nil && ctx.Err() == nil {
+		say("it did not start; trying once more")
+		_, err = vmpal(ctx, w.VMPal, 15*time.Minute, start...)
+	}
+	if err != nil {
 		return "", err
 	}
 	to, run := "/tmp/probaci-prepare.sh", []string{"--admin", "--timeout", "2h", "--", "/bin/bash", "/tmp/probaci-prepare.sh"}

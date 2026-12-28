@@ -167,6 +167,16 @@ func TestNothingIsLeftOfAnImageThatFails(t *testing.T) {
 	}
 }
 
+func TestAVMThatDoesNotStartIsStartedOnceMore(t *testing.T) {
+	w := newShop(t)
+	w.put("fail-start", "")
+	w.put("vmpal", strings.Replace(imageVMPal, `[ ! -f "$d/fail-$cmd" ] || {`, `[ ! -f "$d/fail-$cmd" ] || { rm "$d/fail-$cmd";`, 1))
+	w.build("one", Choice{})
+	if w.vms() != "one=ID-1=stopped" || !slices.Contains(w.said, "it did not start; trying once more") {
+		t.Errorf("%s %q", w.vms(), w.said)
+	}
+}
+
 func TestAnImageIsRefusedBeforeAnythingStarts(t *testing.T) {
 	w := newShop(t)
 	try := func(name, system, processor string, c Choice, want string) {
