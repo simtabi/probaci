@@ -862,7 +862,11 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 	switch {
 	case errors.Is(jctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
 		p := report.Parse(j.Parser, in, true)
-		p.Failures = append([]report.Failure{{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .probaci.yml (a human edit)"}}, p.Failures...)
+		late := report.Failure{Job: j.Name, Check: j.Kind, Message: "timed out after " + e.cfg.JobTimeout(j).String(), Next: "find the hang, or raise timeout: in .probaci.yml (a human edit)"}
+		if len(p.Failures) == 1 && p.Failures[0].Message == report.NothingRead {
+			late.Log, p.Failures = p.Failures[0].Log, nil // it did not exit by itself
+		}
+		p.Failures = append([]report.Failure{late}, p.Failures...)
 		return -1, p, report.StatusTimeout, "timed out"
 	case ctx.Err() != nil:
 		return -1, report.Parsed{}, report.StatusCancelled, "run cancelled or tier budget exhausted"

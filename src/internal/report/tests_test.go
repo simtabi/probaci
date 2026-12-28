@@ -36,6 +36,8 @@ func TestFailuresThatOnlyTheOutputNamesAreFound(t *testing.T) {
 			test: "shop.test.adds", file: "src/shop.zig", line: 8, message: "expected 4, found 3"},
 		"nim": {log: " Nim Output [Suite] shop\n        ...     /work/tests/tshop.nim(6, 20): Check failed: add(1, 2) == 4\n        ...     add(1, 2) was 3\n        ...   [FAILED] adds\n        ... Error: execution of an external program failed: '/work/tests/tshop'\n",
 			test: "adds", file: "tests/tshop.nim", line: 6, message: "add(1, 2) == 4"},
+		"gosec": {log: "Results:\n\n\n[/work/internal/a/logs.go:234] - G704 (CWE-918): SSRF via taint analysis: (*net/http.Client).Do (Confidence: HIGH, Severity: HIGH)\n    233: \t}\n  > 234: \tresp, err := hc.Do(req)\n\nAutofix: \n\nSummary:\n  Gosec  : dev\n  Issues : 1\n",
+			file: "internal/a/logs.go", line: 234, rule: "G704", message: "SSRF via taint analysis: (*net/http.Client).Do"},
 		"dune": {log: "File \"src/shop.ml\", line 1, characters 14-19:\n1 | let add a b = missing\n                  ^^^^^^^\nError: Unbound value missing\n", file: "src/shop.ml", line: 1, message: "Unbound value missing"},
 		"alcotest": {log: "File \"test/dune\", line 2, characters 7-16:\n2 |  (name shop_test)\n           ^^^^^^^^^\nTesting `shop'.\n\n  [FAIL]        add          0   adds.\n\n┌──────\n│ [FAIL]        add          0   adds.                 │\n└──────\nFAIL sum\n\n   Expected: `4'\n",
 			test: "add adds", file: "test/dune", line: 2, message: "sum"},

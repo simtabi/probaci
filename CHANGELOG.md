@@ -15,7 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`probaci run --tia` works with Pest 5.** probaci brings an image with PCOV and keeps Pest's map between runs.
 - **Changed: a project reaches only the registries its own tools need.** Hosts such as CPAN or Hackage are open only where a job uses their
   tool ([list](docs/configuration.md#registries)).
-- Failures are read from the output of Zig, Nim, dune, Alcotest, Foundry and `forge fmt`.
+- Failures are read from the output of Zig, Nim, dune, Alcotest, Foundry, `forge fmt` and gosec.
+- **A job of Go tests that is cut off names the tests that were still running**, so a hang is found without reading the log.
 - **Tried for real:** webhooks with Mattermost, results in sange, MongoDB, and `install.ps1` building from the source on Windows 11.
 - The docs say why Jenkins, TeamCity, GoCD, Bitbucket, Semaphore, HCP Terraform, OneDev and Crow CI [cannot be connected](docs/runners.md#other-services).
 

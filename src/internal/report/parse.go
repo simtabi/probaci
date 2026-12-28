@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,13 +34,16 @@ type Parsed struct {
 	Unread   []string // declared reports that could not be read as what they are
 }
 
+// NothingRead is the message of a job that failed without a line that any parser knows.
+const NothingRead = "exited non-zero with no recognisable error lines"
+
 // Parse dispatches on parser name. A failing job always yields at least one
 // failure, even when no parser recognised anything, so nothing fails silently.
 func Parse(parser string, in ParseInput, failed bool) Parsed {
 	var p Parsed
 	switch parser {
 	case "go-test":
-		p = parseGoTest(in)
+		p = parseGoTest(in, failed)
 	case "cargo-test":
 		p = parseCargoTest(in, failed)
 	case "junit":
@@ -70,7 +75,7 @@ func Parse(parser string, in ParseInput, failed bool) Parsed {
 		p.Failures = parseGeneric(in) // the tests were never run, as the code does not compile
 	}
 	if failed && len(p.Failures) == 0 {
-		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: "exited non-zero with no recognisable error lines", Log: tail(in.Log, 8)}}
+		p.Failures = []Failure{{Job: in.Job, Check: in.Kind, Message: NothingRead, Log: tail(in.Log, 8)}}
 	}
 	return p
 }
@@ -188,9 +193,11 @@ type goEvent struct {
 var goFileLine = regexp.MustCompile(`^\s+([A-Za-z0-9_./-]+\.go):(\d+): (.+)$`)
 
 // parseGoTest reads `go test -json`. Build failures arrive as plain text (not
-// JSON) on the same stream, so non-JSON lines go through the generic parser.
-func parseGoTest(in ParseInput) Parsed {
+// JSON) on the same stream, so non-JSON lines go through the generic parser. Of a job that
+// failed it also names the tests that never ended: one that hangs, or that ended the program.
+func parseGoTest(in ParseInput, failed bool) Parsed {
 	var p Parsed
+	running := map[string]bool{}
 	outputs := map[string][]string{}
 	var plain []string
 	sc := bufio.NewScanner(strings.NewReader(in.Log))
@@ -203,6 +210,12 @@ func parseGoTest(in ParseInput) Parsed {
 			continue
 		}
 		key := ev.Package + "." + ev.Test
+		switch test := ev.Package + "/" + ev.Test; ev.Action {
+		case "run", "cont":
+			running[test] = true
+		case "pause", "pass", "fail", "skip":
+			delete(running, test)
+		}
 		switch ev.Action {
 		case "output":
 			if ev.Test != "" {
@@ -230,6 +243,15 @@ func parseGoTest(in ParseInput) Parsed {
 				f.Next = "probaci run --only-failed"
 				p.Failures = append(p.Failures, f)
 			}
+		}
+	}
+	if left := slices.Sorted(maps.Keys(running)); failed && len(left) > 0 {
+		// Only the subtest, not the tests around it.
+		left = slices.DeleteFunc(left, func(t string) bool {
+			return slices.ContainsFunc(left, func(o string) bool { return strings.HasPrefix(o, t+"/") })
+		})
+		for _, t := range left[:min(len(left), 10)] {
+			p.Failures = append(p.Failures, Failure{Job: in.Job, Check: "test", Test: t, Message: "was still running when the job ended", Next: "probaci run --only-failed"})
 		}
 	}
 	if len(plain) > 0 {

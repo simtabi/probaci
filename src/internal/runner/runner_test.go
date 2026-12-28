@@ -228,7 +228,7 @@ jobs:
 	if len(res.Record.Flaky) == 0 {
 		t.Fatal("a retry must always be reported")
 	}
-	if j := job(res.Record, "slow"); j.Status != report.StatusTimeout {
+	if j := job(res.Record, "slow"); j.Status != report.StatusTimeout || len(j.Failures) != 1 || !strings.HasPrefix(j.Failures[0].Message, "timed out after") {
 		t.Fatalf("slow: %+v", j)
 	}
 	if j := job(res.Record, "needs-tool"); j.Status != report.StatusError {

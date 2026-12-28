@@ -69,6 +69,23 @@ func TestGoTestParser(t *testing.T) {
 	}
 }
 
+func TestTheTestsThatHangAreNamed(t *testing.T) {
+	event := func(action, test string) string {
+		return `{"Action":"` + action + `","Package":"example.com/m/web","Test":"` + test + `"}`
+	}
+	log := strings.Join([]string{
+		event("run", "TestDone"), event("pass", "TestDone"), event("run", "TestWaits"), event("pause", "TestWaits"),
+		event("run", "TestHangs"), event("run", "TestHangs/at_the_door"),
+	}, "\n")
+	p := report.Parse("go-test", report.ParseInput{Job: "t", Kind: "test", Log: log}, true)
+	if len(p.Failures) != 1 || p.Failures[0].Test != "example.com/m/web/TestHangs/at_the_door" || !strings.Contains(p.Failures[0].Message, "still running") {
+		t.Errorf("%+v", p.Failures)
+	}
+	if p := report.Parse("go-test", report.ParseInput{Log: log}, false); len(p.Failures) != 0 {
+		t.Errorf("a passing job has no failures: %+v", p.Failures)
+	}
+}
+
 func TestJUnitAndSARIFInputs(t *testing.T) {
 	dir := t.TempDir()
 	junit := `<?xml version="1.0"?><testsuites><testsuite name="s"><testcase classname="Math" name="adds" file="tests/MathTest.php" line="14"><failure message="Failed asserting that 4 is 3">trace</failure></testcase><testcase classname="Math" name="subs"/><testcase name="later"><skipped/></testcase></testsuite></testsuites>`

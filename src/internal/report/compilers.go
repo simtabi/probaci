@@ -21,6 +21,8 @@ var (
 	dartRe = regexp.MustCompile(`^\s*(error|warning|info) - (.+?):(\d+):(\d+) - (.+) - (\w+)$`)
 	// cargo fmt --check: Diff in /work/src/lib.rs:5:
 	rustfmtRe = regexp.MustCompile(`^Diff in (.+?)(?::(\d+))?:$`)
+	// gosec: [/work/a.go:234] - G704 (CWE-918): text (Confidence: HIGH, Severity: HIGH)
+	gosecRe = regexp.MustCompile(`^\[(.+?):(\d+)(?:-\d+)?\] - (G\d+)(?: \([^)]*\))?: (.+?)(?: \(Confidence: \w+, Severity: \w+\))?$`)
 	// xo: the file on a line of its own, then an indented line for each finding.
 	xoFile = regexp.MustCompile(`^\s+(\S+):\d+:\d+$`)
 	xoLine = regexp.MustCompile(`^\s+[✖⚠]\s+(\d+):\d+\s+(.+?)\s{2,}(\S+)$`)
@@ -42,7 +44,7 @@ var (
 	// ExUnit: 1) test fails (ShopTest), then the file and line, then why.
 	exunitTest  = regexp.MustCompile(`^\s+\d+\) test (.+) \(([\w.]+)\)$`)
 	exunitPlace = regexp.MustCompile(`^\s+(\S+\.exs):(\d+)$`)
-	// gleeunit: assert test/shop_test.gleam:9, then its name and what it asserted.
+	// zig build test: error: 'shop.test.adds' failed, then the frames it came through.
 	zigTest  = regexp.MustCompile(`^error: '(.+)' failed:?\s*(.*)$`)
 	zigPlace = regexp.MustCompile(`^\s+(\S+\.zig):(\d+):\d+: 0x[0-9a-f]+ in test\.`)
 
@@ -54,6 +56,7 @@ var (
 	alcotestWhy = regexp.MustCompile(`^FAIL (.+)$`)
 	ocamlError  = regexp.MustCompile(`^Error(?: \(([^)]+)\))?: (.+)$`)
 
+	// gleeunit: assert test/shop_test.gleam:9, then its name and what it asserted.
 	gleamPlace = regexp.MustCompile(`^(?:assert|let assert|panic|todo) (\S+\.gleam):(\d+)$`)
 	gleamTest  = regexp.MustCompile(`^\s*test: (\S+)$`)
 	gleamCode  = regexp.MustCompile(`^\s*code: (.+)$`)
@@ -104,6 +107,9 @@ func compilerLine(in ParseInput, l string) (f Failure, warning, ok bool) {
 	}
 	if m := rustfmtRe.FindStringSubmatch(l); m != nil {
 		return made(m[1], m[2], "", "not formatted as "+map[bool]string{true: "forge", false: "cargo"}[strings.HasSuffix(m[1], ".sol")]+" fmt does it"), false, true
+	}
+	if m := gosecRe.FindStringSubmatch(l); m != nil {
+		return made(m[1], m[2], m[3], m[4]), false, true
 	}
 	return f, false, false
 }
