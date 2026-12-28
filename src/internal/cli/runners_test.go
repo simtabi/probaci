@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -419,6 +420,25 @@ func TestDryRunsOfRunnersChangeNothing(t *testing.T) {
 		if _, code := pbc(t, dir, append(append([]string{"runners"}, args...), "--dry-run")...); code != 2 {
 			t.Errorf("%v would work: %d", args, code)
 		}
+	}
+}
+
+func TestUsageSaysHowLongJobsWaited(t *testing.T) {
+	testutil.Isolate(t)
+	dir := t.TempDir()
+	now := time.Now().UTC().Format(time.RFC3339)
+	job := func(pool, waited string) string {
+		return fmt.Sprintf(`{"runner":"x","pool":%q,"began":%q,"ended":%q%s}`+"\n", pool, now, now, waited)
+	}
+	testutil.Write(t, filepath.Join(os.Getenv("PROBACI_LOG_DIR"), "runners"), map[string]string{
+		"jobs.jsonl": job("fast", `,"waited_seconds":10`) + job("fast", `,"waited_seconds":80`) + job("slow", ""),
+	})
+	out, code := pbc(t, dir, "runners", "usage")
+	if code != 0 || !regexp.MustCompile(`(?m)^fast +2 .* 45s +1m20s +-$`).MatchString(out) || !regexp.MustCompile(`(?m)^slow +1 .* - +- +-$`).MatchString(out) || !strings.Contains(out, "known for 2 of the jobs") {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := pbc(t, dir, "runners", "usage", "--json"); code != 0 || oneJSON(t, out)["total"].(map[string]any)["longest_wait_seconds"] != 80.0 {
+		t.Errorf("%d %s", code, out)
 	}
 }
 

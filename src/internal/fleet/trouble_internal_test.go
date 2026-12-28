@@ -247,12 +247,12 @@ func TestEveryWaitingJobIsSeen(t *testing.T) {
 		w.waiting = append(w.waiting, []string{"other"})
 	}
 	w.waiting = append(w.waiting, []string{"linux"})
-	jobs, asked, err := g.Queued(context.Background(), at)
-	if err != nil || len(jobs) != 231 || asked != 5 {
-		t.Errorf("%d jobs in %d requests, %v", len(jobs), asked, err)
+	q, err := g.Queued(context.Background(), at)
+	if err != nil || len(q.Jobs) != 231 || q.Asked != 5 {
+		t.Errorf("%d jobs in %d requests, %v", len(q.Jobs), q.Asked, err)
 	}
 	w.gone = true
-	if jobs, _, err := g.Queued(context.Background(), at); err != nil || len(jobs) != 0 {
+	if q, err := g.Queued(context.Background(), at); err != nil || len(q.Jobs) != 0 {
 		t.Errorf("a run that was deleted ends the look: %v", err)
 	}
 }

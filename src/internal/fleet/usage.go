@@ -27,6 +27,7 @@ type Done struct {
 	Result    string `json:"result,omitempty"` // "" where the runner does not say
 	Began     string `json:"began"`
 	Ended     string `json:"ended"`
+	Waited    *int   `json:"waited_seconds,omitempty"` // for a runner; nil is not known
 }
 
 // Took is how long the job ran.
@@ -37,6 +38,14 @@ func (d Done) Took() time.Duration {
 		return 0
 	}
 	return max(ended.Sub(began), 0)
+}
+
+// Wait is how long it waited for a runner, or 0 where that is not known.
+func (d Done) Wait() time.Duration {
+	if d.Waited == nil {
+		return 0
+	}
+	return time.Duration(*d.Waited) * time.Second
 }
 
 // Failed reports whether the runner said that the job did not succeed.
@@ -87,6 +96,10 @@ func (s *Supervisor) did(c Connection, m machine, log string) {
 	}
 	d := Done{Runner: m.name, Pool: m.pool, Site: c.Site(), Place: c.Place(), Hosted: c.Platform == "github" && c.API == "", Job: clean(job), Result: result,
 		Began: began.UTC().Format(time.RFC3339), Ended: ended.UTC().Format(time.RFC3339)}
+	if waited, ok := s.waited[m.name]; ok {
+		seconds := int(waited.Round(time.Second).Seconds())
+		d.Waited = &seconds
+	}
 	if d.System, d.Processor = "linux", runtime.GOARCH; m.vm {
 		d.System, d.Processor = "", ""
 		if setup, err := Load(); err == nil {
@@ -147,7 +160,21 @@ type Sum struct {
 	Seconds int    `json:"seconds"`
 	Mills   int    `json:"hosted_price_mills"` // thousandths of a dollar
 	Priced  int    `json:"priced_jobs"`
+	Timed   int    `json:"wait_known"` // jobs of which it is known how long they waited
+	Waited  int    `json:"waited_seconds"`
+	Longest int    `json:"longest_wait_seconds"`
 }
+
+// MeanWait is how long a job waited for a runner on average, of those where that is known.
+func (s Sum) MeanWait() time.Duration {
+	if s.Timed == 0 {
+		return 0
+	}
+	return (time.Duration(s.Waited) * time.Second / time.Duration(s.Timed)).Round(time.Second)
+}
+
+// LongestWait is the longest of them.
+func (s Sum) LongestWait() time.Duration { return time.Duration(s.Longest) * time.Second }
 
 // Minutes is the time of the jobs, to the nearest minute.
 func (s Sum) Minutes() int { return int(math.Round(float64(s.Seconds) / 60)) }
@@ -162,6 +189,11 @@ func (s *Sum) add(d Done) {
 	}
 	if d.Result == "" {
 		s.Unsaid++
+	}
+	if d.Waited != nil {
+		s.Timed++
+		s.Waited += *d.Waited
+		s.Longest = max(s.Longest, *d.Waited)
 	}
 	took := d.Took()
 	s.Seconds += int(took.Seconds())

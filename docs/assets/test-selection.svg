@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" role="img" aria-labelledby="t d" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title id="t">Planned: only the tests a change can break</title>
+<desc id="d">The last full run leaves a map of which test uses which file. After a change, probaci looks the changed files up in it. Tests that use them run, and the result is partial: never enough to push. If a file is unknown, or a lock file or setting changed, every test runs, and that full result counts.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#5b6775"/></marker></defs>
+<rect width="1000" height="400" rx="12" fill="#f6f8fb"/>
+<text x="30" y="38" font-size="18" fill="#182433" font-weight="700" text-anchor="start">Planned: only the tests a change can break</text>
+<rect x="275" y="65" width="210" height="80" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="380.0" y="92.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">The map</text>
+<text x="380.0" y="111.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">which test uses which file,</text>
+<text x="380.0" y="129.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">from the last full run</text>
+<rect x="30" y="225" width="190" height="80" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="125.0" y="261.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">You change a file</text>
+<text x="125.0" y="280.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">app/Invoice.php</text>
+<rect x="275" y="225" width="210" height="80" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="380.0" y="252.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Is it in the map?</text>
+<text x="380.0" y="271.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">and it does not decide</text>
+<text x="380.0" y="289.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">about all tests</text>
+<path d="M220 265H273" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M380 145V223" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<rect x="550" y="165" width="190" height="80" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="645.0" y="201.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Run 7 tests</text>
+<text x="645.0" y="220.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">the ones that use it</text>
+<rect x="550" y="290" width="190" height="80" rx="8" fill="#fff4e0" stroke="#f59f00" stroke-width="1.5"/>
+<text x="645.0" y="317.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Run all 774</text>
+<text x="645.0" y="336.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">unknown file, lock file,</text>
+<text x="645.0" y="354.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">settings, or no map</text>
+<path d="M485 250 548 215" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="508" y="222" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">yes</text>
+<path d="M485 285 548 322" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="508" y="322" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">no</text>
+<rect x="790" y="165" width="180" height="80" rx="8" fill="#fff4e0" stroke="#f59f00" stroke-width="1.5"/>
+<text x="880.0" y="192.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Partial result</text>
+<text x="880.0" y="211.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">a quick answer; never</text>
+<text x="880.0" y="229.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">enough to push</text>
+<rect x="790" y="290" width="180" height="80" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="880.0" y="317.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Full result</text>
+<text x="880.0" y="336.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">counts, and renews</text>
+<text x="880.0" y="354.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">the map</text>
+<path d="M740 205H788" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M740 330H788" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+</svg>

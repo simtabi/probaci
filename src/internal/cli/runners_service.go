@@ -316,10 +316,12 @@ func runnersUsage(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "usage", Short: "Add up the jobs your runners did, and what GitHub's would have cost",
 		Long: `usage adds up the jobs that ended in the last days: how many, how long they took, how many
-failed, by pool and by day. For jobs of github.com it adds what GitHub's own standard
+failed and how long they waited for a runner, by pool and by day. For jobs of github.com it adds what GitHub's own standard
 runners would have cost, before the minutes that your plan includes.
 
-The runners of Gitea and Forgejo do not say how a job ended, so those are counted apart.`,
+The runners of Gitea and Forgejo do not say how a job ended, so those are counted apart.
+How long a job waited is known for GitHub and GitLab only, and at GitHub only when up
+looked while the job, or another of the same run, was running.`,
 		Example: "  probaci runners usage\n  probaci runners usage --days 7 --json",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
@@ -337,7 +339,7 @@ The runners of Gitea and Forgejo do not say how a job ended, so those are counte
 					return
 				}
 				columns(w, func(w io.Writer) {
-					fmt.Fprintln(w, "pool\tjobs\tfailed\tunknown\tminutes\tat GitHub")
+					fmt.Fprintln(w, "pool\tjobs\tfailed\tunknown\tminutes\twaited\tlongest\tat GitHub")
 					total := u.Total
 					total.Name = "all"
 					for _, s := range append(slices.Clone(u.Pools), total) {
@@ -345,9 +347,16 @@ The runners of Gitea and Forgejo do not say how a job ended, so those are counte
 						if s.Priced > 0 {
 							price = fmt.Sprintf("$%.2f", s.Dollars())
 						}
-						fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\n", s.Name, s.Jobs, s.Failed, s.Unsaid, s.Minutes(), price)
+						waited, longest := "-", "-"
+						if s.Timed > 0 {
+							waited, longest = s.MeanWait().String(), s.LongestWait().String()
+						}
+						fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", s.Name, s.Jobs, s.Failed, s.Unsaid, s.Minutes(), waited, longest, price)
 					}
 				})
+				if u.Total.Timed > 0 {
+					fmt.Fprintf(w, "waited is the average time until a runner took the job, known for %d of the jobs\n", u.Total.Timed)
+				}
 				if u.Total.Priced > 0 {
 					fmt.Fprintf(w, "prices of GitHub's standard runners on %s, for %d of the jobs\n", u.RatesOf, u.Total.Priced)
 				}

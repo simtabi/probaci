@@ -2,16 +2,28 @@
 
 probaci is five parts around one data model: detectors read a project, the config records what to run, the planner selects jobs, runners execute them in clean environments, and reporters turn results into evidence.
 
-```text
-detect ──> init ──> .probaci.yml (protected, schema v1)
-                         │
-run ──> plan.Select ──> runner ──┬─ builtins (host, in-process): guardrails, secret-scan, sbom, license, coverage, golden, eval, egress
-                                 ├─ Container: fresh `run --rm` per job (docker | podman | nerdctl)
-                                 ├─ Host: the run snapshot on this machine (inside the probaci image)
-                                 └─ VMExec: reset to snapshot, start, copy in over SSH, run, copy out
-                         │
-                         └──> report: record.json (signed) · report.json (compact) · junit.xml · results.sarif · summary.txt
+```mermaid
+flowchart LR
+  detect --> init --> config[".probaci.yml<br/>protected"]
+  config --> plan["plan<br/>picks the jobs"]
+  plan --> builtin["built-in checks<br/>on the host"]
+  plan --> container["container<br/>new for each job"]
+  plan --> host["host<br/>in the snapshot"]
+  plan --> vm["VM<br/>reset to its snapshot"]
+  builtin --> report
+  container --> report
+  host --> report
+  vm --> report
+  report --> record["record.json<br/>signed"]
+  report --> others["report.json, JUnit,<br/>SARIF, summary"]
 ```
+
+| Part | What it does |
+|---|---|
+| Built-in checks | guardrails, secret scan, SBOM, licences, coverage, goldens, evals and egress, in probaci itself |
+| Container | a fresh `run --rm` for each job, with Docker, Podman or nerdctl |
+| Host | the snapshot of the run on this machine, or inside the probaci image |
+| VM | reset to a snapshot, start, copy in over SSH, run, copy out |
 
 Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/cmd/probaci` is the entry point and every package lives in `src/internal/`.
 

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
 	"github.com/simtabi/probaci/src/internal/report"
@@ -191,20 +192,31 @@ func (g GitLab) Register(ctx context.Context, c Connection, name string, labels 
 		strings.TrimSuffix(g.BaseURL, "/api/v4"), got.Token), nil
 }
 
-// lastJob is the state of the newest job a runner had, or "" when it had none.
-func (g GitLab) lastJob(ctx context.Context, id int64) (string, error) {
+// lastJob is the state of the newest job a runner had, or "" when it had none, and how
+// many seconds that job was pending, where GitLab says so.
+func (g GitLab) lastJob(ctx context.Context, id int64) (string, *float64, error) {
 	var jobs []struct {
-		Status string `json:"status"`
+		Status string   `json:"status"`
+		Queued *float64 `json:"queued_duration"`
 	}
 	if err := g.get(ctx, fmt.Sprintf("/runners/%d/jobs?per_page=1&order_by=id&sort=desc", id), &jobs); err != nil || len(jobs) == 0 {
-		return "", err
+		return "", nil, err
 	}
-	return cmp.Or(jobs[0].Status, "unknown"), nil
+	return cmp.Or(jobs[0].Status, "unknown"), jobs[0].Queued, nil
+}
+
+// Waited asks for the runner's job, which GitLab forgets with the runner.
+func (g GitLab) Waited(ctx context.Context, id int64) (time.Duration, bool, error) {
+	_, queued, err := g.lastJob(ctx, id)
+	if err != nil || queued == nil {
+		return 0, false, err
+	}
+	return max(time.Duration(*queued*float64(time.Second)), 0), true, nil
 }
 
 // Unused asks for the runner's jobs: GitLab lists a runner until it is removed.
 func (g GitLab) Unused(ctx context.Context, id int64) (bool, error) {
-	job, err := g.lastJob(ctx, id)
+	job, _, err := g.lastJob(ctx, id)
 	return err == nil && job == "", err
 }
 
@@ -219,7 +231,7 @@ func (g GitLab) Remove(ctx context.Context, _ Connection, id int64) (bool, error
 	if err != nil {
 		return false, err
 	}
-	job, err := g.lastJob(ctx, id)
+	job, _, err := g.lastJob(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -259,36 +271,37 @@ func (g GitLab) Repos(ctx context.Context, c Connection) ([]string, error) {
 }
 
 // Queued reads the pending jobs of each project.
-func (g GitLab) Queued(ctx context.Context, c Connection) (jobs [][]string, asked int, err error) {
+func (g GitLab) Queued(ctx context.Context, c Connection) (Queue, error) {
+	q := Queue{Asked: 1}
 	projects, err := g.Repos(ctx, c)
 	if err != nil {
-		return nil, 1, err
+		return q, err
 	}
-	if c.Org != "" {
-		asked = 1 + len(projects)/100
+	if q.Asked = 0; c.Org != "" {
+		q.Asked = 1 + len(projects)/100
 	}
 	for _, project := range projects {
 		for page := 1; page <= 10; page++ {
 			var got []struct {
 				Tags []string `json:"tag_list"`
 			}
-			asked++
+			q.Asked++
 			code, err := g.send(ctx, http.MethodGet, fmt.Sprintf("/projects/%s/jobs?scope[]=pending&per_page=100&page=%d", url.PathEscape(project), page), nil, &got)
 			if c.Org != "" && (code == http.StatusNotFound || code == http.StatusForbidden) {
 				break // it went since the list was read, or has no CI
 			}
 			if err != nil {
-				return nil, asked, err
+				return q, err
 			}
 			for _, j := range got {
-				jobs = append(jobs, j.Tags)
+				q.Jobs = append(q.Jobs, j.Tags)
 			}
 			if len(got) < 100 {
 				break
 			}
 		}
 	}
-	return jobs, asked, nil
+	return q, nil
 }
 
 // Limit is a number that no server refuses by itself; see gitLabHourly.

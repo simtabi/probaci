@@ -78,9 +78,10 @@ type Supervisor struct {
 
 	id       string
 	clients  map[string]Platform
-	looks    map[string]look      // by connection
-	busy     map[string]time.Time // since when, by runner
-	quiet    map[string]time.Time // no new runner before, by pool
+	looks    map[string]look          // by connection
+	busy     map[string]time.Time     // since when, by runner
+	waited   map[string]time.Duration // how long its job had waited, by runner
+	quiet    map[string]time.Time     // no new runner before, by pool
 	failures map[string]int
 	said     map[string]string // the last problem, by connection or pool
 	images   map[string]bool
@@ -100,8 +101,9 @@ type Supervisor struct {
 
 // look is the last time the waiting jobs of a connection were read.
 type look struct {
-	jobs [][]string
-	next time.Time
+	jobs   [][]string
+	waited map[string]time.Duration // of jobs that had begun, by runner
+	next   time.Time
 }
 
 // machine is one container or clone of ours.
@@ -152,6 +154,7 @@ func (s *Supervisor) open(ctx context.Context) (*store.Lock, error) {
 		lock.Release()
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
 	}
+	s.waited = map[string]time.Duration{}
 	s.clients, s.busy, s.quiet = map[string]Platform{}, map[string]time.Time{}, map[string]time.Time{}
 	s.failures, s.said, s.images = map[string]int{}, map[string]string{}, map[string]bool{}
 	s.halted, s.why, s.looks, s.missing = map[string]bool{}, map[string]string{}, map[string]look{}, map[string]int{}
@@ -718,6 +721,11 @@ func (s *Supervisor) place(ctx context.Context, l glance) ([]machine, error) {
 		if fresh, err = s.look(ctx, g, c, l.connections); err != nil {
 			return alive, err
 		}
+		for _, m := range alive {
+			if waited, ok := s.looks[c.Name].waited[m.name]; ok {
+				s.waited[m.name] = waited
+			}
+		}
 	}
 	for _, p := range pools {
 		if p.Paused || l.hidden(p.Name) {
@@ -794,13 +802,14 @@ func (s *Supervisor) look(ctx context.Context, g Platform, c Connection, connect
 	if err != nil {
 		return false, err
 	}
-	jobs, asked, err := g.Queued(ctx, c)
+	q, err := g.Queued(ctx, c)
 	last.next = time.Time{}
-	if wait := Pace(asked, limit, connections); wait > poll {
+	if wait := Pace(q.Asked, limit, connections); wait > poll {
 		last.next = s.Now().Add(wait) // also after a failure, which used requests as well
 	}
 	if err == nil {
-		last.jobs = jobs
+		last.jobs = q.Jobs
+		last.waited = q.Waited
 	}
 	s.looks[c.Name] = last
 	return err == nil, err
@@ -998,6 +1007,14 @@ func (s *Supervisor) finish(ctx context.Context, g Platform, c Connection, m mac
 	}
 	gone := true
 	if m.place != "" || listed.ID == m.runner { // else its number may be another's
+		if _, known := s.waited[m.name]; !known && !unused {
+			// Before the runner goes. A failure here only leaves the time unknown.
+			if waited, ok, err := g.Waited(ctx, m.runner); err != nil {
+				diag.Log().Warn("runners", "waited", err)
+			} else if ok {
+				s.waited[m.name] = waited
+			}
+		}
 		var err error
 		if gone, err = g.Remove(ctx, c, m.runner); err != nil {
 			return err
@@ -1013,6 +1030,7 @@ func (s *Supervisor) finish(ctx context.Context, g Platform, c Connection, m mac
 	s.did(c, m, text)
 	halted := s.halted[m.name]
 	delete(s.busy, m.name)
+	delete(s.waited, m.name)
 	delete(s.halted, m.name)
 	delete(s.missing, m.name)
 	if (m.exit != 0 || unused) && !halted {

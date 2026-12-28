@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" role="img" aria-labelledby="t d" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title id="t">What probaci does on your computer</title>
+<desc id="d">Two uses. First, probaci run copies your project, runs each check in a clean container, VM or on the computer, and writes a signed report before you push. Second, probaci runners up takes waiting jobs of a CI service and runs each in a new VM or container.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#5b6775"/></marker></defs>
+<rect width="1000" height="470" rx="12" fill="#f6f8fb"/>
+<text x="30" y="38" font-size="18" fill="#182433" font-weight="700" text-anchor="start">1  Check before you push</text>
+<rect x="30" y="60" width="170" height="84" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="115.0" y="98.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Your project</text>
+<text x="115.0" y="117.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">probaci run</text>
+<rect x="270" y="60" width="170" height="84" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="355.0" y="89.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Snapshot</text>
+<text x="355.0" y="108.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">a copy; your files</text>
+<text x="355.0" y="126.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">are not touched</text>
+<rect x="510" y="60" width="200" height="84" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="610.0" y="89.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Checks</text>
+<text x="610.0" y="108.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">container, VM or host,</text>
+<text x="610.0" y="126.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">a copy for each job</text>
+<rect x="780" y="60" width="190" height="84" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="875.0" y="98.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Signed report</text>
+<text x="875.0" y="117.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">pass: then push</text>
+<path d="M200 102H268" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M440 102H508" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M710 102H778" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M30 180H970" stroke="#c8d0d9"/>
+<text x="30" y="218" font-size="18" fill="#182433" font-weight="700" text-anchor="start">2  Run the jobs of your CI service here</text>
+<rect x="30" y="245" width="200" height="180" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="130.0" y="304.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">CI service</text>
+<text x="130.0" y="323.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GitHub</text>
+<text x="130.0" y="341.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GitLab</text>
+<text x="130.0" y="359.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">Gitea, Forgejo</text>
+<text x="130.0" y="377.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">Woodpecker</text>
+<rect x="300" y="240" width="670" height="190" rx="10" fill="none" stroke="#c8d0d9" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="314" y="262" font-size="13" fill="#5b6775" font-weight="600" text-anchor="start">Your computer</text>
+<rect x="325" y="290" width="190" height="100" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="420.0" y="327.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">probaci runners up</text>
+<text x="420.0" y="346.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">looks for jobs that</text>
+<text x="420.0" y="364.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">wait for your labels</text>
+<rect x="590" y="275" width="165" height="56" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="672.5" y="299.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">New VM</text>
+<text x="672.5" y="318.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">a clone of an image</text>
+<rect x="590" y="349" width="165" height="56" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="672.5" y="373.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">New container</text>
+<text x="672.5" y="392.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GitHub&#x27;s jobs only</text>
+<rect x="815" y="290" width="130" height="100" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="880.0" y="327.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">One job</text>
+<text x="880.0" y="346.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">then all of it</text>
+<text x="880.0" y="364.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">is deleted</text>
+<path d="M325 325H232" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="278" y="317" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">asks</text>
+<path d="M230 365H323" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="266" y="382" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">jobs</text>
+<path d="M515 325 588 305" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M515 355 588 375" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M755 303 813 325" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M755 377 813 355" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+</svg>

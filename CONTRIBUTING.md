@@ -13,7 +13,9 @@ probaci decides whether other people's work passed, so its own rules are strict.
 
 The Go module is `src/`. Run Go as `go -C src …` or through the Makefile; a bare `go test ./...`
 at the repository root finds no packages and passes. `make ci` (format, vet, then the tests under
-`-race`, about 11 seconds) is the quick gate; `make lint` and `probaci run --tier full` complete it.
+`-race`, about 11 seconds) is the quick gate; `make lint` and `probaci run --tier full` complete it. None of them reads the scripts that
+`runners image build` runs inside a VM, so after a change to one, run
+`shellcheck src/internal/fleet/install-linux.sh src/internal/fleet/install-macos.sh`.
 
 ## Rules for code
 

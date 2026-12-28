@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" role="img" aria-labelledby="t d" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+<title id="t">Three ways a result reaches GitHub or GitLab</title>
+<desc id="d">First, a runner of your own takes the job; it uses no hosted minutes and the service shows the job as usual. Second, a rented managed runner does the same. Third, probaci run checks the project without any CI job and probaci status post writes a commit status, on GitHub only today.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#5b6775"/></marker></defs>
+<rect width="1000" height="500" rx="12" fill="#f6f8fb"/>
+<text x="30" y="38" font-size="17" fill="#182433" font-weight="700" text-anchor="start">1  Your own runner</text>
+<text x="970" y="38" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="end">No hosted minutes. The runner sends the result as it works.</text>
+<rect x="30" y="60" width="230" height="80" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="145.0" y="87.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Waiting job</text>
+<text x="145.0" y="106.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GitHub, GitLab, Gitea,</text>
+<text x="145.0" y="124.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">Forgejo, Woodpecker</text>
+<rect x="385" y="60" width="230" height="80" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="500.0" y="87.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">probaci runners up</text>
+<text x="500.0" y="106.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">on your Mac or</text>
+<text x="500.0" y="124.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">a rented server</text>
+<rect x="740" y="60" width="230" height="80" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="855.0" y="96.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Result, by itself</text>
+<text x="855.0" y="115.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">log, checks, artifacts</text>
+<path d="M260 100H383" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M615 100H738" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M30 164H970" stroke="#c8d0d9"/>
+<text x="30" y="188" font-size="17" fill="#182433" font-weight="700" text-anchor="start">2  A managed runner</text>
+<text x="970" y="188" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="end">No GitHub minutes, but the company bills its own.</text>
+<rect x="30" y="210" width="230" height="80" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="145.0" y="246.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Waiting job</text>
+<text x="145.0" y="265.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">mostly GitHub only</text>
+<rect x="385" y="210" width="230" height="80" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="500.0" y="237.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Rented by the minute</text>
+<text x="500.0" y="256.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">Ubicloud, Blacksmith,</text>
+<text x="500.0" y="274.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GetMac and others</text>
+<rect x="740" y="210" width="230" height="80" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="855.0" y="246.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Result, by itself</text>
+<text x="855.0" y="265.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">log, checks, artifacts</text>
+<path d="M260 250H383" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M615 250H738" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M30 314H970" stroke="#c8d0d9"/>
+<text x="30" y="338" font-size="17" fill="#182433" font-weight="700" text-anchor="start">3  No CI job at all</text>
+<text x="970" y="338" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="end">No minutes and no job. Reviewers see a check, not a log.</text>
+<rect x="30" y="360" width="230" height="80" rx="8" fill="#e7f1fb" stroke="#066fd1" stroke-width="1.5"/>
+<text x="145.0" y="396.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Your commit</text>
+<text x="145.0" y="415.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">before you push</text>
+<rect x="385" y="360" width="230" height="80" rx="8" fill="#ffffff" stroke="#c8d0d9" stroke-width="1.5"/>
+<text x="500.0" y="387.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">probaci run</text>
+<text x="500.0" y="406.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">the same checks,</text>
+<text x="500.0" y="424.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">on your computer</text>
+<rect x="740" y="360" width="230" height="80" rx="8" fill="#e8f6ec" stroke="#2fb344" stroke-width="1.5"/>
+<text x="855.0" y="387.0" font-size="15" fill="#182433" font-weight="600" text-anchor="middle">Commit status</text>
+<text x="855.0" y="406.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">probaci status post,</text>
+<text x="855.0" y="424.0" font-size="12.5" fill="#5b6775" font-weight="400" text-anchor="middle">GitHub only today</text>
+<path d="M260 400H383" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M615 400H738" fill="none" stroke="#5b6775" stroke-width="1.7" marker-end="url(#a)"/>
+</svg>

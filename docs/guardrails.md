@@ -2,6 +2,17 @@
 
 An agent under pressure to pass will be tempted to make the checks easier instead of the code correct. Guardrails detect that and exit with code 5.
 
+```mermaid
+flowchart TD
+  change["Your change"] --> compare["Compare with the commit<br/>it forked from"]
+  last["Last passing run"] --> compare
+  compare --> weaker{"Is a check weaker<br/>than before?"}
+  weaker -->|no| pass["Goes on"]
+  weaker -->|yes| approved{"Did a person approve<br/>exactly this?"}
+  approved -->|yes| pass
+  approved -->|no| stop["Exit 5"]
+```
+
 ## What they compare
 
 The working tree against the commit it forked from the base branch, file by file, plus the executed tests against the last passing run of the same tier. The fork point is the merge base with `origin/<base branch>`, or with the local branch when origin has none. On the base branch itself that covers commits you have not pushed; with no origin copy it is HEAD, so only uncommitted edits are compared.

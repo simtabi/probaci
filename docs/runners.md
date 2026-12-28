@@ -2,6 +2,8 @@
 
 probaci can run your GitHub Actions, GitLab, Gitea, Forgejo and Woodpecker jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
+![probaci checks a project before you push, and runs the jobs of a CI service in a new VM or container](assets/overview.svg)
+
 ## Connect a repository
 
 ```bash
@@ -109,6 +111,24 @@ probaci runners up
 
 `up` works in this terminal until Ctrl-C. Every 30 seconds, or less often [when that takes many requests](#how-often-github-is-asked), it asks GitHub which jobs wait for the labels of a pool, and starts a container or a clone of a VM for each, up to `--max`. `--min` keeps some ready. A runner takes one job, then GitHub forgets it and probaci removes its container or clone.
 
+```mermaid
+sequenceDiagram
+  participant S as CI service
+  participant U as probaci runners up
+  participant R as VM or container
+  loop about every 30 seconds
+    U->>S: which jobs wait for my labels?
+  end
+  S-->>U: one job
+  U->>S: register one runner
+  U->>R: make it and start the runner
+  R->>S: take the job
+  S-->>R: its steps
+  R-->>S: log and result
+  U->>S: remove the runner, if it is still listed
+  U->>R: keep the log, delete the rest
+```
+
 - **`host` cannot be started yet.** `up` refuses such a pool; choose another with `--pool`.
 - **For an organisation**, `up` looks at every private repository that is not archived. The organisation's default runner group has to serve them; for one it does not serve, a runner would start and find no job.
 - **`up --once`** starts one runner, waits until it has done a job, and ends. It exits 4 when the runner fails.
@@ -202,7 +222,7 @@ probaci runners image build
 probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,arm64
 ```
 
-An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos`, and `--system centos` makes `probaci-base-centos` with CentOS Stream. Into each go:
+An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, called `probaci-base` unless you name it. `--system windows` makes `probaci-base-windows`, `--system macos` makes `probaci-base-macos` (not yet tried from start to end, see [limitations](limitations.md)), and `--system centos` makes `probaci-base-centos` with CentOS Stream. Into each go:
 
 | What | Ubuntu, CentOS Stream | Windows | macOS |
 |---|---|---|---|
@@ -216,7 +236,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. The others are in the image, ready for when it can use them too.
+> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. Those of Buildkite and Azure Pipelines are in the image, ready for when [it can use them too](roadmap.md#ci-services). Bitbucket's runner is not in it, and probaci cannot connect to Bitbucket.
 
 | To | Command |
 |---|---|
@@ -225,7 +245,7 @@ Each download is checked against the checksum its makers published, and each run
 | renew one after an update of probaci | `probaci runners image refresh <name>` |
 | move one to VMPal's Trash | `probaci runners image remove <name>` |
 
-`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. A macOS image takes one of the two macOS VMs a Mac can run while it is made. Do it now and then, because GitHub refuses runners that are months old; `doctor` says when. probaci never renews an image by itself.
+`refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. A macOS image takes one of the two macOS VMs a Mac can run while it is made. Do it now and then, because GitHub asks for each new version of its runner within 30 days and refuses old ones after some weeks more; `doctor` says when. probaci never renews an image by itself.
 
 - **For x64**, `probaci runners image build --processor x64` makes `probaci-base-x64`. Name it with `--vm`. On Apple silicon its processor is emulated, so its jobs are slower.
 - **Windows** needs a licence of yours; probaci brings none and enters none. **macOS** can only run on a Mac, two such VMs at once, so all its pools together have at most two runners. A VM with either needs `--memory 4g` or more. Jobs in them have no Docker.
@@ -245,7 +265,7 @@ Jobs that need Docker, `sudo` or a `container:` or `services:` line do not work 
 
 A clone of a VM also has none of your folders, and neither your clipboard nor the network between your VMs. It reaches the internet and your network, and a job can become an administrator in it with `sudo`. In Windows a job runs without administrator rights, unlike on GitHub's own runners: a step that installs something for the whole system fails there.
 
-The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner 63 days after a newer one is out. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
+The container image is GitHub's own, named with its checksum. GitHub stops giving jobs to a runner some time after a newer one is out. probaci counts 63 days, which was a little before the real date for the versions looked up in December 2026. `probaci runners pins --check` and `doctor` say when that is; `--image NAME@sha256:…` chooses a newer one before probaci does.
 
 ## What they did
 
@@ -253,9 +273,17 @@ The container image is GitHub's own, named with its checksum. GitHub stops givin
 probaci runners usage --days 30
 ```
 
-adds up the jobs your runners did, how long they took and how many failed, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown. A workflow of Woodpecker counts as failed when one of its steps failed, one with `failure: ignore` too.
+adds up the jobs your runners did, how long they took, how many failed and how long they waited for a runner, by pool. For jobs of github.com it adds what GitHub's own standard runners would have cost: the prices of 2026-12-26, whole minutes for each job, before the minutes your plan includes. `--json` also has the sums by day and each job. The runners of Gitea and Forgejo do not say how a job ended, so those count as unknown. A workflow of Woodpecker counts as failed when one of its steps failed, one with `failure: ignore` too.
 
 Jobs are counted from the first one done with this version. The times are those of the runner's log. Where it has none, they are those of the looks of `up`, so to about half a minute.
+
+*waited* is the average time from when a job could begin until a runner took it, and *longest* the longest of them. Time spent on jobs it needs first is not part of it. Where it is not known, the job is left out of the average, and `usage` says how many were counted:
+
+| Platform | When it is known |
+|---|---|
+| GitHub | when `up` read the waiting jobs while the job, or another of the same run, was running. A run that is over between two looks is missed |
+| GitLab | for every job whose runner GitLab can still name when it ends |
+| Gitea, Forgejo, Woodpecker | never; probaci does not ask them |
 
 ## In the browser
 

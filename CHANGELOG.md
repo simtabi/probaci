@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Where jobs can run, and what comes next
+
+- **[Servers that save CI minutes](docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,
+  when one pays off, and how the result reaches GitHub or GitLab.
+- **[What comes next](docs/roadmap.md)** lists CI services, languages, tools, services and test selection that are planned or do not
+  fit. The guides have diagrams now.
+
+### How long jobs wait for a runner
+
+- **`probaci runners usage`** and the *Usage* page say how long jobs waited for a runner, on average and at most, by pool, by day
+  and for each job. It is known for GitHub and GitLab; a job where it is not is left out of the average.
+- The docs say what is not there yet: connections to Buildkite, Azure Pipelines and Bitbucket, a macOS image made from start to
+  end, and the systems that were not tried.
+
 ### Images of CentOS Stream, and runners from Go
 
 - **`probaci runners image build --system centos`** makes an image of CentOS Stream with the same runners and tools as Ubuntu's,
