@@ -50,7 +50,7 @@ jobs:
     kind: lint
     tiers: [pre-commit, pre-push, full]
     tool: shellcheck
-    run: shellcheck --format=gcc bin/probaci-sandbox src/scripts/extract-changelog.sh vm/packer/scripts/linux-ci.sh
+    run: shellcheck --format=gcc bin/probaci-sandbox src/internal/fleet/install-linux.sh src/internal/fleet/install-macos.sh src/scripts/extract-changelog.sh src/scripts/install.sh vm/packer/scripts/linux-ci.sh
     paths: ["bin/*", "**/*.sh"]
   - name: test
     kind: test
