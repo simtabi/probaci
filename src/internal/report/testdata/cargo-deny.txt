@@ -1,0 +1,23 @@
+error[rejected]: failed to satisfy license requirements
+  ┌─ /work/Cargo.toml:5:12
+  │
+5 │ license = "MIT"
+  │            ━━━
+  │            │
+  │            rejected: license is not explicitly allowed
+  │
+  ├ MIT - MIT License:
+  ├   - OSI approved
+  ├   - FSF Free/Libre
+  ├ shop v0.1.0
+
+error[banned]: crate 'itoa = 1.0.19' is explicitly banned
+  ┌─ /work/deny.toml:5:19
+  │
+5 │ deny = [{ name = "itoa" }]
+  │                   ━━━━ banned here
+  │
+  ├ itoa v1.0.19
+    └── shop v0.1.0
+
+advisories ok, bans FAILED, licenses FAILED, sources ok

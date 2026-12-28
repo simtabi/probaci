@@ -1,0 +1,8 @@
+[ERROR] High: Null pointer dereference of b in shop.Cart.name(String) [shop.Cart] Dereferenced at Cart.java:[line 6] NP_ALWAYS_NULL
+[ERROR] Failed to execute goal com.github.spotbugs:spotbugs-maven-plugin:4.9.8.2:check (default-cli) on project shop: failed with 1 bugs and 0 errors -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoExecutionException

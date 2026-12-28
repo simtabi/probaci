@@ -478,6 +478,13 @@ var knownServices = []struct {
 	{"memcached", "", []string{"pymemcache", "pylibmc", "gomemcache", "ext-memcached", "\"memcached\"", "image: memcached"}},
 	{"mailpit", "", []string{"image: axllent/mailpit", "image: mailhog/"}},
 	{"moto", "", []string{"image: motoserver/moto"}},
+	{"elasticmq", "", []string{"image: softwaremill/elasticmq"}},
+	{"azurite", "", []string{"azure-storage/azurite"}},
+	{"mosquitto", "", []string{"image: eclipse-mosquitto"}},
+	{"typesense", "", []string{"typesense"}},
+	{"chroma", "", []string{"chromadb"}},
+	{"keycloak", "", []string{"keycloak/keycloak:"}},
+	{"openbao", "", []string{"image: openbao/openbao"}},
 }
 
 // servicesIn scans manifests, compose files and env examples for backing services.

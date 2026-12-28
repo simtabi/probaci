@@ -7,10 +7,11 @@ A detector recognises one ecosystem in one directory and suggests checks for it.
 | Language or kind of file | What `init` adds |
 |---|---|
 | JavaScript, TypeScript | Biome, ESLint, Prettier, oxlint, xo, standard, stylelint, knip, `tsc`; tests of Vitest, Jest, Bun, Node.js and Playwright; the build |
-| PHP | Pint, PHP CS Fixer, PHPStan, Psalm, PHP_CodeSniffer, Deptrac, Rector; tests of Pest and PHPUnit |
-| Python | Ruff, Black, mypy, Pyright, ty, pyrefly, Bandit; pytest |
-| Go, Rust, .NET, Swift, Dart and Flutter | the format, lint, build and test commands of each |
-| Java, Kotlin | Maven or Gradle, with or without a wrapper |
+| PHP | Pint, PHP CS Fixer, PHPStan, Psalm, PHP_CodeSniffer, Deptrac, Rector; tests of Pest and PHPUnit; Infection |
+| Python | Ruff, Black, mypy, Pyright, ty, pyrefly, Bandit; pytest, tox, nox |
+| Rust | the format, lint, build and test commands; cargo-nextest, cargo-deny |
+| Go, .NET, Swift, Dart and Flutter | the format, lint, build and test commands of each |
+| Java, Kotlin | Maven or Gradle, with or without a wrapper; Checkstyle, SpotBugs, Spotless, ktlint, detekt |
 | Ruby | RuboCop, Sorbet, Brakeman; RSpec, minitest |
 | Elixir | `mix format`, compiler warnings, Dialyzer, tests |
 | C and C++ | CMake build, CTest, clang-format, clang-tidy |

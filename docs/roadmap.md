@@ -121,18 +121,14 @@ Any language works today with a job you write yourself: a command, an image, and
 
 | Language | Next |
 |---|---|
-| PHP | Infection |
-| Python | tox, nox |
-| Rust | cargo-nextest, cargo-deny |
-| Java, Kotlin | detekt, ktlint, Checkstyle, SpotBugs, Spotless |
 | Any | `pre-commit` |
 
 ## Services for tests
 
 | When | Which |
 |---|---|
-| Work today | [20 services](configuration.md#services), and any image of your own with `ready:` |
-| Then | DynamoDB Local, ElasticMQ, Azurite, SQL Server, Mosquitto, Typesense, Chroma, Keycloak, OpenBao |
+| Work today | [27 services](configuration.md#services), and any image of your own with `ready:` |
+| Then | DynamoDB Local and SQL Server, whose makers ask for their licence to be accepted |
 
 - **LocalStack** would be a choice, not the default: it needs an account, and its free plan forbids commercial use.
 - **MinIO** is no longer maintained.

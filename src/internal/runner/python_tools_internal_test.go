@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/simtabi/probaci/src/internal/config"
@@ -35,7 +36,12 @@ chmod +x "$3/bin/pip"
 	if calls, _ := os.ReadFile(filepath.Join(cache, "calls")); string(calls) != "install --quiet --disable-pip-version-check poetry>=2,<3\n" {
 		t.Errorf("pip calls: %q", calls)
 	}
-	for _, run := range []string{"npm test", ".venv/bin/pytest", "cat poetry.lock"} {
+	for _, run := range []string{"tox run", "nox --list"} {
+		if got := fetchPythonTools(config.Job{Run: run}); !strings.Contains(got, "'"+pythonPackages[run[:3]]+"'") {
+			t.Errorf("%q fetches %q", run, got)
+		}
+	}
+	for _, run := range []string{"cat tox.ini", "npm test", ".venv/bin/pytest", "cat poetry.lock"} {
 		if got := fetchPythonTools(config.Job{Run: run}); got != "" {
 			t.Errorf("%q fetches %s", run, got)
 		}

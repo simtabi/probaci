@@ -205,6 +205,8 @@ type Service struct {
 	Tmpfs string            `yaml:"tmpfs,omitempty" json:"tmpfs,omitempty"`
 	// Ready is a command, without a shell, that succeeds in the container once the service answers.
 	Ready []string `yaml:"ready,omitempty" json:"ready,omitempty"`
+	// Command is what the image is started with, where its own default does not serve.
+	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
 }
 
 // Secret names where a value comes from; the value itself is never stored here.
@@ -730,6 +732,7 @@ var DefaultProtected = []string{
 	".golangci.yml", ".golangci.yaml", ".eslintrc*", "eslint.config.*", ".prettierrc*", ".prettierignore", ".eslintignore", "biome.json",
 	"phpstan.neon*", "phpunit.xml*", "pint.json", ".php-cs-fixer*", "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", ".coveragerc", "tox.ini", "pytest.ini", "mypy.ini",
 	"jest.config.*", "vitest.config.*", ".rubocop.yml", "clippy.toml", "rustfmt.toml", ".swiftlint.yml", "analysis_options.yaml", ".credo.exs", ".tflint.hcl", ".hadolint.yaml",
+	"deny.toml", ".config/nextest.toml", "infection.json*", "noxfile.py", "tox.toml", "**/checkstyle*.xml", "**/spotbugs*.xml", "**/detekt*.yml",
 	".gitleaks.toml", ".gitleaksignore", ".yamllint*", ".semgrep*", ".semgrep/**", "semgrep.y*ml", ".commitlintrc*", "commitlint.config.*", ".github/actionlint.yaml", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
 }
 

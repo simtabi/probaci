@@ -23,6 +23,19 @@ var (
 	rustfmtRe = regexp.MustCompile(`^Diff in (.+?)(?::(\d+))?:$`)
 	// gosec: [/work/a.go:234] - G704 (CWE-918): text (Confidence: HIGH, Severity: HIGH)
 	gosecRe = regexp.MustCompile(`^\[(.+?):(\d+)(?:-\d+)?\] - (G\d+)(?: \([^)]*\))?: (.+?)(?: \(Confidence: \w+, Severity: \w+\))?$`)
+	// Checkstyle, by Gradle: [ant:checkstyle] [ERROR] /work/A.java:3:8: text [UnusedImports]
+	checkstyleRe = regexp.MustCompile(`^\[ant:checkstyle\] \[(ERROR|WARN)\] (.+?):(\d+)(?::\d+)?: (.+?)(?: \[(\w+)\])?$`)
+	// SpotBugs, by Maven, names the class and its file without the folder.
+	spotbugsRe = regexp.MustCompile(`^\[ERROR\] ((?:High|Medium|Low): .+?) \[([\w.$]+)\] .*?\b(\w+\.\w+):\[lines? (\d+)[^\]]*\] (\w+)$`)
+	// Spotless, by either: a heading, each file on a line of its own, and what to change in it.
+	spotlessHead = regexp.MustCompile(`The following files had format violations:$|^\W*Violations also present in:$`)
+	spotlessFile = regexp.MustCompile(`^(?:\[ERROR\] {5}| {6})(\S.*\.\w+)$`)
+	spotlessLine = regexp.MustCompile(`^(?:\[ERROR\])?\s+@@ -(\d+)`)
+	// cargo-deny: error[banned]: text, then where, below it.
+	denyHead  = regexp.MustCompile(`^(error|warning)\[([a-z][\w-]+)\]: (.+)$`)
+	denyPlace = regexp.MustCompile(`^\s*┌─ (.+?):(\d+):\d+$`)
+	// Infection: 1) /work/src/Cart.php:14    [M] GreaterThanOrEqualTo [ID] 5bb6e9
+	mutantRe = regexp.MustCompile(`^\d+\) (\S.*?):(\d+)\s+\[M\] (\w+)`)
 	// xo: the file on a line of its own, then an indented line for each finding.
 	xoFile = regexp.MustCompile(`^\s+(\S+):\d+:\d+$`)
 	xoLine = regexp.MustCompile(`^\s+[✖⚠]\s+(\d+):\d+\s+(.+?)\s{2,}(\S+)$`)
@@ -111,7 +124,34 @@ func compilerLine(in ParseInput, l string) (f Failure, warning, ok bool) {
 	if m := gosecRe.FindStringSubmatch(l); m != nil {
 		return made(m[1], m[2], m[3], m[4]), false, true
 	}
+	if m := mutantRe.FindStringSubmatch(l); m != nil {
+		return made(m[1], m[2], m[3], "no test fails when this line is changed"), false, true
+	}
+	if m := checkstyleRe.FindStringSubmatch(l); m != nil {
+		return made(m[2], m[3], m[5], m[4]), m[1] == "WARN", true
+	}
+	if m := spotbugsRe.FindStringSubmatch(l); m != nil {
+		folder := ""
+		if i := strings.LastIndex(m[2], "."); i >= 0 {
+			folder = strings.ReplaceAll(m[2][:i], ".", "/") + "/"
+		}
+		return made(folder+m[3], m[4], m[5], m[1]), false, true
+	}
 	return f, false, false
+}
+
+// denyBlock reads what cargo-deny found at lines[i], and its place on the next line.
+func denyBlock(in ParseInput, lines []string, i int) (f Failure, warning, ok bool) {
+	head := denyHead.FindStringSubmatch(lines[i])
+	if head == nil || i+1 == len(lines) {
+		return f, false, false
+	}
+	place := denyPlace.FindStringSubmatch(lines[i+1])
+	if place == nil {
+		return f, false, false
+	}
+	n, _ := strconv.Atoi(place[2])
+	return Failure{Job: in.Job, Check: in.Kind, File: in.rel(place[1]), Line: n, Rule: head[2], Message: head[3]}, head[1] == "warning", true
 }
 
 // rustBlock reads the message that starts at lines[i], down to its place and its rule.

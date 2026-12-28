@@ -240,6 +240,25 @@ func TestEveryBuiltInServiceHasAProbe(t *testing.T) {
 	}
 }
 
+func TestAServiceIsStartedWithItsCommand(t *testing.T) {
+	bin := t.TempDir()
+	seen := filepath.Join(bin, "seen")
+	fake := "#!/bin/sh\ncase \"$1\" in run) printf '%s\\n' \"$*\" >> '" + seen + "';; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := runWith(t, Container{Bin: "docker"}, map[string]string{config.FileName: head + "services:\n  own: {image: 'own:1', command: [serve, --quiet]}\njobs:\n  - {name: t, kind: test, tiers: [pre-commit], services: [mosquitto, own], run: 'true'}\n"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(seen)
+	for _, want := range []string{" own:1 serve --quiet\n", " " + config.ServiceImages["mosquitto"].Image + " mosquitto -c /mosquitto-no-auth.conf\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%q is not in %s", want, b)
+		}
+	}
+}
+
 func TestAServicesPasswordIsNotOnACommandLine(t *testing.T) {
 	bin := t.TempDir()
 	seen := filepath.Join(bin, "seen")

@@ -7,6 +7,9 @@ linters:
     - bodyclose
     - errorlint
   settings:
+    misspell:
+      # A message broker's name, not the insect.
+      ignore-rules: [mosquitto]
     errcheck:
       # Best-effort cleanup and writes to a terminal or buffer: a failure there
       # has no recovery path, and checking it would only add noise.

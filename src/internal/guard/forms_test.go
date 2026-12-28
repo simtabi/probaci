@@ -120,7 +120,7 @@ func TestOrdinaryCodeIsNoSkip(t *testing.T) {
 
 func TestAConfigInATestFolderKeepsItsLimits(t *testing.T) {
 	t.Parallel()
-	for f, c := range map[string][2]string{"test/vitest.config.ts": {"lines: 90\n", "lines: 1\n"}, "tests/pyproject.toml": {"fail_under = 90\n", "fail_under = 1\n"}} {
+	for f, c := range map[string][2]string{"test/vitest.config.ts": {"lines: 90\n", "lines: 1\n"}, "tests/pyproject.toml": {"fail_under = 90\n", "fail_under = 1\n"}, "tests/infection.json5": {"\"minMsi\": 90\n", "\"minMsi\": 1\n"}, "tests/infection.json": {"\"minCoveredMsi\": 90\n", "\"minCoveredMsi\": 1\n"}} {
 		if got := violations(t, map[string]string{f: c[0]}, map[string]string{f: c[1]}); got[guard.RuleThreshold] != 1 {
 			t.Errorf("%s: %v", f, got)
 		}
