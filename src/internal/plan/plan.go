@@ -210,7 +210,7 @@ func skippable(jobs []config.Job, left map[string]bool) error {
 
 // code is what test tools follow from file to file. A change of anything else may matter
 // to any test.
-var code = regexp.MustCompile(`\.(go|[cm]?[jt]sx?|vue|svelte|php|py)$`)
+var code = regexp.MustCompile(`\.(go|[cm]?[jt]sx?|vue|svelte|php|py|rs|exs?)$`)
 
 // shared are files a tool does not see its tests use: settings, set-up, fixtures.
 var shared = regexp.MustCompile(`(?i)(^|/)(\.[^/]*|[^/]*(config|setup|bootstrap|helper|fixture|mock|conftest)[^/]*|testdata)(/|$)|\.d\.[cm]?ts$`)

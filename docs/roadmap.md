@@ -16,12 +16,12 @@ flowchart LR
 | Part | What you get | State |
 |---|---|---|
 | 1 | results for each test in Bun, Node.js, Playwright, Rust and .NET; file and line for errors of Rust, .NET, Maven, Kotlin and Dart; known vulnerabilities in Swift, Dart and Elixir; commit statuses at GitLab | built |
-| 2 | `--tia`: only the tests a change can break | built for Go, Vitest, Jest and Pest 5 |
+| 2 | `--tia`: only the tests a change can break | built for Go, Vitest, Jest, Pest 5, pytest, Rust and Elixir |
 | 3 | Buildkite, Azure Pipelines and CircleCI | built, and tested with stand-ins; a real job needs an account at each |
 | 4 | a VM or a rented server for each job on Linux | a rented server is built, for GitHub; VMs are not |
-| 5 | more services for tests, each with a check that it is ready | 14 more are built, 20 in all |
+| 5 | more services for tests, each with a check that it is ready | 23 more are built, 29 in all |
 | 6 | more languages | 23 more are built |
-| 7 | more linters and scanners in languages probaci already knew | built, but for mutation tests |
+| 7 | more linters and scanners in languages probaci already knew | built |
 | 8 | Jenkins, TeamCity, GoCD, Semaphore, Bitbucket, OneDev, Crow CI, HCP Terraform | looked at, and [not built](#do-not-fit-one-job-per-machine) |
 
 ## Follow-ups
@@ -55,19 +55,15 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 - The report says for each job what was chosen, or why everything ran.
 - When a full run fails in a test that the last selection left out, probaci says that the selection missed it.
 
-Built are Go, Vitest, Jest and Pest 5. The others could use:
+Built are Go, Vitest, Jest, Pest 5, pytest with testmon, Rust workspaces with cargo-nextest, and Elixir. The others could use:
 
 | Language | What it would use | Chooses |
 |---|---|---|
-| JavaScript, TypeScript | `vitest related`, `jest --findRelatedTests`, `playwright test --only-changed`, `bun test --changed` | test files |
-| Python | `pytest --testmon` | tests |
-| Go | the cache of `go test` | packages |
-| Rust | `cargo nextest run -E 'rdeps(…)'` | crates |
+| JavaScript, TypeScript | `playwright test --only-changed`, `bun test --changed` | test files |
 | Java, Kotlin | Gradle's build cache; for Maven, its build cache extension | tasks, modules |
 | Scala | sbt `testQuick`, Mill `selective.run` | classes, modules |
 | .NET | `dotnet affected` | projects |
 | Swift | `xcode-selective-test` | targets |
-| Elixir | `mix test --stale` | test files |
 | Dart, Flutter | `melos exec --diff` | packages |
 | Monorepos | Nx, Turborepo, Bazel, Pants, Mill | tasks, packages |
 | Ruby, C, C++, Haskell, R, Lua and others | nothing maintained was found; whole packages, as `--changed-only` does today | packages |
@@ -119,9 +115,7 @@ Any language works today with a job you write yourself: a command, an image, and
 
 ## Tools
 
-| Language | Next |
-|---|---|
-| Any | `pre-commit` |
+Every tool that was planned here is built: see [what is recognised](detectors.md#what-is-recognised). A tool that is missing needs a project that uses it, to try it on.
 
 ## Services for tests
 

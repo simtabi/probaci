@@ -36,8 +36,9 @@ chmod +x "$3/bin/pip"
 	if calls, _ := os.ReadFile(filepath.Join(cache, "calls")); string(calls) != "install --quiet --disable-pip-version-check poetry>=2,<3\n" {
 		t.Errorf("pip calls: %q", calls)
 	}
-	for _, run := range []string{"tox run", "nox --list"} {
-		if got := fetchPythonTools(config.Job{Run: run}); !strings.Contains(got, "'"+pythonPackages[run[:3]]+"'") {
+	for _, run := range []string{"tox run", "nox --list", "git add --all\npre-commit run"} {
+		words := strings.Fields(run)
+		if got := fetchPythonTools(config.Job{Run: run}); !strings.Contains(got, "'"+pythonPackages[words[len(words)-2]]+"'") {
 			t.Errorf("%q fetches %q", run, got)
 		}
 	}

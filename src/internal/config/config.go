@@ -734,7 +734,7 @@ var DefaultProtected = []string{
 	".golangci.yml", ".golangci.yaml", ".eslintrc*", "eslint.config.*", ".prettierrc*", ".prettierignore", ".eslintignore", "biome.json",
 	"phpstan.neon*", "phpunit.xml*", "pint.json", ".php-cs-fixer*", "ruff.toml", ".ruff.toml", "pyproject.toml", "setup.cfg", ".coveragerc", "tox.ini", "pytest.ini", "mypy.ini",
 	"jest.config.*", "vitest.config.*", ".rubocop.yml", "clippy.toml", "rustfmt.toml", ".swiftlint.yml", "analysis_options.yaml", ".credo.exs", ".tflint.hcl", ".hadolint.yaml",
-	"deny.toml", ".config/nextest.toml", "infection.json*", "noxfile.py", "tox.toml", "**/checkstyle*.xml", "**/spotbugs*.xml", "**/detekt*.yml",
+	".pre-commit-config.yaml", "deny.toml", ".config/nextest.toml", "infection.json*", "noxfile.py", "tox.toml", "**/checkstyle*.xml", "**/spotbugs*.xml", "**/detekt*.yml",
 	".gitleaks.toml", ".gitleaksignore", ".yamllint*", ".semgrep*", ".semgrep/**", "semgrep.y*ml", ".commitlintrc*", "commitlint.config.*", ".github/actionlint.yaml", "codecov.yml", ".github/workflows/**", "lefthook.yml", ".claude/settings.json", ".cursor/hooks.json",
 }
 
@@ -774,6 +774,7 @@ var toolRegistries = map[string][]string{
 	"meson":       {"wrapdb.mesonbuild.com"},
 	"nimble":      {"nim-lang.org", "raw.githubusercontent.com"},
 	"opam":        {"opam.ocaml.org"},
+	"pre-commit":  {"nodejs.org"}, // for hooks written in JavaScript
 	"pwsh":        {"www.powershellgallery.com", "cdn.powershellgallery.com"},
 	"Rscript":     {"p3m.dev", "rspm-sync.rstudio.com", "cloud.r-project.org"},
 	"sbt":         {"repo.scala-sbt.org"},

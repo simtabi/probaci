@@ -566,6 +566,8 @@ func (phpDetector) DetectWorkspace(t Tree, dir string) []Workspace {
 
 // ---------- Python ----------
 
+const pytestRun = `pytest --junitxml="$PROBACI_OUT/junit.xml"`
+
 type pythonDetector struct{}
 
 func (pythonDetector) Name() string { return "python" }
@@ -683,7 +685,15 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + discover, Tiers: pp, Paths: paths})
 	} else if pytest {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		c := Check{Name: "test", Kind: KindTest, Run: runner + pytestRun, JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths}
+		if tomlOrLine(text, "pytest-testmon") {
+			options := ""
+			if tomlOrLine(text, "pytest-cov") {
+				options = " --no-cov" // some of the tests cannot reach the project's minimum
+			}
+			c.TIA = testmonAffected("python-"+cmp.Or(p.Name, "project")+"/"+dir, runner, pytestRun, options)
+		}
+		p.Checks = append(p.Checks, c)
 	}
 	// These make their own environments, one for each version of Python that is there. The
 	// image is named so that the project's packages are not installed first.
@@ -931,6 +941,24 @@ if cargo metadata --no-deps --offline --format-version 1 | grep -q '"doctest":tr
 fi
 exit "$code"`
 
+// nextestAffected names the packages that hold the changed files. A file outside all of
+// them, or in one the workspace leaves out, asks for every test. The shell
+// of macOS needs the opening brackets of case. rdeps adds the packages that use those.
+const nextestAffected = `packages=$(cargo metadata --no-deps --offline --format-version 1)
+filter=$({ tr '\0' '\n' < "$PROBACI_OUT/changed.txt"; echo; } | while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  d=$(dirname "$f")
+  while [ ! -e "$d/Cargo.toml" ] && [ "$d" != . ]; do d=$(dirname "$d"); done
+  name=$(sed -n '/^\[package\]/,/^\[/s/^name *= *"\([^"]*\)".*/\1/p' "$d/Cargo.toml")
+  case "$packages" in
+    (*"\"name\":\"${name:-,}\",\"version\""*) echo "rdeps(=$name)" ;;
+    (*) echo 'all()' ;;
+  esac
+done | sort -u | tr '\n' '+')
+filter=${filter%+}
+echo "probaci: the packages of the changed files: $filter"
+`
+
 var nextestReport = regexp.MustCompile(`(?m)^\[profile\.default\.junit\]\s*(?:#.*)?\n(?:\s*(?:#.*)?\n|\w[^\n=]*=[^\n]*\n)*?path\s*=\s*"([^"]+)"`)
 
 type rustDetector struct{}
@@ -966,6 +994,9 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = []string{"nextest"}
 		p.Install += nextestInstall
 		test.Run, test.Parser, test.JUnit = nextest, "", "$PROBACI_OUT/junit.xml"
+		if strings.Contains(cargo, "[workspace]") {
+			test.TIA = nextestAffected + strings.Replace(nextest, "--no-fail-fast", `-E "$filter" --no-fail-fast`, 1)
+		}
 		if m := nextestReport.FindStringSubmatch(t.Read(join(dir, ".config/nextest.toml"))); m != nil {
 			test.JUnit = "target/nextest/default/" + m[1]
 		}
@@ -1483,6 +1514,8 @@ func (dartDetector) Detect(t Tree, dir string) (*Package, bool) {
 
 type elixirDetector struct{}
 
+var mixApp = regexp.MustCompile(`\bapp:\s*:(\w+)`)
+
 func (elixirDetector) Name() string { return "elixir" }
 
 func (elixirDetector) Detect(t Tree, dir string) (*Package, bool) {
@@ -1505,9 +1538,15 @@ func (elixirDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.Checks = append(p.Checks,
 		Check{Name: "compile", Kind: KindTypecheck, Run: "mix compile --warnings-as-errors", Tiers: pc, Paths: paths},
 		Check{Name: "test", Kind: KindTest, Run: "mix test", Tiers: pp, Paths: paths})
+	name := "elixir-project/" + dir
+	if m := mixApp.FindStringSubmatch(mix); m != nil {
+		name = "elixir-" + m[1] + "/" + dir
+	}
+	p.Checks[len(p.Checks)-1].TIA = mixStale(name, "")
 	if has(mix, ":junit_formatter") {
 		c := &p.Checks[len(p.Checks)-1]
 		c.Run, c.JUnit = "mix test --formatter JUnitFormatter --formatter ExUnit.CLIFormatter", "_build/test/lib/*/test-junit-report.xml"
+		c.TIA = mixStale(name, " --formatter JUnitFormatter --formatter ExUnit.CLIFormatter") + mixNoReport
 	}
 	if has(mix, ":dialyxir") {
 		p.Checks = append(p.Checks, Check{Name: "dialyzer", Kind: KindTypecheck, Run: "mix dialyzer", Tiers: full, Paths: paths})

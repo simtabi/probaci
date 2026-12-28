@@ -15,6 +15,11 @@ other CI services there too.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### More tests chosen by a change
+
+- **`probaci run --tia` chooses tests of Python, Rust and Elixir too**: with testmon, with cargo-nextest in a workspace, and with `mix test --stale`. A failing test is chosen again until it passes, and everything runs when a file changed that the tool does not follow.
+- **The hooks of `pre-commit`** run as a job of their own where a project has `.pre-commit-config.yaml`, whose changes the guardrails watch.
+
 ### More tools and services
 
 - **More tools run by themselves** where a project sets them up: cargo-nextest and cargo-deny, tox and nox, Infection, and Checkstyle, SpotBugs, Spotless, ktlint and detekt with Gradle or Maven. A failure names the file and line where the tool does.
