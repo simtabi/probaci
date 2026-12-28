@@ -1052,7 +1052,7 @@ func (e *engine) servicePassword() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.svcPass == "" {
-		e.svcPass = token()
+		e.svcPass = token() + "Aa1" // SQL Server wants three kinds of characters
 		e.masker.Add(e.svcPass)
 	}
 	return e.svcPass
@@ -1262,6 +1262,11 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 	}
 	for s := range need {
 		svc := e.cfg.Service(s)
+		if yes, asks := svc.Env["ACCEPT_EULA"]; asks && yes == "" {
+			// The server itself starts with an empty answer, so this is where it is asked.
+			e.svcErr[s] = "its maker's licence is not accepted: read it, and if you agree set ACCEPT_EULA: 'Y' under services, " + s + ", env (docs/configuration.md#services)"
+			continue
+		}
 		image := e.cfg.Mirrored(svc.Image)
 		if why := e.unsigned(ctx, svc.Image); why != "" && e.cfg.Runner.Signer.Advice {
 			fmt.Fprintln(os.Stderr, "probaci: "+why)
@@ -1272,6 +1277,9 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 		// Without --rm, so that one that stops can still say why. stopServices removes it.
 		args := append([]string{"run", "-d", "--name", net + "-svc-" + s}, Labels(e.rec.ID)...)
 		args = append(args, "--network", net, "--network-alias", s)
+		if svc.Platform != "" {
+			args = append(args, "--platform", svc.Platform)
+		}
 		if svc.Tmpfs != "" {
 			args = append(args, "--tmpfs", svc.Tmpfs)
 		}

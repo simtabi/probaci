@@ -127,8 +127,7 @@ Any language works today with a job you write yourself: a command, an image, and
 
 | When | Which |
 |---|---|
-| Work today | [27 services](configuration.md#services), and any image of your own with `ready:` |
-| Then | DynamoDB Local and SQL Server, whose makers ask for their licence to be accepted |
+| Work today | [29 services](configuration.md#services), and any image of your own with `ready:` |
 
 - **LocalStack** would be a choice, not the default: it needs an account, and its free plan forbids commercial use.
 - **MinIO** is no longer maintained.

@@ -133,16 +133,30 @@ services:
 
 | For | Names |
 |---|---|
-| Databases | `postgres`, `pgvector`, `mysql`, `mariadb`, `mongo`, `cassandra`, `clickhouse`, `neo4j` |
+| Databases | `postgres`, `pgvector`, `mysql`, `mariadb`, `mongo`, `cassandra`, `clickhouse`, `neo4j`, `mssql` (user `sa`), `dynamodb` |
 | Caches | `redis`, `valkey`, `memcached` |
 | Queues | `rabbitmq`, `kafka`, `nats`, `mosquitto` (MQTT) |
 | Search | `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `qdrant`, `chroma` |
 | Sign-in and secrets | `keycloak` (user `admin`), `openbao`, which also speaks Vault's API |
 | Stand-ins | `mailpit` catches mail (port 1025, pages at 8025); `moto` answers like Amazon's services, S3 among them (port 5000); `elasticmq` like SQS alone (port 9324); `azurite` like Azure's storage: blobs at 10000, queues at 10001, tables at 10002 |
 
+Two have a licence of their own:
+
+- **`mssql`** starts only once you have read [Microsoft's licence](https://go.microsoft.com/fwlink/?linkid=857698) and accepted it for your project, with `ACCEPT_EULA: 'Y'` as below. Until then its jobs exit 4 and say so. It makes no database for you, and its image is for `linux/amd64`, so an Apple silicon Mac emulates it. It wants 2 GB of memory.
+- **`dynamodb`** is Amazon's DynamoDB Local. Using it accepts [Amazon's licence](https://aws.amazon.com/dynamodb/dynamodblocallicense/). It sends no usage data, as it is started with `-disableTelemetry`.
+
+```yaml
+services:
+  mssql:
+    image: 'mcr.microsoft.com/mssql/server:2022-latest'
+    platform: linux/amd64
+    port: 1433
+    env: {ACCEPT_EULA: 'Y', MSSQL_SA_PASSWORD: $PROBACI_SERVICE_PASSWORD}
+```
+
 The passwords, keys and tokens of all of them are `$PROBACI_SERVICE_PASSWORD`, which is new for each run.
 
-One of your own is any image. `ready` is a command that succeeds inside its container once it can be used. `command` is what the image is started with, if its own default does not serve:
+One of your own is any image. `ready` is a command that succeeds inside its container once it can be used. `command` is what the image is started with, if its own default does not serve, and `platform` is for an image made for one platform only:
 
 ```yaml
 services:

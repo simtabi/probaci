@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -256,6 +257,32 @@ func TestAServiceIsStartedWithItsCommand(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%q is not in %s", want, b)
 		}
+	}
+}
+
+func TestALicenceIsForTheUserToAccept(t *testing.T) {
+	bin := t.TempDir()
+	seen := filepath.Join(bin, "seen")
+	fake := "#!/bin/sh\ncase \"$1\" in run) printf '%s\\n' \"$*\" >> '" + seen + "';; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	jobs := "jobs:\n  - {name: t, kind: test, tiers: [pre-commit], services: [mssql], run: 'true'}\n"
+	res, err := runWith(t, Container{Bin: "docker"}, map[string]string{config.FileName: head + jobs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(seen)
+	if strings.Contains(string(b), "mssql") || res.Code != exitcode.Environment || !strings.Contains(fmt.Sprintf("%+v", res.Record.Jobs), "ACCEPT_EULA: 'Y'") {
+		t.Errorf("exit %d after %q: %+v", res.Code, b, res.Record.Jobs)
+	}
+	accepted := "services:\n  mssql: {image: 'mcr.microsoft.com/mssql/server:2022-latest', platform: linux/amd64, env: {ACCEPT_EULA: 'Y'}}\n"
+	if _, err := runWith(t, Container{Bin: "docker"}, map[string]string{config.FileName: head + accepted + jobs}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = os.ReadFile(seen); !strings.Contains(string(b), "--platform linux/amd64 -e ACCEPT_EULA=Y mcr.microsoft.com/mssql/server:2022-latest\n") {
+		t.Errorf("%q", b)
 	}
 }
 

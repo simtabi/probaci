@@ -19,7 +19,8 @@ other CI services there too.
 
 - **More tools run by themselves** where a project sets them up: cargo-nextest and cargo-deny, tox and nox, Infection, and Checkstyle, SpotBugs, Spotless, ktlint and detekt with Gradle or Maven. A failure names the file and line where the tool does.
 - **Seven more services for tests**: ElasticMQ, Azurite, Mosquitto, Typesense, Chroma, Keycloak and OpenBao.
-- A service can have a `command`, which its image is started with.
+- **SQL Server and DynamoDB Local**, each under its maker's licence. SQL Server starts only once a project accepts it with `ACCEPT_EULA: 'Y'`.
+- A service can have a `command`, which its image is started with, and a `platform`.
 - The settings files of these tools are protected like those of the others, and a lower `minMsi` or `minCoveredMsi` of Infection fails the guardrails.
 
 ### Found by trying the release
