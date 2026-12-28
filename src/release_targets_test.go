@@ -2,6 +2,7 @@ package src_test
 
 import (
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -67,5 +68,18 @@ func TestTheReleaseBuildsWhatTargetsSays(t *testing.T) {
 	}
 	if len(cfg.NFPMs) != 1 || !slices.Equal(cfg.NFPMs[0].Formats, []string{"deb", "rpm", "apk"}) {
 		t.Errorf("Linux packages: %+v", cfg.NFPMs)
+	}
+}
+
+// The cross-compile job builds 64-bit targets only, and an int is smaller elsewhere: a
+// constant that did not fit broke the build of every 32-bit file of the first release.
+func TestItCompilesWhereAnIntHas32Bits(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"linux", "windows"} {
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", os.DevNull, "./cmd/probaci")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=386", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", goos, err, out)
+		}
 	}
 }

@@ -35,7 +35,7 @@ const forgejoSettle = 3 * time.Second
 const forgePage = 50
 
 // noRunner is a number that no runner has.
-const noRunner = 1<<53 - 1
+const noRunner int64 = 1<<53 - 1
 
 // secretRe is what a runner's token and number may hold, so that they fit in the file they go into.
 var secretRe = regexp.MustCompile(`^[A-Za-z0-9-]{10,500}$`)

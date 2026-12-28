@@ -39,7 +39,7 @@ It never asks for root and changes no other program. Jobs without a container ne
 |---|---|---|
 | macOS | arm64, x64 | used every day on arm64 |
 | Linux | x64, arm64, armv6, armv7, 386, riscv64, ppc64le, s390x | tried on Ubuntu arm64; the others are built only |
-| Windows | x64, arm64 | binary tried on Windows 11 (arm64); the script's own build was not |
+| Windows | x64, arm64, 386 | binary tried on Windows 11 (arm64); the script's own build was not |
 | FreeBSD | x64, arm64 | built only. There is no container runtime probaci knows, so jobs run on the host |
 
 ## From source

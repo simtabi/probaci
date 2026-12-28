@@ -9,7 +9,7 @@
 | `version` | required, `1` | schema version |
 | `project` | directory name | name in records and statuses |
 | `runner` | see below | isolation defaults |
-| `tiers` | 30s / 10m / 2h | wall-clock budget per tier |
+| `tiers` | 30s / 10m / 2h | the longest a tier may take, as `tiers: {pre-push: {budget: 15m}}`; a run that takes longer ends with exit 6 |
 | `images` | from detection | image keys to references pinned by digest |
 | `jobs` | required | the checks |
 | `services` | from detection | backing containers for integration tests |
@@ -18,7 +18,7 @@
 | `coverage` | none | threshold for the `coverage` builtin |
 | `hooks` | none | what happens before a run, after each job and after the run: [Hooks, events and reports](hooks.md) |
 | `ai` | offline | paid-API protection |
-| `vms` | none | VM targets |
+| `vms` | none | the VMs that jobs with `vm:` run in: [their fields](#vms) |
 | `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
 | `remote` | see below | the trimmed GitHub workflow |
 
@@ -204,6 +204,27 @@ vms:
   box:   {provider: vagrant, name: default, snapshot: clean, os: linux, dir: vm}
 ```
 
+## `vms`
+
+```yaml
+vms:
+  win11: {provider: parallels, name: Windows 11, snapshot: "{0b2c}", os: windows, ssh: ci@10.211.55.7}
+jobs:
+  - {name: windows, kind: test, run: dotnet test, vm: win11, tiers: [full]}
+```
+
+| Field | Values |
+|---|---|
+| `provider` | required: `parallels`, `vmware` or `vagrant` |
+| `name` | required: the VM's name there, the path of its `.vmx` file, or the machine in the `Vagrantfile` |
+| `snapshot` | required: the clean state it goes back to before each job |
+| `os` | required: `linux`, `windows` or `macos` |
+| `ssh` | how to reach it, as `user@address`. Parallels needs it; without it, VMware is asked for the address and `ci` signs in, and Vagrant uses `vagrant ssh` |
+| `workdir` | the folder in the VM that a job runs in: `/tmp/probaci`, or `C:/probaci` in Windows |
+| `dir` | for Vagrant, the folder of the `Vagrantfile` |
+
+[Virtual machines](vms.md) says how to make one.
+
 ## `remote`
 
 `status_context` (default `probaci/pre-push`) and `quick_test` (the fast subset the trimmed workflow runs, such as `npm run lint && npm test`; without it the workflow runs none).
@@ -262,8 +283,22 @@ These say where probaci looks or writes:
 | `PROBACI_PROJECTS` | none | the projects of a `run` without a path, separated as in `PATH` |
 | `PROBACI_CACHE_DIR` | the user cache dir plus `probaci` (`~/Library/Caches/probaci` on macOS) | holds `probaci-projects`, one dependency cache per project; installs hold its lock |
 | `PROBACI_CONFIG_DIR` | the user config dir plus `probaci` | where the run-record signing key and your own settings live |
+| `PROBACI_LOG_DIR` | `probaci/logs` in the user state dir (`~/.local/state` on macOS and Linux) | the logs of probaci about itself and of your own runners |
+| `PROBACI_NO_BANNER` | unset | any value leaves out the banner of the bare command |
 | `PROBACI_PACKER_DIR` | `share/probaci/packer` beside the binary, else `vm/packer` | the Packer templates `probaci vm build` uses |
 | `PROBACI_ISOLATION` | unset | `host` runs jobs on the host, honoured only inside probaci's own image (see [Installation](installation.md)) |
+
+The install script reads `PROBACI_INSTALL_DIR` ([where it goes](installation.md#script)) and `PROBACI_NO_COMPLETIONS=1`, which leaves out the completions of your shell. The [sandbox](sandbox.md) has variables of its own.
+
+A job finds these in its environment, beside the variables and secrets it declares:
+
+| Variable | Holds |
+|---|---|
+| `PROBACI_OUT` | the folder for reports and files to keep |
+| `PROBACI_SERVICE_PASSWORD` | with `services`, the password of all of them, new for each run |
+| `PROBACI_AI_MODE` | with the [AI proxy](ai.md), its mode: `offline`, `local` or `live` |
+
+[Hooks](hooks.md#commands) find more.
 
 ---
 

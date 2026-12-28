@@ -36,7 +36,7 @@ import (
 func cmdStatus(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:     "status [path]",
-		Short:   "Show the last run, or post it as a GitHub commit status",
+		Short:   "Show the last run, or post it as a commit status at GitHub or GitLab",
 		Example: "  probaci status\n  probaci status post --dry-run --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -323,7 +323,7 @@ func templatesDir() string {
 }
 
 func cmdRemote(g *globals) *cobra.Command {
-	c := &cobra.Command{Use: "remote", Short: "Failed GitHub logs, trimmed workflow, branch protection and hosted-CI cost estimate", Example: "  probaci remote logs\n  probaci remote workflow > .github/workflows/probaci-verify.yml"}
+	c := &cobra.Command{Use: "remote", Short: "Failed GitHub and GitLab logs, trimmed workflow, branch protection and hosted-CI cost estimate", Example: "  probaci remote logs\n  probaci remote workflow > .github/workflows/probaci-verify.yml"}
 	var path string
 	wf := &cobra.Command{
 		Use: "workflow", Short: "Print the trimmed remote workflow (status check, secret scan, guardrail re-check, quick tests)",

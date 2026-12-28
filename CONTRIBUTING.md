@@ -11,11 +11,22 @@ probaci decides whether other people's work passed, so its own rules are strict.
 3. Add an `[Unreleased]` entry to `CHANGELOG.md`.
 4. Open a pull request into `main`. Nothing reaches `main` any other way.
 
+| Command | Does |
+|---|---|
+| `make build` | builds probaci for this computer, into `build/<os>/` |
+| `make test`, `make vet`, `make fmt`, `make fmt-check` | the parts of `make ci`; `fmt` changes files, `fmt-check` only looks |
+| `make lint`, `make gosec` | golangci-lint, and the security rules on probaci's own code |
+| `make guides` | copies `docs/` into the program, after a change there; a test fails until you do |
+| `make schemas`, `make notices` | write the JSON Schemas, and the licences of the dependencies, anew |
+| `make runners-check` | compares the runners that probaci downloads with GitHub's releases; needs the network |
+| `make container-check` | tries on this computer what a job in a container must not be able to do |
+| `make snapshot` | builds every file of a release, without publishing |
+
 The Go module is `src/`. Run Go as `go -C src …` or through the Makefile; a bare `go test ./...`
 at the repository root finds no packages and passes. `make ci` (format, vet, then the tests under
-`-race`, about 11 seconds) is the quick gate; `make lint` and `probaci run --tier full` complete it. None of them reads the scripts that
-`runners image build` runs inside a VM, so after a change to one, run
-`shellcheck src/internal/fleet/install-linux.sh src/internal/fleet/install-macos.sh`.
+`-race`, about 11 seconds) is the quick gate; `make lint` and `probaci run --tier full` complete it.
+The tiers also run shellcheck on the scripts that fill a VM image. Nothing here reads the one for Windows,
+`src/internal/fleet/install-windows.ps1`, so try a change to it in a VM.
 
 ## Rules for code
 

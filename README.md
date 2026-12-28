@@ -1,8 +1,8 @@
 # simtabi/probaci
 
 <!-- One badge, not the usual four: probaci has no release yet (binaries are
-     published on the GitHub release only, and none has been cut), and no CI run exists
-     until the repository is published, so a Tests or Static analysis badge would have no target. -->
+     published on the GitHub release only, and none has been cut), and CI last ran on GitHub on
+     2026-11-17, before most of what is here, so a Tests or Static analysis badge would mislead. -->
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > Run a project's full CI locally, in clean containers and VMs, so nothing is pushed until it passes, with a compact, cheat-resistant interface built for AI coding agents.
@@ -25,7 +25,7 @@ Then, in any project:
 probaci setup
 ```
 
-There is no release yet, so the script builds from the source for now, with your Go or one it fetches from go.dev and removes again. It works on macOS, Linux and FreeBSD; `install.ps1` is for Windows. Binaries come from the [GitHub release](https://github.com/simtabi/probaci/releases) once one is published, and from nowhere else. [Installation](docs/installation.md) has the other ways.
+The script takes the newest [release](https://github.com/simtabi/probaci/releases). Where there is none, it builds from the source, with your Go or one it fetches from go.dev and removes again. It works on macOS, Linux and FreeBSD; `install.ps1` is for Windows. Binaries come from the GitHub release and from nowhere else. [Installation](docs/installation.md) has the other ways.
 
 ## Quick start guide and usage
 
@@ -61,11 +61,11 @@ The full walkthrough is [docs/getting-started.md](docs/getting-started.md); ever
 
 ## <a name="documentation"></a>Documentation
 
-Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/probaci/> once the repository is published; until then the pages below are the documentation.
+The pages below are the documentation. `probaci docs` prints them too, without a network.
 
 ### Guides
 
-- [Installation](docs/installation.md) — build from source, the image, the devcontainer
+- [Installation](docs/installation.md) — the script, a download, from source, the image, the devcontainer
 - [Getting started](docs/getting-started.md) — two-minute starts for humans and for agents
 - [Configuration](docs/configuration.md) — every `.probaci.yml` field, your own settings, and environment variables
 - [Architecture](docs/architecture.md) — detectors, runners, reporters, and why probaci translates workflows instead of calling act
@@ -87,7 +87,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/p
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
 - [Your own runners](docs/runners.md) — run the jobs of GitHub, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines and CircleCI on this computer, in VMs or containers, and keep strangers out
 - [Servers that save CI minutes](docs/servers.md) — where jobs can run, what it costs, with and without AI, and how the result gets back
-- [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
+- [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant, their settings, and the Packer templates
 - [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it
 - [Sandbox](docs/sandbox.md) — the agent image as a sandbox
 - [Research](docs/research.md) — the facts checked on 2026-11-04 and what they decided

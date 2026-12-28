@@ -4,10 +4,9 @@ Where this file is silent, the [Simtabi security policy](https://github.com/simt
 
 ## Reporting a vulnerability
 
-Email **security@simtabi.com**. This repository is private, and GitHub private vulnerability
-reporting is not available on a private repository, so there is no "Report a vulnerability" button
-on its Security tab — email is the only channel here. If this repository is ever made public,
-enable private vulnerability reporting and make it the preferred channel.
+Use [Report a vulnerability](https://github.com/simtabi/probaci/security/advisories/new) on this
+repository's Security tab. Only the maintainers see it. Without a GitHub account, email
+**security@simtabi.com**.
 
 Do **not** open a public issue for a security report.
 
@@ -16,7 +15,7 @@ steps, and any suggested remediation. We aim to acknowledge reports within a few
 
 ## Supported versions
 
-No version of this program is tagged yet; the first will be `v0.2.0`. Until then, fixes land on `main` only.
+Fixes go into the next release, and older versions get none. The first release is `v0.2.0`; before it, fixes land on `main` only.
 
 ## Scope notes for this project
 
