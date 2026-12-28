@@ -19,7 +19,9 @@ func TestServicesAProjectUses(t *testing.T) {
 		"image: softwaremill/elasticmq-native\nimage: mcr.microsoft.com/azure-storage/azurite": {"azurite", "elasticmq"},
 		"image: eclipse-mosquitto:2\ntypesense-js\nchromadb":                                   {"chroma", "mosquitto", "typesense"},
 		"image: quay.io/keycloak/keycloak:26\nimage: openbao/openbao":                          {"keycloak", "openbao"},
-		"keycloak-js\nmqtt": nil,
+		"image: mcr.microsoft.com/mssql/server:2022-latest\nimage: amazon/dynamodb-local":      {"dynamodb", "mssql"},
+		"tedious\n@aws-sdk/client-dynamodb":                                                    nil,
+		"keycloak-js\nmqtt":                                                                    nil,
 	} {
 		if got := servicesIn(Tree{Root: t.TempDir()}, "", text); !slices.Equal(got, want) {
 			t.Errorf("%q: %v, want %v", text, got, want)

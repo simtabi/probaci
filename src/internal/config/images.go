@@ -106,6 +106,12 @@ var ServiceImages = map[string]Service{
 		Ready: []string{"mysqladmin", "ping", "-h", "127.0.0.1", "--silent"}},
 	"mariadb": {Image: "mariadb:11.8", Env: map[string]string{"MARIADB_ROOT_PASSWORD": "$PROBACI_SERVICE_PASSWORD", "MARIADB_DATABASE": "app"}, Port: 3306, Tmpfs: "/var/lib/mysql",
 		Ready: []string{"mariadb-admin", "ping", "-h", "127.0.0.1", "--silent"}},
+	// Its licence is for whoever uses it to accept, so a job says that it is missing until they do.
+	"mssql": {Image: "mcr.microsoft.com/mssql/server:2022-latest", Platform: "linux/amd64", Env: map[string]string{"ACCEPT_EULA": "", "MSSQL_SA_PASSWORD": "$PROBACI_SERVICE_PASSWORD"}, Port: 1433,
+		Ready: []string{"bash", "-c", `SQLCMDPASSWORD=$MSSQL_SA_PASSWORD exec /opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -b -Q "SELECT 1"`}},
+	// One set of tables for all, whatever key and region a client names.
+	"dynamodb": {Image: "amazon/dynamodb-local:3.3.2", Command: []string{"-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb", "-disableTelemetry"}, Port: 8000,
+		Ready: httpProbe(8000, "/", "MissingAuthenticationToken")},
 	"mongo": {Image: "mongo:8", Port: 27017, Tmpfs: "/data/db",
 		Ready: []string{"mongosh", "--quiet", "--eval", "db.runCommand({ping:1})"}},
 	"cassandra": {Image: "cassandra:5", Env: map[string]string{"MAX_HEAP_SIZE": "512M", "HEAP_NEWSIZE": "128M"}, Port: 9042,

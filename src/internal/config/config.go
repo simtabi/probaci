@@ -205,6 +205,8 @@ type Service struct {
 	Tmpfs string            `yaml:"tmpfs,omitempty" json:"tmpfs,omitempty"`
 	// Ready is a command, without a shell, that succeeds in the container once the service answers.
 	Ready []string `yaml:"ready,omitempty" json:"ready,omitempty"`
+	// Platform is for an image that is made for one only, such as linux/amd64.
+	Platform string `yaml:"platform,omitempty" json:"platform,omitempty"`
 	// Command is what the image is started with, where its own default does not serve.
 	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
 }

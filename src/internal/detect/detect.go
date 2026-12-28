@@ -478,6 +478,8 @@ var knownServices = []struct {
 	{"memcached", "", []string{"pymemcache", "pylibmc", "gomemcache", "ext-memcached", "\"memcached\"", "image: memcached"}},
 	{"mailpit", "", []string{"image: axllent/mailpit", "image: mailhog/"}},
 	{"moto", "", []string{"image: motoserver/moto"}},
+	{"mssql", "", []string{"mcr.microsoft.com/mssql/server"}},
+	{"dynamodb", "", []string{"image: amazon/dynamodb-local"}},
 	{"elasticmq", "", []string{"image: softwaremill/elasticmq"}},
 	{"azurite", "", []string{"azure-storage/azurite"}},
 	{"mosquitto", "", []string{"image: eclipse-mosquitto"}},
