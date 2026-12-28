@@ -6,8 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-29
-
 The first release. probaci runs a project's whole CI on your own computer before you push, and can run the jobs of GitHub and
 other CI services there too.
 
@@ -15,11 +13,13 @@ other CI services there too.
 - **Guardrails** that notice when a check was weakened to make it pass, for people and coding agents alike.
 - **Your own runners** for GitHub, GitLab, Gitea, Forgejo and Woodpecker, and, not yet tried with a real account, Buildkite, Azure Pipelines and CircleCI.
 - **A web UI, an MCP server and hooks** that send the results on.
-- [Limitations](https://github.com/simtabi/probaci/blob/v0.2.0/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
+- [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
 ### Found by trying the release
 
 - probaci compiles for 32-bit Linux and Windows again. A number too large for them had broken it, and a test now builds both.
+- The documentation was read against the program: the architecture page has every detector and the parts for runners and the browser, and [Configuration](https://github.com/simtabi/probaci/blob/main/docs/configuration.md) the fields of `tiers` and `vms` and every environment variable, which a test now checks.
+- The help of `runners`, `status` and `remote` names all the services they work with, not only GitHub.
 - `SECURITY.md` names GitHub's private vulnerability reporting, which is on, and `docs/release.md` every system that is built.
 
 ### Failures that say more
@@ -30,38 +30,38 @@ other CI services there too.
 - `runners image build`, `image refresh` and `vm prepare` start a VM once more when it did not start, before they give up.
 - shellcheck reads `install.sh` and the two scripts that fill a VM image, for Linux and macOS, before each commit.
 - Comments on pull requests were tried at GitHub: the second run changed the comment of the first.
-- [Follow-ups](https://github.com/simtabi/probaci/blob/v0.2.0/docs/roadmap.md#follow-ups) lists what is built and still waits for an account, a computer or a decision.
+- [Follow-ups](https://github.com/simtabi/probaci/blob/main/docs/roadmap.md#follow-ups) lists what is built and still waits for an account, a computer or a decision.
 
 ### Three more CI services, seven more languages, and Pest's test selection
 
-- **Your own runners serve [Buildkite](https://github.com/simtabi/probaci/blob/v0.2.0/docs/runners.md#connect-buildkite), [Azure Pipelines](https://github.com/simtabi/probaci/blob/v0.2.0/docs/runners.md#connect-azure-pipelines) and
-  [CircleCI](https://github.com/simtabi/probaci/blob/v0.2.0/docs/runners.md#connect-circleci)**: `runners connect buildkite|azure|circleci`, in the terminal and in the browser, one job for each
+- **Your own runners serve [Buildkite](https://github.com/simtabi/probaci/blob/main/docs/runners.md#connect-buildkite), [Azure Pipelines](https://github.com/simtabi/probaci/blob/main/docs/runners.md#connect-azure-pipelines) and
+  [CircleCI](https://github.com/simtabi/probaci/blob/main/docs/runners.md#connect-circleci)**: `runners connect buildkite|azure|circleci`, in the terminal and in the browser, one job for each
   VM. Images hold CircleCI's runner too. They were tested with stand-ins for the servers; no job of a real account has run yet.
 - **Seven more kinds of project** in `init`: Lua, Meson, Nim, OCaml, PowerShell, Solidity and Zig. Each ran with its real tools and with a planted mistake.
 - **`probaci run --tia` works with Pest 5.** probaci brings an image with PCOV and keeps Pest's map between runs.
 - **Changed: a project reaches only the registries its own tools need.** Hosts such as CPAN or Hackage are open only where a job uses their
-  tool ([list](https://github.com/simtabi/probaci/blob/v0.2.0/docs/configuration.md#registries)).
+  tool ([list](https://github.com/simtabi/probaci/blob/main/docs/configuration.md#registries)).
 - Failures are read from the output of Zig, Nim, dune, Alcotest, Foundry, `forge fmt` and gosec.
 - **A job of Go tests that is cut off names the tests that were still running**, so a hang is found without reading the log.
 - **Tried for real:** webhooks with Mattermost, results in sange, MongoDB, and `install.ps1` building from the source on Windows 11.
-- The docs say why Jenkins, TeamCity, GoCD, Bitbucket, Semaphore, HCP Terraform, OneDev and Crow CI [cannot be connected](https://github.com/simtabi/probaci/blob/v0.2.0/docs/runners.md#other-services).
+- The docs say why Jenkins, TeamCity, GoCD, Bitbucket, Semaphore, HCP Terraform, OneDev and Crow CI [cannot be connected](https://github.com/simtabi/probaci/blob/main/docs/runners.md#other-services).
 
 ### Hooks, one-step setup, more languages, and rented servers
 
-- **[Hooks](https://github.com/simtabi/probaci/blob/v0.2.0/docs/hooks.md)**: `hooks:` starts commands, sends webhooks (JSON, Slack or Discord, signed if you want) or reports to GitHub,
+- **[Hooks](https://github.com/simtabi/probaci/blob/main/docs/hooks.md)**: `hooks:` starts commands, sends webhooks (JSON, Slack or Discord, signed if you want) or reports to GitHub,
   GitLab and sange before a run, after each job and after the run. A hook that a branch adds or changes sends nothing until it is merged.
   `probaci notify` shows or sends a test message.
 - **`probaci setup`** prepares a project in one step, and the install scripts build probaci from the source while there is no release.
   FreeBSD, and Linux on riscv64, ppc64le and s390x, are new.
 - **`probaci run --tia`** runs only the tests a change can break, for Go, Vitest and Jest. It is for while you work and never enough to push.
 - **16 more kinds of project** in `init`: C and C++ with CMake, Clojure, Crystal, Deno, Erlang, Gleam, Haskell, Julia, Kubernetes, OpenAPI, OpenTofu, Perl,
-  Protobuf, R, Scala and SQL. Each ran with its real tools ([list](https://github.com/simtabi/probaci/blob/v0.2.0/docs/detectors.md#what-is-recognised)).
+  Protobuf, R, Scala and SQL. Each ran with its real tools ([list](https://github.com/simtabi/probaci/blob/main/docs/detectors.md#what-is-recognised)).
 - **More tools**: Psalm, PHP_CodeSniffer, Deptrac, Rector, stylelint, knip, ty, pyrefly, Bandit, Brakeman, Sorbet and Dialyzer where a project uses
   them; OSV-Scanner and zizmor with `init --with osv,workflows`.
 - **20 services for tests**, 14 of them new, each with a check that it is ready. `ready:` does the same for an image of your own. MariaDB and
   OpenSearch projects are tested with those, no longer with MySQL and Elasticsearch.
-- **[A rented server for each job](https://github.com/simtabi/probaci/blob/v0.2.0/docs/servers.md#a-server-for-each-job)** of GitHub: `runners pool add --backend server`, at Hetzner Cloud.
-- **[Privacy and compliance](https://github.com/simtabi/probaci/blob/v0.2.0/docs/privacy.md)**: `probaci privacy` lists what is kept and what leaves this computer. `clean --baselines` removes every
+- **[A rented server for each job](https://github.com/simtabi/probaci/blob/main/docs/servers.md#a-server-for-each-job)** of GitHub: `runners pool add --backend server`, at Hetzner Cloud.
+- **[Privacy and compliance](https://github.com/simtabi/probaci/blob/main/docs/privacy.md)**: `probaci privacy` lists what is kept and what leaves this computer. `clean --baselines` removes every
   run. The page names the controls that help with HIPAA, FERPA and the GDPR.
 - **Fixed: Maven, Gradle, Poetry, Pipenv, uv, Ruby and Elixir projects could not install in a container**, as their images lacked the tool, a
   compiler or certificates, or the tool did not know of probaci's proxy.
@@ -89,9 +89,9 @@ other CI services there too.
 
 ### Where jobs can run, and what comes next
 
-- **[Servers that save CI minutes](https://github.com/simtabi/probaci/blob/v0.2.0/docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,
+- **[Servers that save CI minutes](https://github.com/simtabi/probaci/blob/main/docs/servers.md)** lists hosted prices, servers to rent and managed runners, with and without AI,
   when one pays off, and how the result reaches GitHub or GitLab.
-- **[What comes next](https://github.com/simtabi/probaci/blob/v0.2.0/docs/roadmap.md)** lists CI services, languages, tools, services and test selection that are planned or do not
+- **[What comes next](https://github.com/simtabi/probaci/blob/main/docs/roadmap.md)** lists CI services, languages, tools, services and test selection that are planned or do not
   fit. The guides have diagrams now.
 
 ### How long jobs wait for a runner
@@ -131,7 +131,7 @@ other CI services there too.
   organisation with `--org`, on a server you name with `--api-url`. Pools, `up`, `doctor`, the logs and the web pages work as
   they do for GitLab, and each job runs in a new clone of a VM.
 - The runner's registration is gone from the clone before the job begins, and an idle runner is removed only once it is sure
-  to have no job; for Forgejo, [as far as it can say](https://github.com/simtabi/probaci/blob/v0.2.0/docs/limitations.md).
+  to have no job; for Forgejo, [as far as it can say](https://github.com/simtabi/probaci/blob/main/docs/limitations.md).
 - `runners check` reads `.gitea/workflows` and `.forgejo/workflows` too.
 
 ### Your own runners do GitLab's jobs

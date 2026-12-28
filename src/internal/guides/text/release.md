@@ -13,9 +13,9 @@ The shared release workflow creates the alias on the same commit, and leaves an 
 
 ## Cut a release
 
-A tag cannot be taken back, so try the build with a pre-release first: tag `vX.Y.Z-rc.1`, install it, and then tag `vX.Y.Z` on the same commit. Look first that GitHub starts jobs at all: a tag that is pushed while the account is locked over a bill is used up, and builds nothing until step 3.
+A tag cannot be taken back, so try the build with a pre-release first: tag `vX.Y.Z-rc.1`, install it, and then tag `vX.Y.Z` on the same commit. Look first that GitHub starts jobs at all. A tag that is pushed while the account is locked over a bill builds nothing until step 3, and if a check then finds a fault, the fix needs the next number.
 
-1. Move `[Unreleased]` in `CHANGELOG.md` into a dated `## [X.Y.Z]` section.
+1. Move `[Unreleased]` in `CHANGELOG.md` into a `## [X.Y.Z] - <date>` section with the day of the release, and merge that.
 2. Tag and push, for final code only (a pushed tag publishes, and tags are final):
 
    ```bash
@@ -42,7 +42,7 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 
 ## Workflows for a public repository
 
-CodeQL, OSSF Scorecard and the keepalive of the weekly schedules are in `.github/workflows/`, and do nothing until the repository variable `PUBLIC_CHECKS` is `true`. GitHub gives the first two to public repositories only, and turns idle schedules off only there. After making the repository public:
+CodeQL, OSSF Scorecard and the keepalive of the weekly schedules are in `.github/workflows/`, and do nothing until the repository variable `PUBLIC_CHECKS` is `true`. GitHub gives the first two to public repositories only, and turns idle schedules off only there. The repository is public, and the variable is not set yet:
 
 ```sh
 gh variable set PUBLIC_CHECKS --repo simtabi/probaci --body true

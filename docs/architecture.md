@@ -24,6 +24,9 @@ flowchart LR
 | Container | a fresh `run --rm` for each job, with Docker, Podman or nerdctl |
 | Host | the snapshot of the run on this machine, or inside the probaci image |
 | VM | reset to a snapshot, start, copy in over SSH, run, copy out |
+| Hooks | commands and messages before a run, after each job and after the run ([Hooks](hooks.md)) |
+| Web UI, MCP server, `tui` | other ways to start a run and read it; they call the same code as `run` |
+| Your own runners | a part of its own, `internal/fleet`: it waits for jobs of a CI service and starts a VM, a container or a rented server for each ([Your own runners](runners.md)) |
 
 Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/cmd/probaci` is the entry point and every package lives in `src/internal/`.
 
@@ -47,6 +50,11 @@ Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/
 | infra | Terraform (fmt, validate, tflint), Helm, Pulumi, Ansible |
 | docker | Dockerfiles: hadolint, trivy, and a warning for any base image not pinned by digest |
 | shell | shellcheck, shfmt |
+| deno, scala, clojure, haskell, erlang, gleam, crystal, julia, r, perl | the format, check and test commands of each |
+| cmake, meson | C and C++: the build, tests, clang-format, clang-tidy |
+| zig, nim, ocaml, lua, powershell, solidity | formatter or linter, build and tests, with a toolchain from PyPI, LuaRocks or an image where there is no official one |
+| kubernetes, opentofu | kubeconform and other checks of manifests; format, validation and tests |
+| protobuf, sql, openapi | Buf, SQLFluff, Redocly |
 | repo | CI files of 12 platforms: actionlint for GitHub, Gitea and Forgejo, YAML syntax only for the others, a Jenkinsfile only detected; `versions`; yamllint and commitlint where the project configures them |
 | semgrep | the project's own Semgrep rules (`.semgrep.yml`, `.semgrep/`); none are shipped |
 
@@ -101,6 +109,8 @@ Concurrency: each git worktree has its own `.probaci/`, every run has a unique I
 | SARIF 2.1.0 | `runs/<id>/results.sarif` | editors, code scanning |
 | Coverage | per job, checked by the `coverage` builtin | Go profiles, lcov, Cobertura |
 | Human summary | stdout, `runs/<id>/summary.txt` | people |
+| Status, comment, webhook | GitHub, GitLab, a chat or sange, through [hooks](hooks.md) and `probaci status post` | reviewers and teams |
+| Web pages | [`probaci serve`](tools/web-ui.md) | people, while a run goes on and afterwards |
 
 Parsers turn tool output into failures: JUnit XML, TRX (.NET), SARIF, `go test -json`, the text of `cargo test`, and a generic `file:line[:col]: message` parser that covers go vet, eslint (unix), ruff (concise), phpstan (raw), shellcheck (gcc), tsc, rubocop (emacs), oxlint, xo, standard, rustc, clippy, rustfmt, MSBuild, `dotnet format`, Maven, Kotlin, `dart analyze` and most other compilers. Warnings are listed only when there is no error. A failing job with no recognisable lines still yields a failure with the tail of its log, so nothing fails silently. A job whose network access failed (DNS, TLS, refused connections) is reported as an environment error, because fixing code would not help.
 

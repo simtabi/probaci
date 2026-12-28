@@ -19,7 +19,7 @@ import (
 
 func cmdRunners(g *globals) *cobra.Command {
 	c := &cobra.Command{
-		Use: "runners", Short: "Your own runners for GitHub Actions: where they serve, their pools, and safe workflows",
+		Use: "runners", Short: "Your own runners for GitHub, GitLab and other CI services: where they serve, their pools, and safe workflows",
 		Example: "  probaci runners connect github acme/widgets\n  probaci runners pool add fast --on widgets --max 2\n  probaci runners up",
 		Long: `runners keeps the places your own CI runners serve and the pools of runners for them,
 starts them when jobs wait, and checks workflows for jobs a stranger could send to your
