@@ -13,6 +13,8 @@ The shared release workflow creates the alias on the same commit, and leaves an 
 
 ## Cut a release
 
+A tag cannot be taken back, so try the build with a pre-release first: tag `vX.Y.Z-rc.1`, install it, and then tag `vX.Y.Z` on the same commit. Look first that GitHub starts jobs at all: a tag that is pushed while the account is locked over a bill is used up, and builds nothing until step 3.
+
 1. Move `[Unreleased]` in `CHANGELOG.md` into a dated `## [X.Y.Z]` section.
 2. Tag and push, for final code only (a pushed tag publishes, and tags are final):
 
@@ -26,7 +28,7 @@ The shared release workflow creates the alias on the same commit, and leaves an 
    gh workflow run release.yml --repo simtabi/probaci -f tag=vX.Y.Z
    ```
 
-`.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: darwin, linux and windows binaries for amd64 and arm64, linux for 386, armv6 and armv7, windows for 386, and a macOS universal binary, bare and archived, a `.deb`, `.rpm` and `.apk` for each Linux target, an SBOM (SPDX JSON) for each archive, the source as `probaci_source.tar.gz`, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
+`.github/workflows/release.yml` calls simtabi/.github's shared `go-release.yml` under the `release` environment. It checks the tag, takes the `## [X.Y.Z]` CHANGELOG section as the notes (a final version without one is refused), pushes `src/vX.Y.Z`, and runs GoReleaser with `src/.goreleaser.yaml`: binaries for macOS, Linux, Windows and FreeBSD on amd64 and arm64, for Linux also on 386, armv6, armv7, riscv64, ppc64le and s390x, for Windows also on 386, and a macOS universal binary, bare and archived, a `.deb`, `.rpm` and `.apk` for each Linux target, an SBOM (SPDX JSON) for each archive, the source as `probaci_source.tar.gz`, and `checksums.txt`, then a build-provenance attestation (public repositories only). It publishes for real.
 
 ## Check a release
 

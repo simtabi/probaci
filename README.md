@@ -25,7 +25,7 @@ Then, in any project:
 probaci setup
 ```
 
-There is no release yet, so the script builds from the source for now, with your Go or one it fetches from go.dev and removes again. It works on macOS, Linux and FreeBSD; `install.ps1` is for Windows. Binaries come from the [GitHub release](https://github.com/simtabi/probaci/releases) once one is published, and from nowhere else. [Installation](docs/installation.md) has the other ways.
+The script takes the newest [release](https://github.com/simtabi/probaci/releases). Where there is none, it builds from the source, with your Go or one it fetches from go.dev and removes again. It works on macOS, Linux and FreeBSD; `install.ps1` is for Windows. Binaries come from the GitHub release and from nowhere else. [Installation](docs/installation.md) has the other ways.
 
 ## Quick start guide and usage
 
