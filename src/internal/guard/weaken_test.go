@@ -196,3 +196,21 @@ func TestLooserSandboxesAreReportedAndStricterOnesAreNot(t *testing.T) {
 		t.Errorf("a stricter sandbox weakens nothing: %+v", v)
 	}
 }
+
+// The hosts of a tool come and go with the jobs that name it, which are seen themselves.
+func TestAToolsOwnRegistryIsNoWeakening(t *testing.T) {
+	o := parsed(t, weakenBase)
+	with := func(hosts string) []string {
+		var said []string
+		for _, v := range guard.DiffConfig(o, parsed(t, strings.Replace(weakenBase, "[registry.npmjs.org]", "[registry.npmjs.org, "+hosts+"]", 1))) {
+			said = append(said, v.Message)
+		}
+		return said
+	}
+	if said := with("opam.ocaml.org, hackage.haskell.org"); len(said) != 0 {
+		t.Errorf("%v", said)
+	}
+	if said := strings.Join(with("opam.ocaml.org, evil.example.com"), "\n"); !strings.Contains(said, "evil.example.com") || strings.Contains(said, "opam") {
+		t.Errorf("%q", said)
+	}
+}

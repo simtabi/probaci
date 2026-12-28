@@ -1,6 +1,6 @@
 # Your own runners
 
-probaci can run your GitHub Actions, GitLab, Gitea, Forgejo and Woodpecker jobs on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
+probaci can run your jobs of GitHub Actions, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines and CircleCI on this computer: it starts a runner in a container or a virtual machine when a job waits, and removes it afterwards. It also finds workflows that would let a stranger run code here.
 
 ![probaci checks a project before you push, and runs the jobs of a CI service in a new VM or container](assets/overview.svg)
 
@@ -78,6 +78,86 @@ Everything works as for GitHub, with these differences:
 - **One runner does one workflow**, with all of its steps. `usage` and the logs name it by repository and pipeline number.
 - **An organisation is refused while one of its repositories that is turned on is not private.** A runner for one repository takes the jobs of that one only.
 - **`probaci runners check` does not read Woodpecker's files.** Look in the repository's settings in Woodpecker at which pull requests need an approval.
+
+### Connect Buildkite
+
+```bash
+probaci runners connect buildkite 'acme/Default cluster' --token-from keychain:acme-buildkite
+probaci runners pool add fast --on default-cluster --labels queue=linux
+```
+
+A place at Buildkite is a cluster: the short name of the organisation, a slash, and the cluster's name or ID. The token is an [API access token](https://buildkite.com/docs/apis/managing-api-tokens) with the scopes `read_agents`, `write_agents`, `read_clusters`, `write_clusters`, `read_builds` and `read_pipelines`, of someone who manages the cluster.
+
+- **A pool serves one queue**, which `queue=NAME` among its labels names. The queue has to be there already. Other labels are the agent's tags, as `KEY=VALUE`, and a step asks for them under `agents:`.
+- **Each agent gets a token of its own**, for that queue only and for one hour. probaci revokes it when it removes the agent. The API token never reaches the VM.
+- **A cluster is refused while a pipeline in it is public or builds pull requests from forks.**
+- **Jobs run in a VM** with Linux or macOS, as the VM's user.
+
+### Connect Azure Pipelines
+
+```bash
+probaci runners connect azure acme/office --token-from keychain:acme-azure
+probaci runners pool add fast --on office --labels docker,SIZE=big
+```
+
+A place at Azure DevOps is a self-hosted agent pool: the organisation, a slash, and the pool's name. Make the pool in the organisation's settings first. For a server of your own, name the collection in place of the organisation and add `--api-url https://tfs.example.com`. The token is a [personal access token](https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate) with the scopes *Agent Pools (read and manage)*, *Build (read)* and *Project and Team (read)*, of someone who administers the pool.
+
+- **Labels are capabilities**: `docker`, or `SIZE=big`, in letters, digits and underscores. A job asks for them under `demands:`. A pool also offers what the agent says of itself as `Agent.OS` and `Agent.OSArchitecture`. A job without demands goes to any runner.
+- **The token goes into the VM.** Azure has no token for one agent, so the agent registers with yours. The file with it is deleted before that, and it is not in the agent's surroundings when a job starts. Give it no other scope and a short life.
+- **An organisation is refused while a project in it is public or a pipeline builds pull requests from forks.**
+- **Jobs run in a VM** with Linux, macOS or Windows.
+- Which jobs wait is asked at an address that Microsoft does not document, as [KEDA](https://keda.sh/docs/latest/scalers/azure-pipelines/) does. It could change.
+
+### Connect CircleCI
+
+```bash
+probaci runners connect circleci acme/office --token-from keychain:acme-circleci --runner-token-from keychain:acme-office-class
+probaci runners pool add fast --on office
+```
+
+A place at CircleCI is a [resource class](https://circleci.com/docs/guides/execution-runner/runner-concepts/) for self-hosted runners: the namespace, a slash, and the class. Two tokens are needed. `--token-from` is a personal API token, to ask which jobs wait. `--runner-token-from` is the token of the resource class, which CircleCI shows once, when you make the class; its runners start with it.
+
+- **A pool has no labels.** A job names the class as its `resource_class`, with `machine: true`.
+- **The token of the class goes into the VM**, because CircleCI has none for one runner. It opens jobs of that class only.
+- **CircleCI itself keeps strangers out**: it gives such a runner no job of a public project that builds pull requests from forks. It does not say which projects use a class, so probaci cannot check that.
+- **An idle runner cannot be told to stop.** probaci removes one only while no job of the class waits or runs. One that gets a job in that moment is cut off, and the job has to be started again.
+- **Jobs run in a VM** with Linux or macOS. The runner fetches the program that does the job from CircleCI each time.
+
+Which token reaches the VM differs, and decides how careful you have to be:
+
+```mermaid
+flowchart LR
+  subgraph here["Your computer"]
+    t1["Buildkite API token"]
+    t2["Azure token"]
+    t3["CircleCI API token"]
+    t4["CircleCI token of the class"]
+  end
+  subgraph vm["The VM of one job"]
+    a1["a token for this queue,<br/>one hour, then revoked"]
+    a2["the same Azure token,<br/>file deleted before the job"]
+    a4["the same token of the class,<br/>file deleted before the job"]
+  end
+  t1 -- "makes" --> a1
+  t2 --> a2
+  t3 -- "stays here" --> t3
+  t4 --> a4
+```
+
+These three were built from the services' own documentation and tested with stand-ins for their servers, because no account was at hand. The agents of Buildkite and CircleCI were started for real in an Ubuntu VM, and talked to a stand-in; Azure's refuses an address without TLS, so of its script only the start was seen. [Limitations](limitations.md) says so too.
+
+### Other services
+
+| Service | Why it cannot be connected |
+|---|---|
+| Jenkins, GoCD, Bitbucket | their agents stay for many jobs. probaci promises a new machine for each job |
+| TeamCity | the same, unless a plugin of its server makes the agents |
+| Semaphore | its agent can do one job and leave, but its API does not say which jobs wait |
+| HCP Terraform | its agents run Terraform for its workspaces, not the jobs of a CI |
+| OneDev | its API is documented on a running server only, and was not looked at |
+| Crow CI | a sister of Woodpecker with an agent of its own. Not tried |
+
+On a computer of your own you can still start any of their agents yourself; probaci then has no part in it. [`probaci vendor`](tools/commands.md) checks the files of CircleCI, Drone, Jenkins and Travis with their own programs.
 
 ## Public repositories are refused
 
@@ -198,7 +278,7 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 
 ### How often GitHub is asked
 
-This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below. Gitea, Forgejo and Woodpecker are asked every 30 seconds: one or two requests list the waiting jobs of a whole organisation, and none of them limits that.
+This is about GitHub; [GitLab](#how-often-gitlab-is-asked) is below. The others are asked every 30 seconds: a few requests list the waiting jobs of a whole organisation. Buildkite allows 200 requests a minute, and a look takes one or two, plus one for each hundred pipelines.
 
 GitHub lets a token ask 5000 times an hour, more for some. probaci uses at most half of that for all connections together. A look takes two requests for each repository, and one for each run that has not ended (more for a run of over 100 jobs), so an organisation with 90 private repositories is looked at about every four and a half minutes. `probaci runners doctor` says how often that is for yours. A job waits that long at most before its runner starts; `--min 1` keeps one ready instead.
 
@@ -228,7 +308,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 | What | Ubuntu, CentOS Stream | Windows | macOS |
 |---|---|---|---|
 | for | arm64, x64 | arm64, x64 | arm64 |
-| runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker | the same without Forgejo, and without Woodpecker on arm64 | the same without Forgejo |
+| runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker, CircleCI | the same without Forgejo and CircleCI, and without Woodpecker on arm64 | the same without Forgejo |
 | for every job | Docker with buildx and compose, git, build tools, Python, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
 | checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint | the same without yamllint | the same without yamllint |
 | with `--languages` | Go, Node.js, PHP with Composer, pip | Go, Node.js | Go, Node.js |
@@ -237,7 +317,7 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 
 Each download is checked against the checksum its makers published, and each runner is started once to see that it works. A runner does nothing until a job needs it: none starts with the VM, and an image holds no registration. `--dry-run` lists every version and address.
 
-> probaci can hand jobs to the runners of GitHub, GitLab, Gitea, Forgejo and Woodpecker so far. Those of Buildkite and Azure Pipelines are in the image, ready for when [it can use them too](roadmap.md#ci-services). Bitbucket's runner is not in it, and probaci cannot connect to Bitbucket.
+> An image that was made before 2026-12-28 has no CircleCI runner; make a new one for a pool there. In Windows, probaci can run the jobs of GitHub, GitLab, Gitea and Azure Pipelines.
 
 | To | Command |
 |---|---|
@@ -284,7 +364,7 @@ Jobs are counted from the first one done with this version. The times are those 
 |---|---|
 | GitHub | when `up` read the waiting jobs while the job, or another of the same run, was running. A run that is over between two looks is missed |
 | GitLab | for every job whose runner GitLab can still name when it ends |
-| Gitea, Forgejo, Woodpecker | never; probaci does not ask them |
+| the others | never; probaci does not ask them |
 
 ## In the browser
 

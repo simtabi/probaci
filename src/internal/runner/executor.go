@@ -501,7 +501,7 @@ var cacheEnv = map[string]string{
 	"MAVEN_OPTS": "-Dmaven.repo.local=/cache/m2", "NUGET_PACKAGES": "/cache/nuget", "BUNDLE_PATH": "/cache/bundle", "PUB_CACHE": "/cache/pub",
 	"MIX_HOME": "/cache/mix", "HEX_HOME": "/cache/hex", "TF_PLUGIN_CACHE_DIR": "/cache/terraform",
 	"DENO_DIR": "/cache/deno", "GITLIBS": "/cache/gitlibs", "BUF_CACHE_DIR": "/cache/buf", "REBAR_CACHE_DIR": "/cache/rebar3", "CABAL_DIR": "/cache/cabal", "JULIA_DEPOT_PATH": "/cache/julia:",
-	"R_LIBS_USER": "/cache/r", "PERL_CPANM_HOME": "/cache/cpanm", "SHARDS_CACHE_PATH": "/cache/shards", "COURSIER_CACHE": "/cache/coursier",
+	"R_LIBS_USER": "/cache/r", "PERL_CPANM_HOME": "/cache/cpanm", "SHARDS_CACHE_PATH": "/cache/shards", "ZIG_GLOBAL_CACHE_DIR": "/cache/zig", "OPAMROOT": "/cache/opam", "NIMBLE_DIR": "/cache/nimble", "PROBACI_PEST": "/cache/pest", "COURSIER_CACHE": "/cache/coursier",
 	"SBT_OPTS":        "-Dsbt.boot.directory=/cache/sbt/boot -Dsbt.global.base=/cache/sbt/global -Dsbt.ivy.home=/cache/ivy",
 	"TRIVY_CACHE_DIR": "/cache/trivy", "GRYPE_DB_CACHE_DIR": "/cache/grype",
 }

@@ -1,0 +1,3 @@
+(test
+ (name shop_test)
+ (libraries shop alcotest))

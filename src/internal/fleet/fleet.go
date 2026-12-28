@@ -38,11 +38,12 @@ import (
 type Connection struct {
 	Name     string `yaml:"name" json:"name"`
 	Platform string `yaml:"platform" json:"platform"`
-	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`   // OWNER/NAME, or GitLab's GROUP/PROJECT
-	Org      string `yaml:"org,omitempty" json:"org,omitempty"`     // or GitLab's group
-	API      string `yaml:"api,omitempty" json:"api,omitempty"`     // of a server of one's own; only GitHub and GitLab have another
-	Agent    string `yaml:"agent,omitempty" json:"agent,omitempty"` // HOST:PORT where Woodpecker's agents ask for work
-	Token    string `yaml:"token" json:"token_from"`                // where the token is, never the token
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`                      // OWNER/NAME, or GitLab's GROUP/PROJECT
+	Org      string `yaml:"org,omitempty" json:"org,omitempty"`                        // or GitLab's group, or ORGANISATION/CLUSTER and the like
+	API      string `yaml:"api,omitempty" json:"api,omitempty"`                        // of a server of one's own; only GitHub and GitLab have another
+	Agent    string `yaml:"agent,omitempty" json:"agent,omitempty"`                    // HOST:PORT where Woodpecker's agents ask for work
+	Token    string `yaml:"token" json:"token_from"`                                   // where the token is, never the token
+	Runner   string `yaml:"runner_token,omitempty" json:"runner_token_from,omitempty"` // where the one is that CircleCI's runners start with
 }
 
 // Place is the repository or organisation, or the project or group.
@@ -94,10 +95,13 @@ type Setup struct {
 }
 
 var (
-	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
-	repoRe   = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	orgRe    = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
-	groupRe  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
+	nameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	repoRe  = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+	orgRe   = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+	groupRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`) // GitLab's, which can be in each other
+	// An organisation, and in it a cluster of Buildkite or a pool of Azure, which can have spaces.
+	partRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$`)
+	azureRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(=.*)?$`) // it goes through a variable of the environment
 	labelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}(=[A-Za-z0-9._/-]{1,64})?$`)
 	agentRe  = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}:[1-9][0-9]{0,4}$`)
 	memoryRe = regexp.MustCompile(`^[1-9][0-9]{0,3}g$`)
@@ -303,8 +307,10 @@ func (c Connection) check() error {
 		return c.checkForge()
 	case c.Platform == "woodpecker":
 		return c.checkWoodpecker()
+	case c.Platform == "buildkite" || c.Platform == "azure" || c.Platform == "circleci":
+		return c.checkService()
 	case c.Platform != "github":
-		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea, forgejo and woodpecker are", c.Name, c.Platform)
+		return fmt.Errorf("%s: platform %q is not one probaci can use yet; github, gitlab, gitea, forgejo, woodpecker, buildkite, azure and circleci are", c.Name, c.Platform)
 	case (c.Repo == "") == (c.Org == ""):
 		return fmt.Errorf("%s needs either a repository or an organisation", c.Name)
 	case c.Repo != "" && (!repoRe.MatchString(c.Repo) || strings.HasSuffix(c.Repo, "/.") || strings.HasSuffix(c.Repo, "/..")):
@@ -376,18 +382,43 @@ func (c Connection) checkWoodpecker() error {
 	return nil
 }
 
+// checkService is for those whose agents register themselves.
+func (c Connection) checkService() error {
+	place := map[string]string{"buildkite": "a cluster (ORGANISATION/CLUSTER)", "azure": "an agent pool (ORGANISATION/POOL)", "circleci": "a resource class (NAMESPACE/CLASS)"}[c.Platform]
+	switch {
+	case c.Repo != "" || !partRe.MatchString(c.Org):
+		return fmt.Errorf("%q is not %s", c.Repo+c.Org, place)
+	case !envRe.MatchString(c.Token) && !refRe.MatchString(c.Token):
+		return fmt.Errorf("%s: that does not say where the token is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	case c.Platform == "circleci" && !envRe.MatchString(c.Runner) && !refRe.MatchString(c.Runner):
+		return fmt.Errorf("%s: that does not say where the token of the resource class is; use env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD", c.Name)
+	}
+	if u, err := url.Parse(c.API); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" {
+		return fmt.Errorf("%s: the API address must be like https://HOST/PATH", c.Name)
+	}
+	return nil
+}
+
 // suits says why a pool cannot serve the place it is on.
 func (p Pool) suits(c Connection) error {
+	pairs := []string{"woodpecker", "buildkite", "azure"}
 	for _, l := range p.Labels {
 		key, _, pair := strings.Cut(l, "=")
 		switch {
-		case pair && c.Platform != "woodpecker":
-			return fmt.Errorf("%s: %q cannot be a label of %s; only those of Woodpecker have an equals sign", p.Name, l, c.Site())
+		case c.Platform == "circleci":
+			return fmt.Errorf("%s: a pool on CircleCI has no labels; a job names the resource class", p.Name)
+		case c.Platform == "azure" && !azureRe.MatchString(l):
+			return fmt.Errorf("%s: %q cannot be a capability here: letters, digits and underscores, or NAME=VALUE", p.Name, l)
+		case pair && !slices.Contains(pairs, c.Platform):
+			return fmt.Errorf("%s: %q cannot be a label of %s; only those of Woodpecker, Buildkite and Azure Pipelines have an equals sign", p.Name, l, c.Site())
 		case !pair && c.Platform == "woodpecker":
 			return fmt.Errorf("%s: %q is not a label of Woodpecker's, which are like KEY=VALUE", p.Name, l)
 		case pair && slices.Contains(ownLabels, key):
 			return fmt.Errorf("%s: the runner itself says its %s, so that cannot be a label", p.Name, key)
 		}
+	}
+	if c.Platform == "buildkite" && queueOf(p.Labels) == "" {
+		return fmt.Errorf("%s: a pool on Buildkite needs the queue it serves; use --labels queue=NAME", p.Name)
 	}
 	if c.Platform != "github" {
 		if p.Backend != "vm" {
@@ -582,16 +613,18 @@ func (s *Setup) Obstacle(p Pool) string {
 }
 
 // Secret reads the connection's token from where it is kept.
-func (c Connection) Secret() (string, error) {
+func (c Connection) Secret() (string, error) { return c.secretAt(c.Token) }
+
+func (c Connection) secretAt(from string) (string, error) {
 	var token string
 	var err error
-	if c.Token == "gh" {
+	if from == "gh" {
 		token, err = status.Token(c.API)
 	} else {
-		def := config.Secret{From: "1password", Ref: c.Token}
-		if name, ok := strings.CutPrefix(c.Token, "env:"); ok {
+		def := config.Secret{From: "1password", Ref: from}
+		if name, ok := strings.CutPrefix(from, "env:"); ok {
 			def = config.Secret{From: "env", Ref: name}
-		} else if name, ok := strings.CutPrefix(c.Token, "keychain:"); ok {
+		} else if name, ok := strings.CutPrefix(from, "keychain:"); ok {
 			def = config.Secret{From: "keychain", Ref: name}
 		}
 		var got map[string]string

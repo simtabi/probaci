@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Three more CI services, seven more languages, and Pest's test selection
+
+- **Your own runners serve [Buildkite](docs/runners.md#connect-buildkite), [Azure Pipelines](docs/runners.md#connect-azure-pipelines) and
+  [CircleCI](docs/runners.md#connect-circleci)**: `runners connect buildkite|azure|circleci`, in the terminal and in the browser, one job for each
+  VM. Images hold CircleCI's runner too. They were tested with stand-ins for the servers; no job of a real account has run yet.
+- **Seven more kinds of project** in `init`: Lua, Meson, Nim, OCaml, PowerShell, Solidity and Zig. Each ran with its real tools and with a planted mistake.
+- **`probaci run --tia` works with Pest 5.** probaci brings an image with PCOV and keeps Pest's map between runs.
+- **Changed: a project reaches only the registries its own tools need.** Hosts such as CPAN or Hackage are open only where a job uses their
+  tool ([list](docs/configuration.md#registries)).
+- Failures are read from the output of Zig, Nim, dune, Alcotest, Foundry and `forge fmt`.
+- **Tried for real:** webhooks with Mattermost, results in sange, MongoDB, and `install.ps1` building from the source on Windows 11.
+- The docs say why Jenkins, TeamCity, GoCD, Bitbucket, Semaphore, HCP Terraform, OneDev and Crow CI [cannot be connected](docs/runners.md#other-services).
+
 ### Hooks, one-step setup, more languages, and rented servers
 
 - **[Hooks](docs/hooks.md)**: `hooks:` starts commands, sends webhooks (JSON, Slack or Discord, signed if you want) or reports to GitHub,
@@ -27,7 +40,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   compiler or certificates, or the tool did not know of probaci's proxy.
 - **Fixed: PHP projects needed an image of their own**, because the default one has no Composer.
 - **Fixed: images with a program of their own as entry point** (Terraform, Buf) could not run a job.
-- **Changed: installs may reach more registries by default**, those of the new languages. `runner.registry_allowlist` narrows the list.
 - Failures are read from the output of RSpec, ExUnit, RuboCop, Sorbet, Gleam, Erlang, Clojure, Julia, Perl, R, SQLFluff, Terraform, OpenTofu and Redocly.
 - **Fixed: a service that stops** is reported at once with its last words, not after two minutes.
 - When a registry's download limit stops a job, probaci says so and names the ways out.

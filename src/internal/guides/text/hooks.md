@@ -102,7 +102,7 @@ def genuine(key: bytes, timestamp: str, body: bytes, signature: str) -> bool:
     return hmac.compare_digest(want, signature)
 ```
 
-probaci waits 10 seconds for an answer, tries once more when the server failed or could not be reached, and follows no redirect.
+probaci waits 10 seconds for an answer, tries once more when the server failed or could not be reached, and follows no redirect. `format: slack` works with Mattermost too: both a passed and a failed run arrived in a real server on 2026-12-28.
 
 ## GitHub and GitLab
 
@@ -120,7 +120,9 @@ It works in both directions:
 | sange starts probaci | `sange hooks add probaci` makes probaci's pre-push tier one of the checks sange runs before a push, and `sange ready` asks for it |
 | probaci tells sange | `report: sange` hands the result to `sange deploy ci record`. sange's promotions read it like the run of any CI service |
 
-Where sange guards a repository, `probaci setup` and `probaci hooks install` write no git hooks of their own, because each check would run twice. `report: sange` needs `sange` on the `PATH` and otherwise only prints a warning. It was tried with a stand-in for sange, not with a real one.
+Where sange guards a repository, `probaci setup` and `probaci hooks install` write no git hooks of their own, because each check would run twice. `report: sange` needs `sange` on the `PATH` and otherwise only prints a warning. It was tried with the real sange on 2026-12-28: `sange deploy ci runs` listed a run that passed and one that failed. sange also asks a person to approve a program it is to start, with `sange trust approve` and a phrase typed at a terminal, so the first direction needs you once. That approval was not tried.
+
+sange takes the result of a whole tier only. A run with `--skip` or `--tia` is refused, because sange would read it as proof.
 
 ## What keeps it safe
 

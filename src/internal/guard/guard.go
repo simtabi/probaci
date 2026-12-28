@@ -882,7 +882,9 @@ func diffRunner(add addFunc, o, n *config.Config) {
 		add("runner isolation changed to %s", n.Runner.Isolation)
 	}
 	for _, h := range missing(n.Runner.Registry, o.Runner.Registry) {
-		add("registry allowlist widened with %s", h)
+		if !config.ToolRegistry(h) { // a new job of that tool brings it, and is seen itself
+			add("registry allowlist widened with %s", h)
+		}
 	}
 	for _, t := range []string{"pre-commit", "pre-push", "full"} {
 		if was, now := o.TierBudget(t), n.TierBudget(t); now > was {

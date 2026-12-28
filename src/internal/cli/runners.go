@@ -40,7 +40,7 @@ func connectionName(place string) string {
 
 func runnersConnect(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "connect", Short: "Add a place that hands out jobs", Example: "  probaci runners connect github acme/widgets\n  probaci runners connect gitlab acme/widgets --token-from keychain:acme-runners"}
-	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"), connectWoodpecker(g))
+	c.AddCommand(connectGitHub(g), connectGitLab(g), connectForge(g, "gitea", "Gitea"), connectForge(g, "forgejo", "Forgejo"), connectWoodpecker(g), connectBuildkite(g), connectAzure(g), connectCircleCI(g))
 	return c
 }
 
@@ -146,6 +146,70 @@ never the token.`,
 	return c
 }
 
+func connectBuildkite(g *globals) *cobra.Command {
+	return connectService(g, "buildkite", "https://api.buildkite.com/v2", &cobra.Command{
+		Use: "buildkite <ORGANISATION/CLUSTER>", Short: "Add a cluster of Buildkite",
+		Long: `buildkite adds a cluster, by its name or its ID, after asking Buildkite whether the token
+may manage its agents. One with a pipeline that is public or builds pull requests from
+forks is refused, because people you did not invite could run code on this computer.
+
+The token is an API access token with the scopes read_agents, write_agents, read_clusters,
+write_clusters, read_builds and read_pipelines, of someone who manages the cluster. Each
+agent gets a token of its own, for one queue and one hour. Only where the API token is
+gets kept, never the token.`,
+		Example: "  probaci runners connect buildkite 'acme/Default cluster' --token-from keychain:acme-buildkite\n  probaci runners pool add fast --on default-cluster --labels queue=linux",
+	})
+}
+
+func connectAzure(g *globals) *cobra.Command {
+	return connectService(g, "azure", "https://dev.azure.com", &cobra.Command{
+		Use: "azure <ORGANISATION/POOL>", Short: "Add an agent pool of Azure Pipelines",
+		Long: `azure adds a self-hosted agent pool after asking Azure DevOps whether the token may manage
+its agents. An organisation with a public project, or with a pipeline that builds pull
+requests from forks, is refused, because people you did not invite could run code on
+this computer.
+
+The token is a personal access token with the scopes Agent Pools (read and manage),
+Build (read) and Project and Team (read), of someone who administers the pool. Azure has
+no token for one agent, so each VM gets this one to register with; it is gone from there
+before the agent asks for a job. Only where it is gets kept, never the token.`,
+		Example: "  probaci runners connect azure acme/office --token-from keychain:acme-azure\n  probaci runners connect azure tfs/office --api-url https://tfs.example.com --token-from env:AZURE_TOKEN",
+	})
+}
+
+func connectCircleCI(g *globals) *cobra.Command {
+	return connectService(g, "circleci", "https://runner.circleci.com/api/v3", &cobra.Command{
+		Use: "circleci <NAMESPACE/CLASS>", Short: "Add a resource class of CircleCI",
+		Long: `circleci adds a resource class for self-hosted runners after asking CircleCI for its
+runners. Two tokens are needed: a personal API token, to see what waits, and the token of
+the resource class, which its runners start with and CircleCI shows once, when you make
+the class. Only where they are gets kept, never the tokens.
+
+CircleCI gives self-hosted runners no job of a public project that builds pull requests
+from forks. It says nothing about a class's projects, so probaci cannot check that itself.`,
+		Example: "  probaci runners connect circleci acme/office --token-from keychain:acme-circleci --runner-token-from keychain:acme-office-class",
+	})
+}
+
+// connectService finishes the command of a service that has organisations, and in them what
+// its agents belong to.
+func connectService(g *globals, platform, api string, c *cobra.Command) *cobra.Command {
+	conn := fleet.Connection{Platform: platform}
+	var dry bool
+	c.Args = cobra.ExactArgs(1)
+	c.RunE = func(cc *cobra.Command, args []string) error { return connect(cc, g, conn, args[0], true, dry) }
+	c.Flags().StringVar(&conn.Token, "token-from", "", "where the token is: env:NAME, keychain:NAME or op://VAULT/ITEM/FIELD")
+	c.Flags().StringVar(&conn.Name, "name", "", "what to call it (default: the last part of its name)")
+	c.Flags().StringVar(&conn.API, "api-url", api, "API address, for a server of your own")
+	c.Flags().BoolVar(&dry, "dry-run", false, "ask the service, but keep nothing")
+	_ = c.MarkFlagRequired("token-from")
+	if platform == "circleci" {
+		c.Flags().StringVar(&conn.Runner, "runner-token-from", "", "where the token of the resource class is, in the same way")
+		_ = c.MarkFlagRequired("runner-token-from")
+	}
+	return c
+}
+
 // connect adds a place once its platform has said that the token will do.
 func connect(cc *cobra.Command, g *globals, conn fleet.Connection, place string, whole, dry bool) error {
 	if whole {
@@ -223,7 +287,7 @@ func runnersConnections(g *globals) *cobra.Command {
 			bad := 0
 			err = printer(g).Emit(map[string]any{"connections": rows}, func(w io.Writer) {
 				if len(rows) == 0 {
-					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect gitlab, gitea, forgejo or woodpecker, adds one")
+					fmt.Fprintln(w, "none yet; probaci runners connect github OWNER/NAME, or connect followed by another service, adds one")
 				}
 				columns(w, func(w io.Writer) {
 					for _, r := range rows {

@@ -4,11 +4,13 @@ package fleet
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,7 +57,8 @@ func (h *hoster) serve(t *testing.T) {
 	reply("GET /servers", func(r *http.Request) (int, any) {
 		key, value, _ := strings.Cut(r.URL.Query().Get("label_selector"), "=")
 		list := []any{}
-		for _, s := range h.servers {
+		for _, id := range slices.Sorted(maps.Keys(h.servers)) { // always in one order, or a page repeats a server
+			s := h.servers[id]
 			if labels, _ := s["labels"].(map[string]any); labels[key] == value {
 				list = append(list, s)
 			}

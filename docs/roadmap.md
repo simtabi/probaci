@@ -16,13 +16,13 @@ flowchart LR
 | Part | What you get | State |
 |---|---|---|
 | 1 | results for each test in Bun, Node.js, Playwright, Rust and .NET; file and line for errors of Rust, .NET, Maven, Kotlin and Dart; known vulnerabilities in Swift, Dart and Elixir; commit statuses at GitLab | built |
-| 2 | `--tia`: only the tests a change can break | built for Go, Vitest and Jest; not for Pest |
-| 3 | Buildkite, Azure Pipelines and CircleCI; a quicker way to hear of GitHub's jobs | needs an account at each |
+| 2 | `--tia`: only the tests a change can break | built for Go, Vitest, Jest and Pest 5 |
+| 3 | Buildkite, Azure Pipelines and CircleCI | built, and tested with stand-ins; a real job needs an account at each |
 | 4 | a VM or a rented server for each job on Linux | a rented server is built, for GitHub; VMs are not |
 | 5 | more services for tests, each with a check that it is ready | 14 more are built, 20 in all |
-| 6 | more languages | 16 more are built |
+| 6 | more languages | 23 more are built |
 | 7 | more linters and scanners in languages probaci already knew | built, but for mutation tests |
-| 8 | Jenkins, TeamCity, GoCD, Semaphore, Bitbucket, OneDev, Crow CI, HCP Terraform | next |
+| 8 | Jenkins, TeamCity, GoCD, Semaphore, Bitbucket, OneDev, Crow CI, HCP Terraform | looked at, and [not built](#do-not-fit-one-job-per-machine) |
 
 ## Only the tests a change can break
 
@@ -36,11 +36,10 @@ flowchart LR
 - The report says for each job what was chosen, or why everything ran.
 - When a full run fails in a test that the last selection left out, probaci says that the selection missed it.
 
-Built are Go, Vitest and Jest. The others could use:
+Built are Go, Vitest, Jest and Pest 5. The others could use:
 
 | Language | What it would use | Chooses |
 |---|---|---|
-| PHP | Pest 5 `--tia`, with PCOV or Xdebug | tests |
 | JavaScript, TypeScript | `vitest related`, `jest --findRelatedTests`, `playwright test --only-changed`, `bun test --changed` | test files |
 | Python | `pytest --testmon` | tests |
 | Go | the cache of `go test` | packages |
@@ -58,27 +57,22 @@ Built are Go, Vitest and Jest. The others could use:
 
 ### Work today
 
-GitHub Actions, GitLab, Gitea, Forgejo and Woodpecker: see [your own runners](runners.md).
+GitHub Actions, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines and CircleCI: see [your own runners](runners.md). The last three wait for their first job from a real account.
 
-### Fit as they are
+### Do not fit one job per machine
 
-| Service | One job per runner | How to see waiting jobs | To try it |
+probaci starts a clean machine for each job and deletes it afterwards. That is what keeps one job's files and secrets from the next. A service fits when its agent can do one job and leave, and when something outside can ask which jobs wait.
+
+| Service | Does one job and leaves | Says which jobs wait | What would change the answer |
 |---|---|---|---|
-| Buildkite | `--acquire-job`, with a token for that job only | its Stacks API | an account |
-| Azure Pipelines | `run.sh --once` | an address that Microsoft does not document | an account; one job at a time is free |
-| CircleCI | `single-task` mode | a count for each resource class | an account; free plan |
-
-### Fit with more work
-
-| Service | What is in the way | Its server can run in a VM |
-|---|---|---|
-| Semaphore | no way found to see which jobs wait | yes |
-| Jenkins | no mode for one job; needs a plugin on the server | yes |
-| TeamCity | no mode for one job | yes, free for 3 agents |
-| GoCD | no mode for one job | yes |
-| Bitbucket | no mode for one job, and none found to see which jobs wait | no |
-| OneDev, Crow CI | their source has to be read first | yes |
-| HCP Terraform | runs Terraform only; its agent has a mode for one run | no |
+| Jenkins | no | yes | a plugin on the server, which probaci would have to write and maintain |
+| GoCD | no | yes | an elastic agent plugin on the server |
+| TeamCity | no | yes | a cloud plugin on the server |
+| Bitbucket | no | no | Atlassian adding both |
+| Semaphore | yes | no | an address that lists waiting jobs |
+| HCP Terraform | yes | not known | nothing: it runs Terraform, not a project's checks |
+| OneDev | not known | not known | a look at a running server; its API is described only there |
+| Crow CI | as Woodpecker | as Woodpecker | a try with its agent, as it grew out of Woodpecker |
 
 ### Do not fit
 
@@ -98,9 +92,9 @@ Bitrise, Octopus, Kraken CI and Scalr have agents too; none has a known mode for
 
 | When | Which |
 |---|---|
-| Work today | [36 kinds of project](detectors.md#what-is-recognised), from JavaScript, PHP, Python and Go to C++, Kubernetes, Scala and SQL |
-| By demand | Meson, PowerShell (its image is not made for arm64), GraphQL, Groovy, OCaml, Zig, Solidity, Lua, CloudFormation, Bicep, Nix, Bazel |
-| A job of your own is enough | Nim, D, Fortran, Ada, COBOL, Haxe, V, Mojo, Lean, Move, Prolog |
+| Work today | [43 kinds of project](detectors.md#what-is-recognised), from JavaScript, PHP, Python and Go to C++, Kubernetes, Scala and SQL |
+| By demand | GraphQL, Groovy, CloudFormation, Bicep, Nix, Bazel |
+| A job of your own is enough | D, Fortran, Ada, COBOL, Haxe, V, Mojo, Lean, Move, Prolog |
 
 Any language works today with a job you write yourself: a command, an image, and `junit:` if the tool writes such a file. [Configuration](configuration.md) shows the fields. A language counts as supported only after a real project ran with its real tools.
 
@@ -108,7 +102,7 @@ Any language works today with a job you write yourself: a command, an image, and
 
 | Language | Next |
 |---|---|
-| PHP | Pest's TIA, Infection |
+| PHP | Infection |
 | Python | tox, nox |
 | Rust | cargo-nextest, cargo-deny |
 | Java, Kotlin | detekt, ktlint, Checkstyle, SpotBugs, Spotless |

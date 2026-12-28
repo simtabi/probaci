@@ -76,6 +76,7 @@ func Parse(parser string, in ParseInput, failed bool) Parsed {
 }
 
 var genericRe = regexp.MustCompile(`^(?:\s*)([A-Za-z0-9_./\\@+-]+\.[A-Za-z0-9]+):(\d+)(?::(\d+))?:?\s*(?:(error|warning|note)[:\s]+)?(.+)$`)
+var zigFrame = regexp.MustCompile(`^0x[0-9a-f]+ in `)
 var bracketRule = regexp.MustCompile(`\s\(([A-Za-z0-9_./-]+)\)$|\s\[([A-Za-z0-9_./-]+)\]$|\s\[(?:Error|Warning)/([\w@./-]+\([\w@./-]+\))\]$`)
 
 // parseGeneric reads "file:line[:col]: message" lines, which go vet, gofmt (via
@@ -155,7 +156,7 @@ func parseGeneric(in ParseInput) []Failure {
 		}
 		n, _ := strconv.Atoi(m[2])
 		msg := strings.TrimPrefix(strings.TrimSpace(m[5]), "- ")
-		if msg == ":" || msg == "(test)" { // a line of Sorbet's explanation, or of ExUnit's stack
+		if msg == ":" || msg == "(test)" || zigFrame.MatchString(msg) { // a line of Sorbet's explanation, or of the stack of ExUnit or Zig
 			continue
 		}
 		f := Failure{Job: in.Job, Check: in.Kind, File: in.rel(m[1]), Line: n, Message: msg}
@@ -336,6 +337,9 @@ func parseJUnitFile(in ParseInput, name string) (Parsed, bool) {
 	}
 	var walk func(s junitSuite)
 	walk = func(s junitSuite) {
+		if file, _, ok := strings.Cut(s.Name, ".sol:"); ok && s.File == "" {
+			s.File = file + ".sol" // forge names it there
+		}
 		for _, c := range s.Cases {
 			test := c.Name
 			if c.Classname != "" {

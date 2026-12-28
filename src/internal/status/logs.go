@@ -219,6 +219,11 @@ func (c Client) Call(ctx context.Context, method, path string, body io.Reader, l
 	return call(c.HTTP, req, limit)
 }
 
+// Send sends a request to a service whose way to sign in is its own.
+func Send(hc *http.Client, req *http.Request, limit int) ([]byte, int, error) {
+	return call(hc, req, limit)
+}
+
 // call sends req. Of an answer longer than limit it keeps the end, which is where a
 // log says what failed. Following a redirect to a log storage elsewhere, Go's client
 // leaves the token behind.

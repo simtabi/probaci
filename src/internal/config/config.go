@@ -678,7 +678,7 @@ func (c *Config) ApplyDefaults() {
 		c.Runner.Parallel = 2
 	}
 	if c.Runner.Registry == nil { // an empty list means that installs reach nothing
-		c.Runner.Registry = DefaultRegistries
+		c.Runner.Registry = c.ownRegistries()
 	}
 	if c.Tiers == nil {
 		c.Tiers = map[string]Tier{}
@@ -742,14 +742,59 @@ var DefaultPaidHosts = []string{
 	"*.openai.azure.com", "bedrock-runtime.*.amazonaws.com", "api.elevenlabs.io", "api.stripe.com", "api.twilio.com", "api.sendgrid.com",
 }
 
-// DefaultRegistries is the egress allowlist for dependency installs.
+// DefaultRegistries is the egress allowlist for dependency installs. Every project gets
+// these, and toolRegistries adds what its own jobs need.
 var DefaultRegistries = []string{
-	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com",
-	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io", "static.rust-lang.org",
-	"repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "api.nuget.org", "rubygems.org", "index.rubygems.org", "pub.dev", "hex.pm", "repo.hex.pm", "builds.hex.pm",
+	"registry.npmjs.org", "registry.yarnpkg.com", "repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+	"pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org", "vuln.go.dev", "storage.googleapis.com", "crates.io", "index.crates.io", "static.crates.io",
+	"repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "api.nuget.org", "rubygems.org", "index.rubygems.org", "pub.dev", "hex.pm", "repo.hex.pm",
 	"registry.terraform.io", "releases.hashicorp.com", "deb.debian.org", "security.debian.org", "dl-cdn.alpinelinux.org", "osv.dev", "api.osv.dev", "mirror.gcr.io",
-	"jsr.io", "npm.jsr.io", "deno.land", "registry.opentofu.org", "release-assets.githubusercontent.com", "raw.githubusercontent.com", "buf.build", "repo.clojars.org", "repo.scala-sbt.org",
-	"hackage.haskell.org", "pkg.julialang.org", "storage.julialang.net", "us-east.pkg.julialang.org", "us-west.pkg.julialang.org", "eu-central.pkg.julialang.org", "p3m.dev", "rspm-sync.rstudio.com", "cloud.r-project.org", "cpanmetadb.plackperl.org", "cpan.metacpan.org", "www.cpan.org",
+}
+
+// toolRegistries are the hosts that only some projects need, by the program that asks them.
+// A job that names the program opens them, so no other project's jobs can reach them.
+var toolRegistries = map[string][]string{
+	"buf":         {"buf.build"},
+	"cabal":       {"hackage.haskell.org"},
+	"cargo":       {"static.rust-lang.org"},
+	"clojure":     {"repo.clojars.org"},
+	"cpanm":       {"cpanmetadb.plackperl.org", "cpan.metacpan.org", "www.cpan.org"},
+	"deno":        {"deno.land", "jsr.io", "npm.jsr.io"},
+	"julia":       {"pkg.julialang.org", "storage.julialang.net", "us-east.pkg.julialang.org", "us-west.pkg.julialang.org", "eu-central.pkg.julialang.org"},
+	"kubeconform": {"raw.githubusercontent.com"},
+	"mix":         {"builds.hex.pm"},
+	"forge":       {"binaries.soliditylang.org", "raw.githubusercontent.com", "api.soldeer.xyz", "soldeer-revisions.s3.amazonaws.com"},
+	"hererocks":   {"www.lua.org", "luarocks.github.io"},
+	"luarocks":    {"luarocks.org"},
+	"meson":       {"wrapdb.mesonbuild.com"},
+	"nimble":      {"nim-lang.org", "raw.githubusercontent.com"},
+	"opam":        {"opam.ocaml.org"},
+	"pwsh":        {"www.powershellgallery.com", "cdn.powershellgallery.com"},
+	"Rscript":     {"p3m.dev", "rspm-sync.rstudio.com", "cloud.r-project.org"},
+	"sbt":         {"repo.scala-sbt.org"},
+	"tofu":        {"registry.opentofu.org"},
+}
+
+// ownRegistries is the allowlist of a project that names none.
+func (c *Config) ownRegistries() []string {
+	hosts := slices.Clone(DefaultRegistries)
+	for _, tool := range slices.Sorted(maps.Keys(toolRegistries)) {
+		word := regexp.MustCompile(`(?:^|[\s;&|(/])` + tool + `(?:$|[\s;&|)])`)
+		if slices.ContainsFunc(c.Jobs, func(j Job) bool { return word.MatchString(j.Install + "\n" + j.Run) }) {
+			hosts = append(hosts, toolRegistries[tool]...)
+		}
+	}
+	return hosts
+}
+
+// ToolRegistry reports whether a host is on the list only because a job uses its tool.
+func ToolRegistry(host string) bool {
+	for _, hosts := range toolRegistries {
+		if slices.Contains(hosts, host) {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeUnique(a, b []string) []string {

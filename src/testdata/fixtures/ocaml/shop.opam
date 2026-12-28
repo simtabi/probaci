@@ -1,0 +1,9 @@
+opam-version: "2.0"
+synopsis: "Adds"
+maintainer: ["shop"]
+authors: ["shop"]
+license: "MIT"
+depends: [
+  "dune" {>= "3.17"}
+  "alcotest" {with-test}
+]

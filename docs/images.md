@@ -23,7 +23,7 @@ Every default image (`src/internal/config/images.go`) is pinned by the digest of
 | elixir | `elixir:1.18` |
 | terraform | `hashicorp/terraform:1.13` |
 | alpine | `alpine:3.22` |
-| others | one each for Deno, C and C++, Protobuf, Kubernetes, OpenTofu, Gleam, Erlang, Clojure, Haskell, Julia, R, Perl, Crystal, Scala, SQL, OSV-Scanner and zizmor: see the file |
+| others | one each for Deno, C and C++, Protobuf, Kubernetes, OpenTofu, Gleam, Erlang, Clojure, Haskell, Julia, R, Perl, Crystal, Scala, SQL, OCaml, Nim, Foundry, Pest, Python with compilers, OSV-Scanner and zizmor: see the file |
 
 The Rust image has neither `rustfmt` nor `clippy`. The install step of a job that uses them fetches them from `static.rust-lang.org` into the project's cache, once for each version; a `rust-toolchain.toml` decides the version.
 

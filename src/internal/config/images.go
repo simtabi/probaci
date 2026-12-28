@@ -40,6 +40,13 @@ var DefaultImages = map[string]string{
 	"r":           "rocker/r-ver:4.5@sha256:f5a72ffeea7ed592b2a5990f87101beef8ef3cae0e4ff7327088e80368f0aef9",
 	"perl":        "perl:5.42@sha256:6813c28f98c148359403dfde8c5afbb91ffeb39b761832352377fb477bdfc270",
 	"crystal":     "crystallang/crystal:1.19-alpine@sha256:05fccdb3d37f2c9f1dde9d675c832a3df2e9127ff154eaba6762956f303e454d",
+	// Resolved 2026-12-28 too. python-full has a compiler, for Meson and the C in Lua's rocks;
+	// pest has Composer, Git and PCOV, which Pest's --tia needs.
+	"python-full": "python:3.15-trixie@sha256:75ff2c421ef26d5a83ea3bfa5296d8fb66942745325809744f930547dc74067d",
+	"pest":        "jakzal/phpqa:php8.5@sha256:333732c60273ff85ff0ac8cceca4eed263d6fd4f4d89735a6c1cfcd7232934eb",
+	"ocaml":       "ocaml/opam:debian-13-ocaml-5.3@sha256:cafa9d27c295a906f8352bda7f585dbc78b2f762914fdaa3f8584030c6a8004d",
+	"nim":         "nimlang/nim:2.4.4@sha256:b1a122dab489df93c0d16aaf3875933f756f8241e3e4932296d7727b26b0a127",
+	"foundry":     "ghcr.io/foundry-rs/foundry:v1.5.1@sha256:043752653d5be351c71709091b3db97c4421c907eb40ea294195e7f532aadf46",
 	"scala":       "sbtscala/scala-sbt:eclipse-temurin-21.0.8_9_1.11.7_3.7.3@sha256:fcdd8b9bfed60398f0d190c17f8032f55a56e4041bb23c2c18bde1512b8e3c72",
 	"osv-scanner": "ghcr.io/google/osv-scanner:v2.3.0@sha256:6421cdd773a54fad5fd991895b4f3840beba55a2f30a8182185919e13979a2c8",
 	"zizmor":      "ghcr.io/zizmorcore/zizmor:1.18.0@sha256:c5bbdb28b75702f181695d7a878e562ccb5c0a01847db87edda7476908d73dd6",

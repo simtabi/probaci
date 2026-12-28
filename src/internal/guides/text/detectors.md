@@ -15,12 +15,27 @@ A detector recognises one ecosystem in one directory and suggests checks for it.
 | Elixir | `mix format`, compiler warnings, Dialyzer, tests |
 | C and C++ | CMake build, CTest, clang-format, clang-tidy |
 | Deno, Gleam, Erlang, Clojure, Crystal, Haskell, Julia, Perl, R, Scala | the format, check and test commands of each |
+| Zig | `zig fmt`, tests or the build, with the version `build.zig.zon` asks for |
+| OCaml | ocamlformat, `dune build` and tests |
+| Lua | luacheck; tests of busted |
+| Nim | tests or the build of Nimble |
+| Meson | tests or the build, for C and C++ |
+| PowerShell | PSScriptAnalyzer; tests of Pester |
+| Solidity | `forge fmt`; tests of Foundry |
 | Terraform, OpenTofu, Helm, Kubernetes, Dockerfiles | format, validation, tests, and scans for mistakes |
 | Protobuf, SQL, OpenAPI, shell | Buf, SQLFluff, Redocly, ShellCheck and shfmt |
 
 A check is added only where the project uses the tool. Security scans of secrets, dependencies and licences come on top, and more are [off until you ask](configuration.md#checks-that-are-off-until-you-ask). Every row ran with real tools on a small project, once as it should be and once with a mistake in it, the last ones on 2026-12-28. Flutter, Helm, Brakeman, Dialyzer and Playwright follow the documentation of the tools. A real project can still need a change to its jobs.
 
-Not recognised: Meson, PowerShell, Solidity, OCaml, Lua, Nim, Zig, Nix and Bazel. A job you write yourself works for any language: a command, an image, and `junit:` where the tool writes such a file.
+What some of them do that you would not expect:
+
+- **OCaml** builds its own compiler the first time, which took about six minutes, and keeps it in the cache.
+- **Zig, Lua and Meson** come from PyPI and LuaRocks into a folder of the project's copy (`.zig-venv`, `.lua`, `.meson-venv`), because none has an official image. Your checkout is not touched.
+- **Solidity** gets no [git submodules](limitations.md), where `forge install` puts libraries. Take them from [Soldeer](https://getfoundry.sh/projects/soldeer/), or fetch them in the job's `install`; `init` says so.
+- **C and C++ libraries** that Meson or CMake look for on the system have to be in the image. Name one that has them under `images`.
+- **PowerShell** runs in Microsoft's .NET image, because its own is not made for arm64.
+
+Not recognised: Nix and Bazel, which bring a build system of their own, and Groovy, Haxe, Prolog, D, Fortran and Ada. A job you write yourself works for any language: a command, an image, and `junit:` where the tool writes such a file.
 
 ## The interface
 

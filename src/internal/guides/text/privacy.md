@@ -44,7 +44,7 @@ Without `--baselines` the last run and the last passing ones stay, because later
 | A job with `network: open` | any address | only where the configuration says so |
 | Webhooks, statuses and comments | the address you named | only with [hooks](hooks.md) or `probaci status post`; without messages of failures unless `details: true` |
 | Tests that ask a model | that company | only with `ai: {mode: live}`; by default recordings answer |
-| `runners` | GitHub, GitLab, Gitea, Forgejo or Woodpecker | the log and result of each job, as with any runner |
+| `runners` | GitHub, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines or CircleCI | the log and result of each job, as with any runner |
 | A rented server | Hetzner | the job runs there, with its code and data |
 
 ## Which control helps with what

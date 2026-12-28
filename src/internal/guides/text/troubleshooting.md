@@ -19,7 +19,7 @@ Start with `probaci doctor`; every failing check has a fix line.
 | Exit 5 | a guardrail tripped; `probaci failures` names the rule, `probaci explain <rule>` says what to do |
 | Exit 5 `approval-invalid` | commit the approvals file yourself (not as an agent identity) |
 | Exit 6 | a job hit `timeout` or the tier hit its budget; find the hang before raising either (a human edit) |
-| `service mongo did not start: it stopped: … Linux kernel versions 6.19.0 through 7.0.13` | MongoDB refuses these kernels ([SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)); update the kernel of the machine or VM that runs the containers |
+| `service mongo did not start: it stopped: … Linux kernel versions 6.19.0 through 7.0.13` | MongoDB refuses these kernels ([SERVER-121912](https://jira.mongodb.org/browse/SERVER-121912)); update the kernel of the machine or VM that runs the containers, or name `mongo:7` as [a service of your own](configuration.md#services), which starts there |
 | `missing-recording` | a test called a model API with no recording; mock it, or have a person record it |
 | A job passes locally but not in the container | the host has a tool or env var the image lacks; containers get only declared variables |
 | `--changed-only` ran nothing | the base branch has no merge base (shallow clone or no `origin/main`): `git fetch origin main` |

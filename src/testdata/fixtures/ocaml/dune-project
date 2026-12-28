@@ -1,0 +1,7 @@
+(lang dune 3.17)
+
+(package
+ (name shop)
+ (allow_empty)
+ (depends
+  (alcotest :with-test)))

@@ -85,7 +85,7 @@ Hosted docs will live at <https://opensource.simtabi.com/documentation/simtabi/p
 - [Go and Python](docs/tools/api.md) — run the checks from your own program
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
-- [Your own runners](docs/runners.md) — run the jobs of GitHub, GitLab, Gitea, Forgejo and Woodpecker on this computer, in VMs or containers, and keep strangers out
+- [Your own runners](docs/runners.md) — run the jobs of GitHub, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines and CircleCI on this computer, in VMs or containers, and keep strangers out
 - [Servers that save CI minutes](docs/servers.md) — where jobs can run, what it costs, with and without AI, and how the result gets back
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant and the Packer templates
 - [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it

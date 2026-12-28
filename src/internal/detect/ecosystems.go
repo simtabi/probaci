@@ -1,13 +1,16 @@
 package detect
 
 import (
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -435,7 +438,11 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
-		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
+		c := Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths}
+		if pestTIA(all["pestphp/pest"], t.Read(join(dir, "composer.lock"))) {
+			p.Image, c.TIA = "pest", fmt.Sprintf(pestAffected, slug(cmp.Or(cj.Name, "project")+"/"+dir))
+		}
+		p.Checks = append(p.Checks, c)
 	} else if _, ok := all["phpunit/phpunit"]; ok || t.Exists(join(dir, "phpunit.xml")) || t.Exists(join(dir, "phpunit.xml.dist")) {
 		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
@@ -456,6 +463,55 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.DependsOn = append(p.DependsOn, composerPathRepos(cj.Repositories)...)
 	return p, true
 }
+
+var (
+	pestLocked = regexp.MustCompile(`"name": "pestphp/pest",\s*"version": "v?(\d+)\.`)
+	pestAsked  = regexp.MustCompile(`(?:^|[^\d.])([5-9])(?:\.|\D|$)`)
+	notSlug    = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+func slug(s string) string {
+	return strings.Trim(notSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+}
+
+// pestTIA says whether the project has a Pest that can tell which tests a change affects.
+func pestTIA(asked, lock string) bool {
+	if m := pestLocked.FindStringSubmatch(lock); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n >= 5
+	}
+	return pestAsked.MatchString(asked)
+}
+
+// pestAffected gives Pest what its --tia needs and a job has not: a git history, which a run
+// leaves out, and a place that keeps its map from one run to the next. The history is one
+// commit, of the first run, and Pest itself finds what is different since. Without git or a
+// coverage driver every test runs, and Pest says so where it is the driver.
+const pestAffected = `at="${PROBACI_PEST:-${XDG_CACHE_HOME:-$HOME/.cache}/probaci/pest}/%s"
+if command -v git >/dev/null && vendor/bin/pest --help | grep -q -e --tia; then
+  mkdir -p "$at/home"
+  if [ ! -e .git ]; then
+    [ -e "$at/git/HEAD" ] || git init --quiet --bare --initial-branch=main "$at/git"
+    export GIT_DIR="$at/git" GIT_WORK_TREE="$PWD" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+    git config core.bare false
+    git config remote.origin.url "https://probaci.invalid/%[1]s.git"
+    printf '/vendor/\n/node_modules/\n/.git\n' > "$at/git/info/exclude"
+    if ! git rev-parse --quiet --verify HEAD >/dev/null; then
+      git add --all && git -c user.name=probaci -c user.email=probaci@probaci.invalid -c commit.gpgsign=false commit --quiet --message snapshot
+      git update-ref refs/remotes/origin/main HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    fi
+    unset GIT_DIR GIT_WORK_TREE
+    echo "gitdir: $at/git" > .git
+  fi
+  HOME="$at/home" XDEBUG_MODE=coverage php -d pcov.enabled=1 vendor/bin/pest --tia --filtered --log-junit "$PROBACI_OUT/junit.xml" > "$PROBACI_OUT/pest.txt" 2>&1 || code=$?
+  cat "$PROBACI_OUT/pest.txt"
+  # Pest fails when the change affects no test, which is no failure, and writes no report.
+  grep -q 'No affected tests found' "$PROBACI_OUT/pest.txt" || exit "${code:-0}"
+  echo '<testsuites><testsuite name="pest"></testsuite></testsuites>' > "$PROBACI_OUT/junit.xml"
+else
+  echo "Pest's --tia needs Git and Pest 5, so every test runs"
+  vendor/bin/pest --log-junit "$PROBACI_OUT/junit.xml"
+fi`
 
 func composerPathRepos(raw json.RawMessage) []string {
 	var list []struct {

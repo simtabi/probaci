@@ -65,7 +65,7 @@ func (c *Config) AddExtra(name string) bool {
 	}
 	if e.host != "" {
 		if len(c.Runner.Registry) == 0 {
-			c.Runner.Registry = DefaultRegistries
+			c.Runner.Registry = c.ownRegistries()
 		}
 		c.Runner.Registry = mergeUnique(c.Runner.Registry, []string{e.host})
 	}

@@ -156,7 +156,7 @@ You change one line, `runs-on:`, and the company starts a new runner for each jo
 - **Spot** machines can be taken away in the middle of a job.
 - **BuildJet has closed**, and Cirrus Runners takes no new customers.
 - **They need a GitHub App in your organisation.** Read what it may do first: Blacksmith's may write to your code and workflows.
-- **For GitLab** only CodeBuild was found. For Gitea, Forgejo and Woodpecker none was; use a runner of your own.
+- **For GitLab** only CodeBuild was found. For Gitea, Forgejo and Woodpecker none was; use a runner of your own. Buildkite, Azure Pipelines and CircleCI rent out machines themselves.
 
 ## For AI
 
@@ -199,7 +199,7 @@ There is nothing to set up. The runner connects out over HTTPS, takes the job, a
 4. Put the pool's labels in the workflow. `probaci runners snippet fast` prints a job that also keeps forks away.
 5. Unset or change the labels to go back.
 
-[Your own runners](runners.md) has the rest, for GitLab, Gitea, Forgejo and Woodpecker too. Their jobs need a VM, so they need a Mac so far.
+[Your own runners](runners.md) has the rest, for the seven other services too. Their jobs need a VM, so they need a Mac so far.
 
 ### Without any job
 

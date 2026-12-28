@@ -257,7 +257,7 @@ func TestTheBrowserMaySetNothingElse(t *testing.T) {
 		"/runners/" + aRunner + "/drain":  nil,
 		"/runners/" + aRunner + "/remove": nil,
 
-		"/runners/images":                      {"languages", "name", "system", "with-azure", "with-buildkite", "with-forgejo", "with-gitea", "with-github", "with-gitlab", "with-woodpecker"},
+		"/runners/images":                      {"languages", "name", "system", "with-azure", "with-buildkite", "with-circleci", "with-forgejo", "with-gitea", "with-github", "with-gitlab", "with-woodpecker"},
 		"/runners/images/probaci-base/refresh": nil,
 		"/runners/images/probaci-base/remove":  nil,
 	}

@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ var (
 	// dart analyze: error - lib/a.dart:2:24 - text - rule
 	dartRe = regexp.MustCompile(`^\s*(error|warning|info) - (.+?):(\d+):(\d+) - (.+) - (\w+)$`)
 	// cargo fmt --check: Diff in /work/src/lib.rs:5:
-	rustfmtRe = regexp.MustCompile(`^Diff in (.+?):(\d+):$`)
+	rustfmtRe = regexp.MustCompile(`^Diff in (.+?)(?::(\d+))?:$`)
 	// xo: the file on a line of its own, then an indented line for each finding.
 	xoFile = regexp.MustCompile(`^\s+(\S+):\d+:\d+$`)
 	xoLine = regexp.MustCompile(`^\s+[✖⚠]\s+(\d+):\d+\s+(.+?)\s{2,}(\S+)$`)
@@ -42,6 +43,17 @@ var (
 	exunitTest  = regexp.MustCompile(`^\s+\d+\) test (.+) \(([\w.]+)\)$`)
 	exunitPlace = regexp.MustCompile(`^\s+(\S+\.exs):(\d+)$`)
 	// gleeunit: assert test/shop_test.gleam:9, then its name and what it asserted.
+	zigTest  = regexp.MustCompile(`^error: '(.+)' failed:?\s*(.*)$`)
+	zigPlace = regexp.MustCompile(`^\s+(\S+\.zig):(\d+):\d+: 0x[0-9a-f]+ in test\.`)
+
+	nimPlace = regexp.MustCompile(`^\s*(?:\.\.\.\s+)?(\S+\.nims?)\((\d+), \d+\):? (Check failed|Error): (.+)$`)
+	nimTest  = regexp.MustCompile(`^\s*(?:\.\.\.\s+)?\[FAILED\] (.+)$`)
+
+	ocamlPlace  = regexp.MustCompile(`^File "(.+?)", lines? (\d+)`)
+	alcotestRe  = regexp.MustCompile(`^\s+\[FAIL\]\s+(\S.*?)\s+\d+\s+(.+?)\.?\s*$`)
+	alcotestWhy = regexp.MustCompile(`^FAIL (.+)$`)
+	ocamlError  = regexp.MustCompile(`^Error(?: \(([^)]+)\))?: (.+)$`)
+
 	gleamPlace = regexp.MustCompile(`^(?:assert|let assert|panic|todo) (\S+\.gleam):(\d+)$`)
 	gleamTest  = regexp.MustCompile(`^\s*test: (\S+)$`)
 	gleamCode  = regexp.MustCompile(`^\s*code: (.+)$`)
@@ -91,7 +103,7 @@ func compilerLine(in ParseInput, l string) (f Failure, warning, ok bool) {
 		return made(m[2], m[3], m[6], m[5]), m[1] == "info", true // it fails on a warning too
 	}
 	if m := rustfmtRe.FindStringSubmatch(l); m != nil {
-		return made(m[1], m[2], "", "not formatted as cargo fmt does it"), false, true
+		return made(m[1], m[2], "", "not formatted as "+map[bool]string{true: "forge", false: "cargo"}[strings.HasSuffix(m[1], ".sol")]+" fmt does it"), false, true
 	}
 	return f, false, false
 }
@@ -243,6 +255,66 @@ func testBlock(in ParseInput, lines []string, i int) (f Failure, ok bool) {
 			f.Line, _ = strconv.Atoi(at[2])
 			return f, true
 		}
+	}
+	if m := zigTest.FindStringSubmatch(lines[i]); m != nil {
+		f.Test, f.Message = m[1], cmp.Or(m[2], f.Message)
+		for k, l := range lines[i+1 : min(len(lines), i+60)] {
+			if at := zigPlace.FindStringSubmatch(l); at != nil {
+				f.File = in.rel(at[1])
+				f.Line, _ = strconv.Atoi(at[2])
+				break
+			}
+			if k == 0 && m[2] == "" {
+				f.Message = strings.TrimSpace(l)
+			}
+		}
+		return f, true
+	}
+	if m := nimPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.File, f.Message = in.rel(m[1]), m[4]
+		f.Line, _ = strconv.Atoi(m[2])
+		if m[3] == "Error" {
+			f.Check, f.Next = in.Kind, "" // it does not compile
+			return f, true
+		}
+		for _, l := range lines[i+1 : min(len(lines), i+30)] {
+			if at := nimTest.FindStringSubmatch(l); at != nil {
+				f.Test = at[1]
+				break
+			}
+		}
+		return f, true
+	}
+	if m := ocamlPlace.FindStringSubmatch(lines[i]); m != nil {
+		f.File = in.rel(m[1])
+		f.Line, _ = strconv.Atoi(m[2])
+		for _, l := range lines[i+1 : min(len(lines), i+30)] {
+			if ocamlPlace.MatchString(l) {
+				break
+			}
+			if at := ocamlError.FindStringSubmatch(l); at != nil {
+				f.Check, f.Rule, f.Message, f.Next = in.Kind, at[1], at[2], ""
+				return f, true
+			}
+		}
+		f.File, f.Line = "", 0 // a warning, or where the test that failed is declared
+	}
+	if m := alcotestRe.FindStringSubmatch(lines[i]); m != nil {
+		f.Test = m[1] + " " + m[2]
+		for _, l := range lines[i+1 : min(len(lines), i+20)] {
+			if at := alcotestWhy.FindStringSubmatch(l); at != nil {
+				f.Message = at[1]
+				break
+			}
+		}
+		for k := i - 1; k >= max(0, i-20); k-- {
+			if at := ocamlPlace.FindStringSubmatch(lines[k]); at != nil {
+				f.File = in.rel(at[1])
+				f.Line, _ = strconv.Atoi(at[2])
+				break
+			}
+		}
+		return f, true
 	}
 	what := juliaWhat
 	if m := juliaPlace.FindStringSubmatch(lines[i]); m != nil {

@@ -48,7 +48,7 @@
 | `max_timeout` | none | no job runs longer than this, whatever its own `timeout` |
 | `clean_leftovers` | `false` | before a run, remove the containers a killed run of yours left behind |
 | `allow_socket_mount` | `false` | lets a job set `socket: true`, which gives it control of this machine |
-| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV | hosts installs may reach; an empty list means none |
+| `registry_allowlist` | npm, Packagist, PyPI, Go proxy, crates.io, Maven Central, Gradle, NuGet, RubyGems, pub.dev, Hex, Terraform, Debian, Alpine, OSV, and what [the project's own tools](#registries) need | hosts installs may reach; an empty list means none |
 
 ## `jobs[]`
 
@@ -88,9 +88,48 @@
 | `workflows` | `workflows`, tiers pre-push and full | zizmor looks for security mistakes in GitHub workflows, offline | it reports much in older workflows |
 | `grype` | `grype`, tiers pre-push and full | a second vulnerability scanner with its own database | it repeats what trivy does |
 
+## <a name="registries"></a>Which registries a project can reach
+
+Every project reaches the hosts in the table above. Some tools need one more, and get it only in a project where a job's `install` or `run` names the tool:
+
+| Tool in a job | Hosts it opens |
+|---|---|
+| `buf` | buf.build |
+| `cabal` | hackage.haskell.org |
+| `cargo` | static.rust-lang.org |
+| `clojure` | repo.clojars.org |
+| `cpanm` | cpan.metacpan.org, cpanmetadb.plackperl.org, www.cpan.org |
+| `deno` | deno.land, jsr.io, npm.jsr.io |
+| `forge` | binaries.soliditylang.org, raw.githubusercontent.com, Soldeer |
+| `hererocks`, `luarocks` | www.lua.org, luarocks.github.io; luarocks.org |
+| `julia` | Julia's package servers |
+| `kubeconform` | raw.githubusercontent.com |
+| `meson` | wrapdb.mesonbuild.com |
+| `mix` | builds.hex.pm |
+| `nimble` | nim-lang.org, raw.githubusercontent.com |
+| `opam` | opam.ocaml.org |
+| `pwsh` | the PowerShell Gallery |
+| `Rscript` | p3m.dev, rspm-sync.rstudio.com, cloud.r-project.org |
+| `sbt` | repo.scala-sbt.org |
+| `tofu` | registry.opentofu.org |
+
+So a JavaScript project cannot reach CPAN, and a job that starts to use one of these tools needs no other change. A list of your own replaces all of it, tools included:
+
+```yaml
+runner:
+  registry_allowlist: [registry.npmjs.org]
+```
+
+[Guardrails](guardrails.md) stop a branch that adds a host to such a list. `probaci privacy` prints the hosts that count for a project.
+
 ## <a name="services"></a>`services`
 
-Name one of these in a job and it is there; `init` does so for what a project uses. All but `mongo` were started and used for real on 2026-12-28. MongoDB refuses to start on Linux kernels 6.19.0 to 7.0.13, which the test machine had, and a job then [says so](troubleshooting.md).
+Name one of these in a job and it is there; `init` does so for what a project uses. All were started and used for real on 2026-12-28. MongoDB 8 refuses to start on Linux kernels 6.19.0 to 7.0.13, and a job then [says so](troubleshooting.md). It runs on 7.0.0-56 of Ubuntu 26.04, and `mongo:7` runs on all of them:
+
+```yaml
+services:
+  mongo: {image: 'mongo:7', port: 27017, tmpfs: /data/db}
+```
 
 | For | Names |
 |---|---|
@@ -116,7 +155,10 @@ services:
 | Go | the cache of `go test` leaves out packages that nothing changed for |
 | Vitest | `vitest related` |
 | Jest | `jest --findRelatedTests` |
+| Pest 5 and newer | `pest --tia`, with a map of which test uses which file. probaci keeps the map between runs, outside the project |
 | Others | all of them run, or what the job's own `tia:` command chooses |
+
+PHP projects with Pest 5 get an image with PCOV, which Pest needs to make its map. The first run with `--tia` runs every test to make it. After that a change to one class runs the tests of that class, and a change that no test uses runs none. A comment alone counts as no change. Pest compares with a git history of its own that probaci keeps beside the map; your repository is not touched. With Pest 4 or older, or PHPUnit, every test runs.
 
 Everything runs when a lock file, a setting or a container file changed. When a whole run later fails in a test that the choice left out, probaci says so.
 

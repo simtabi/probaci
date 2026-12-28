@@ -158,7 +158,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 		if p.Backend != "vm" || checked[conn.Platform+" "+p.Base()] {
 			continue
 		}
-		again := slices.ContainsFunc([]string{"github", "gitlab", "gitea", "forgejo", "woodpecker"}, func(at string) bool { return checked[at+" "+p.Base()] })
+		again := slices.ContainsFunc([]string{"github", "gitlab", "gitea", "forgejo", "woodpecker", "buildkite", "azure", "circleci"}, func(at string) bool { return checked[at+" "+p.Base()] })
 		checked[conn.Platform+" "+p.Base()] = true
 		if err := fleet.CheckBase(ctx, vmpal, p.Base(), conn.Platform); err != nil {
 			add("VM "+p.Base(), "fail", err.Error(), "probaci runners image --help")
@@ -187,7 +187,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 		out = append(out, upstreamChecks(u, err, time.Now(), ours)...)
 	}
 	if len(setup.Connections) == 0 {
-		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect gitlab, gitea, forgejo or woodpecker")
+		add("connections", "warn", "none yet", "probaci runners connect github OWNER/NAME, or connect followed by another service; probaci runners connect --help lists them")
 	}
 	last, unread := fleet.Last()
 	for _, conn := range setup.Connections {
@@ -224,6 +224,12 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 			each, what = 1, "projects"
 		case "gitea", "forgejo", "woodpecker":
 			each = 0 // one answer has the jobs of all
+		case "buildkite":
+			each, what = 0, "pipelines"
+		case "azure":
+			each, what = 0, "projects"
+		case "circleci":
+			each, what = 0, "resource class"
 		}
 		every := fleet.Pace(1+each*len(repos), limit, len(setup.Connections)).Round(time.Second)
 		add("connection "+conn.Name, "ok", fmt.Sprintf("the token may manage the runners of %s; its %d private %s are looked at every %s", conn.Place(), len(repos), what, every), "")
