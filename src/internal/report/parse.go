@@ -113,12 +113,30 @@ func parseGeneric(in ParseInput) []Failure {
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], "\r")
 	}
-	xo, sql, api := "", "", ""
+	xo, sql, api, spotless := "", "", "", false
 	for i, l := range lines {
 		if len(out) >= 200 {
 			break
 		}
 		if f, warning, ok := compilerLine(in, l); ok {
+			add(f, warning)
+			continue
+		}
+		if spotlessHead.MatchString(l) {
+			spotless = true
+			continue
+		}
+		if m := spotlessFile.FindStringSubmatch(l); m != nil && spotless {
+			f := Failure{Job: in.Job, Check: in.Kind, File: in.rel(m[1]), Message: "not formatted as Spotless does it"}
+			if i+1 < len(lines) {
+				if at := spotlessLine.FindStringSubmatch(lines[i+1]); at != nil {
+					f.Line, _ = strconv.Atoi(at[1])
+				}
+			}
+			add(f, false)
+			continue
+		}
+		if f, warning, ok := denyBlock(in, lines, i); ok {
 			add(f, warning)
 			continue
 		}

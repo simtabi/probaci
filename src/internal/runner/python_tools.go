@@ -7,12 +7,12 @@ import (
 	"github.com/simtabi/probaci/src/internal/config"
 )
 
-var pythonTool = regexp.MustCompile(`(?:^|[\s;&|(])(poetry|pipenv|uv) `)
+var pythonTool = regexp.MustCompile(`(?:^|[\s;&|(])(poetry|pipenv|uv|tox|nox) `)
 
-// pythonPackages are the versions a project gets, whose lock files these read.
-var pythonPackages = map[string]string{"poetry": "poetry>=2,<3", "pipenv": "pipenv>=2025", "uv": "uv>=0.9,<1"}
+// pythonPackages are the versions a project gets, which read its lock file or its settings.
+var pythonPackages = map[string]string{"poetry": "poetry>=2,<3", "pipenv": "pipenv>=2025", "uv": "uv>=0.9,<1", "tox": "tox>=4,<5", "nox": "nox>=2025"}
 
-// fetchPythonTools is shell that puts the package manager a job uses on PATH where its
+// fetchPythonTools is shell that puts the package manager, tox or Nox a job uses on PATH where its
 // image has none, as Python's own images do. The install step fetches it into pip's cache,
 // where the jobs after it find it without a network.
 func fetchPythonTools(j config.Job) string {

@@ -1,0 +1,122 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :spotlessInternalRegisterDependencies
+> Task :spotlessJava
+> Task :spotlessJavaCheck FAILED
+> Task :loadKtlintReporters
+
+> Task :detekt FAILED
+/work/src/main/kotlin/shop/Price.kt:4:46: This expression contains a magic number. Consider defining it to a well named constant. [MagicNumber]
+
+
+> Task :runKtlintCheckOverTestSourceSet NO-SOURCE
+> Task :ktlintTestSourceSetCheck SKIPPED
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :runKtlintCheckOverMainSourceSet
+> Task :runKtlintCheckOverKotlinScripts
+> Task :ktlintKotlinScriptCheck
+> Task :processResources NO-SOURCE
+> Task :processTestResources NO-SOURCE
+
+> Task :ktlintMainSourceSetCheck FAILED
+/work/src/main/kotlin/shop/Price.kt:4:1 Unexpected indentation (2) (should be 4)
+/work/src/main/kotlin/shop/Price.kt:4:28 Function body should be replaced with body expression
+/work/src/main/kotlin/shop/Price.kt:4:30 Missing newline after '{'
+/work/src/main/kotlin/shop/Price.kt:4:51 Missing newline before '}'
+
+> Task :compileKotlin
+> Task :compileJava
+> Task :classes
+> Task :jar
+> Task :compileTestKotlin NO-SOURCE
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :checkstyleTest NO-SOURCE
+
+> Task :checkstyleMain
+[ant:checkstyle] [ERROR] /work/src/main/java/shop/Cart.java:3:8: Unused import - java.util.List. [UnusedImports]
+
+> Task :checkstyleMain FAILED
+
+[Incubating] Problems report is available at: file:///work/build/reports/problems/problems-report.html
+
+FAILURE: Build completed with 4 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':spotlessJavaCheck' (registered in build file 'build.gradle.kts').
+> The following files had format violations:
+      src/main/java/shop/Cart.java
+          @@ -1,7 +1,8 @@
+           package·shop;
+           
+          -import·java.util.List;
+          -
+           public·class·Cart·{
+          -····public·String·name(String·a)·{·String·b·=·null;·return·b.trim()·+·a;·}
+          +··public·String·name(String·a)·{
+          +····String·b·=·null;
+          +····return·b.trim()·+·a;
+          +··}
+           }
+  Run './gradlew spotlessApply' to fix all violations.
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':detekt' (registered by plugin 'io.gitlab.arturbosch.detekt').
+> Analysis failed with 1 weighted issues.
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+3: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':ktlintMainSourceSetCheck' (registered by plugin 'org.jlleitschuh.gradle.ktlint').
+> A failure occurred while executing org.jlleitschuh.gradle.ktlint.worker.ConsoleReportWorkAction
+   > KtLint found code style violations. Please see the following reports:
+     - /work/build/reports/ktlint/ktlintMainSourceSetCheck/ktlintMainSourceSetCheck.txt
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+4: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':checkstyleMain' (registered by plugin 'org.gradle.checkstyle').
+> A failure occurred while executing org.gradle.api.plugins.quality.internal.CheckstyleInvoker
+   > Checkstyle rule violations were found. See the report at: file:///work/build/reports/checkstyle/main.html
+     Checkstyle files with violations: 1
+     Checkstyle violations by severity: [error:1]
+
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 51s
+13 actionable tasks: 13 executed
+EXIT 1

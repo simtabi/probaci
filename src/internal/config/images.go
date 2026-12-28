@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 // DefaultImages maps a detector's image key to a build image pinned by the digest of
 // its multi-arch index, so arm64 and amd64 hosts resolve the same tag to their own
 // architecture. Resolved from the registries on 2026-11-04 (docs/images.md has the
@@ -8,14 +10,16 @@ package config
 // Dependabot updates (node:26, python:3.15, php:8.5 from Dependabot #3, 2026-11-17);
 // TestToolsImageStagesMatchTheJobDefaults keeps the two in step.
 var DefaultImages = map[string]string{
-	"base":      "debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4",
-	"golang":    "golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385",
-	"node":      "node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc",
-	"bun":       "oven/bun:1-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4",
-	"python":    "python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928",
-	"php":       "php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9",
-	"composer":  "composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c",
-	"rust":      "rust:1-slim-trixie@sha256:ea0999ff67355d958b8799b6751c879a6d770076d26047dca66f6e51e77930d3",
+	"base":     "debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4",
+	"golang":   "golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385",
+	"node":     "node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc",
+	"bun":      "oven/bun:1-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4",
+	"python":   "python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928",
+	"php":      "php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9",
+	"composer": "composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c",
+	"rust":     "rust:1-slim-trixie@sha256:ea0999ff67355d958b8799b6751c879a6d770076d26047dca66f6e51e77930d3",
+	// With Git, which cargo-deny fetches its list of vulnerabilities with; resolved 2026-12-28.
+	"rust-git":  "rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f",
 	"temurin":   "eclipse-temurin:21-jdk@sha256:ebfbb18d11ff163ee83b21258acf12248af48d22a0fdfdc68fa1a1516c05976a",
 	"dotnet":    "mcr.microsoft.com/dotnet/sdk:10.0@sha256:de4fe90a98845d75910b9769662465c84de1a934665c431279d1382b2bddc02b",
 	"ruby":      "ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
@@ -83,6 +87,12 @@ var RuntimeImages = map[string]string{
 	"base":   "gcr.io/distroless/base-debian13:nonroot@sha256:9039a88709bcc2bacf5a2faac331d65dd6840f763f225ad9594cc0c67bcd0fba",
 }
 
+// httpProbe asks a page whether a word is in it, for an image that has bash and no program
+// that fetches pages.
+func httpProbe(port int, page, word string) []string {
+	return []string{"bash", "-c", fmt.Sprintf(`exec 3<>/dev/tcp/127.0.0.1/%d; printf 'GET %s HTTP/1.0\r\n\r\n' >&3; grep -q %s <&3`, port, page, word)}
+}
+
 // ServiceImages back integration tests. $PROBACI_SERVICE_PASSWORD is generated per run
 // and handed to the job, so no password is ever written down.
 // Service tags are not digest-pinned by default; `probaci doctor` lists every unpinned image.
@@ -134,4 +144,24 @@ var ServiceImages = map[string]Service{
 	// Stands in for Amazon's services, S3 among them, without an account.
 	"moto": {Image: "motoserver/moto:5.1.0", Port: 5000,
 		Ready: []string{"python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/moto-api/')"}},
+	// Stands in for Amazon's SQS. It names its queues by the host it is told, localhost if none.
+	"elasticmq": {Image: "softwaremill/elasticmq-native:1.7.1", Command: []string{"-Dnode-address.host=elasticmq"}, Port: 9324,
+		Ready: []string{"wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9324/health"}},
+	// Stands in for Azure's storage: blobs, then queues at 10001 and tables at 10002. A client
+	// newer than it would be refused without the first option.
+	"azurite": {Image: "mcr.microsoft.com/azure-storage/azurite:3.38.0", Command: []string{"azurite", "--skipApiVersionCheck", "-l", "/data", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0"}, Port: 10000,
+		Ready: []string{"sh", "-c", "nc -z 127.0.0.1 10000 && nc -z 127.0.0.1 10001 && nc -z 127.0.0.1 10002"}},
+	// Without a file that says so, it answers its own container only.
+	"mosquitto": {Image: "eclipse-mosquitto:2.1-alpine", Command: []string{"mosquitto", "-c", "/mosquitto-no-auth.conf"}, Port: 1883,
+		Ready: []string{"mosquitto_sub", "-h", "127.0.0.1", "-t", "$SYS/broker/version", "-C", "1", "-W", "2"}},
+	"typesense": {Image: "typesense/typesense:30.2", Env: map[string]string{"TYPESENSE_API_KEY": "$PROBACI_SERVICE_PASSWORD", "TYPESENSE_DATA_DIR": "/tmp"}, Port: 8108,
+		Ready: httpProbe(8108, "/health", "true")},
+	"chroma": {Image: "chromadb/chroma:1.5.9", Port: 8000,
+		Ready: httpProbe(8000, "/api/v2/heartbeat", "heartbeat")},
+	// Its development server, with the administrator admin; port 9000 says how it is.
+	"keycloak": {Image: "quay.io/keycloak/keycloak:26.8", Command: []string{"start-dev"}, Env: map[string]string{"KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": "$PROBACI_SERVICE_PASSWORD", "KC_HEALTH_ENABLED": "true"}, Port: 8080,
+		Ready: httpProbe(9000, "/health/ready", "UP")},
+	// Speaks as Vault does. In memory, open from the start, with the password as its root token.
+	"openbao": {Image: "openbao/openbao:2.7", Env: map[string]string{"BAO_DEV_ROOT_TOKEN_ID": "$PROBACI_SERVICE_PASSWORD", "BAO_DEV_LISTEN_ADDRESS": "0.0.0.0:8200"}, Port: 8200,
+		Ready: []string{"wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8200/v1/sys/health"}},
 }

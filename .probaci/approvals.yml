@@ -65,3 +65,8 @@ approvals:
     sha256: 32678ea1a13ecc5f38c51e22d323e48c8d9e97fd9dcb82f034b5fdf425fcd9da
     reason: "shellcheck reads three more scripts: install.sh, install-linux.sh and install-macos.sh"
     by: Imani Manyara
+  - path: src/.golangci.yml
+    rule: ignore-widened
+    sha256: cc6a3e42e326a51da1346e361d8f66484fafbdd13f575e4abb2c21773bf81de7
+    reason: "mosquitto is the name of a message broker, not a misspelling"
+    by: Imani Manyara

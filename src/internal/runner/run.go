@@ -1283,7 +1283,7 @@ func (e *engine) startServices(ctx context.Context, jobs []config.Job) {
 			}
 			args = append(args, "-e", kv)
 		}
-		args = append(args, image)
+		args = append(append(args, image), svc.Command...)
 		if why := tryWith(vars, args...); why != "" {
 			e.svcErr[s] = why
 			continue

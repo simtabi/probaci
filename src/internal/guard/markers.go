@@ -127,7 +127,7 @@ var testDecl = regexp.MustCompile(`^\s*(?:func (?:Test|Benchmark|Fuzz)[A-Z_]|TES
 
 // thresholdKeys match config keys that hold a limit the build must keep, and its value.
 var thresholdKeys = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(threshold|fail[_-]?under|min(?:imum)?(?:[_-]?coverage)?|coverage[_-]?min)\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?)`),
+	regexp.MustCompile(`(?i)(threshold|fail[_-]?under|min(?:imum)?(?:[_-]?coverage)?|coverage[_-]?min|min(?:covered)?msi)\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?)`),
 	// These are ordinary words, so another name that ends in one, compression-level, is not meant.
 	regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(branches|lines|functions|statements|level)\s*["']?\s*[:=]\s*["']?(-?[0-9]+(?:\.[0-9]+)?|max\b)`),
 	regexp.MustCompile(`(?i)(max[_-]?(?:issues|issues-per-linter|same-issues|warnings|errors|statements|lines|branches|functions|complexity|args|returns|locals|depth|params))(?:\s*["']?\s*[:=]\s*["']?|\s+)([0-9]+)`),

@@ -15,6 +15,13 @@ other CI services there too.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### More tools and services
+
+- **More tools run by themselves** where a project sets them up: cargo-nextest and cargo-deny, tox and nox, Infection, and Checkstyle, SpotBugs, Spotless, ktlint and detekt with Gradle or Maven. A failure names the file and line where the tool does.
+- **Seven more services for tests**: ElasticMQ, Azurite, Mosquitto, Typesense, Chroma, Keycloak and OpenBao.
+- A service can have a `command`, which its image is started with.
+- The settings files of these tools are protected like those of the others, and a lower `minMsi` or `minCoveredMsi` of Infection fails the guardrails.
+
 ### Found by trying the release
 
 - probaci compiles for 32-bit Linux and Windows again. A number too large for them had broken it, and a test now builds both.

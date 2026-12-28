@@ -447,6 +447,12 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
+	if _, ok := all["infection/infection"]; ok && len(p.TestFrameworks) > 0 && slices.ContainsFunc(infectionFiles, func(f string) bool { return t.Exists(join(dir, f)) }) {
+		// It needs to know which test runs which line, so the image with PCOV.
+		p.Image = "pest"
+		p.TestFrameworks = append(p.TestFrameworks, "infection")
+		p.Checks = append(p.Checks, Check{Name: "mutation", Kind: KindTest, Run: infection, Tiers: full, Paths: append(paths, "infection.json*")})
+	}
 	if contains(p.Frameworks, "laravel") && t.Exists(join(dir, "database/migrations")) {
 		p.Checks = append(p.Checks, Check{Name: "migrations", Kind: KindMigration, Run: "php artisan migrate:fresh --force && php artisan migrate:rollback --force", Tiers: full, Paths: []string{"database/**"}})
 	}
@@ -482,6 +488,13 @@ func pestTIA(asked, lock string) bool {
 	}
 	return pestAsked.MatchString(asked)
 }
+
+var infectionFiles = []string{"infection.json5", "infection.json", "infection.json5.dist", "infection.json.dist"}
+
+// infection changes the code a little at a time and says which changes no test noticed. It
+// fails where the project's own minMsi or minCoveredMsi is not reached. PHP says when it itself
+// is newer than Infection, a line for each use, which the number leaves out.
+const infection = `php -d pcov.enabled=1 -d error_reporting=24575 vendor/bin/infection --no-interaction --no-progress --threads=max --show-mutations=max --initial-tests-php-options="-d pcov.enabled=1"`
 
 // pestAffected gives Pest what its --tia needs and a job has not: a git history, which a run
 // leaves out, and a place that keeps its map from one run to the next. The history is one
@@ -672,6 +685,16 @@ func (pythonDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = append(p.TestFrameworks, "pytest")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: runner + "pytest --junitxml=\"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
+	// These make their own environments, one for each version of Python that is there. The
+	// image is named so that the project's packages are not installed first.
+	if usesTox(t, dir, pyproject) {
+		p.TestFrameworks = append(p.TestFrameworks, "tox")
+		p.Checks = append(p.Checks, Check{Name: "tox", Kind: KindTest, Run: "tox run --skip-missing-interpreters true", Tool: "tox", Image: "python", Tiers: full, Network: "registry", Paths: append(paths, "tox.ini", "tox.toml", "setup.cfg")})
+	}
+	if t.Exists(join(dir, "noxfile.py")) {
+		p.TestFrameworks = append(p.TestFrameworks, "nox")
+		p.Checks = append(p.Checks, Check{Name: "nox", Kind: KindTest, Run: "nox --no-error-on-missing-interpreters", Tool: "nox", Image: "python", Tiers: full, Network: "registry", Paths: paths})
+	}
 	for fw, mark := range map[string]string{"django": "django", "fastapi": "fastapi", "flask": "flask", "airflow": "apache-airflow", "dbt": "dbt-core"} {
 		if has(strings.ToLower(text), mark) {
 			p.Frameworks = append(p.Frameworks, fw)
@@ -732,6 +755,13 @@ func usesPytest(t Tree, dir, text string) bool {
 		others = others || unittests.MatchString(src)
 	}
 	return !others && t.Exists(join(dir, "tests"))
+}
+
+// toxEnv is where a file sets up tox itself. Many a tox.ini only holds the settings of others.
+var toxEnv = regexp.MustCompile(`(?m)^\[(?:tox(?::tox)?|testenv(?::[^\]]+)?|tool\.tox(?:\.[^\]]+)?)\]`)
+
+func usesTox(t Tree, dir, pyproject string) bool {
+	return t.Exists(join(dir, "tox.toml")) || toxEnv.MatchString(pyproject) || toxEnv.MatchString(t.Read(join(dir, "tox.ini"))) || toxEnv.MatchString(t.Read(join(dir, "setup.cfg")))
 }
 
 // groupName is a name that needs no quoting in a shell.
@@ -882,6 +912,27 @@ const cargoAudit = `if ! cargo audit --version >/dev/null 2>&1; then
 fi
 cargo audit`
 
+// cargoDeny is built the same way.
+const cargoDeny = `if ! cargo deny --version >/dev/null 2>&1; then
+  CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/probaci-build" cargo install --quiet --locked cargo-deny@0.22.3
+fi
+cargo deny check`
+
+// nextestInstall belongs to the install step, as the job that tests has no network.
+const nextestInstall = ` && { cargo nextest --version >/dev/null 2>&1 || CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/probaci-build" cargo install --quiet --locked cargo-nextest@0.9.154; }`
+
+// nextest gets its report from a file of settings, which those of the project outrank. It
+// runs no examples of the documentation, so cargo does, where there is a library to have them.
+const nextest = `printf '[profile.default.junit]\npath = "%s"\n' "$PROBACI_OUT/junit.xml" > "$PROBACI_OUT/nextest.toml"
+code=0
+cargo nextest run --workspace --no-fail-fast --no-tests=pass --tool-config-file "probaci:$PROBACI_OUT/nextest.toml" || code=$?
+if cargo metadata --no-deps --offline --format-version 1 | grep -q '"doctest":true'; then
+  cargo test --workspace --doc --no-fail-fast || code=$?
+fi
+exit "$code"`
+
+var nextestReport = regexp.MustCompile(`(?m)^\[profile\.default\.junit\]\s*(?:#.*)?\n(?:\s*(?:#.*)?\n|\w[^\n=]*=[^\n]*\n)*?path\s*=\s*"([^"]+)"`)
+
 type rustDetector struct{}
 
 func (rustDetector) Name() string { return "rust" }
@@ -910,15 +961,29 @@ func (rustDetector) Detect(t Tree, dir string) (*Package, bool) {
 	p.Install = locked(p, "cargo fetch", "cargo fetch --locked")
 	p.TestFrameworks, p.Linters, p.Formatters = []string{"cargo test"}, []string{"clippy"}, []string{"rustfmt"}
 	paths := []string{"**/*.rs", "Cargo.toml", "Cargo.lock"}
+	test := Check{Name: "test", Kind: KindTest, Run: "cargo test --workspace --no-fail-fast", Parser: "cargo-test", Tiers: pp, Paths: paths}
+	if t.Exists(join(dir, ".config/nextest.toml")) {
+		p.TestFrameworks = []string{"nextest"}
+		p.Install += nextestInstall
+		test.Run, test.Parser, test.JUnit = nextest, "", "$PROBACI_OUT/junit.xml"
+		if m := nextestReport.FindStringSubmatch(t.Read(join(dir, ".config/nextest.toml"))); m != nil {
+			test.JUnit = "target/nextest/default/" + m[1]
+		}
+		test.Paths = append(slices.Clone(paths), ".config/nextest.toml")
+	}
 	p.Checks = append(p.Checks,
 		Check{Name: "fmt", Kind: KindFormat, Run: "cargo fmt --all -- --check", Tiers: pc, Paths: paths},
 		Check{Name: "clippy", Kind: KindLint, Run: "cargo clippy --workspace --all-targets -- -D warnings", Tiers: pc, Paths: paths},
-		Check{Name: "test", Kind: KindTest, Run: "cargo test --workspace --no-fail-fast", Parser: "cargo-test", Tiers: pp, Paths: paths},
+		test,
 		Check{Name: "build", Kind: KindBuild, Run: "cargo build --workspace --release", Tiers: pp, Paths: paths})
 	if len(p.Lockfiles) > 0 {
 		p.Checks = append(p.Checks, Check{Name: "audit", Kind: KindAudit, Run: cargoAudit, Tiers: pp, Network: "registry", Paths: []string{"Cargo.lock"}})
 	} else {
 		p.Warnings = append(p.Warnings, "no Cargo.lock: the dependency audit has nothing to read; commit the lockfile")
+	}
+	if t.Exists(join(dir, "deny.toml")) {
+		p.Linters = append(p.Linters, "cargo-deny")
+		p.Checks = append(p.Checks, Check{Name: "deny", Kind: KindAudit, Run: cargoDeny, Image: "rust-git", Tiers: pp, Network: "registry", Paths: []string{"**/Cargo.toml", "Cargo.lock", "deny.toml"}})
 	}
 	p.AIProviders = aiProviders(cargo)
 	p.Services = servicesIn(t, dir, cargo)
@@ -1053,6 +1118,11 @@ func (jvmDetector) Detect(t Tree, dir string) (*Package, bool) {
 			Check{Name: "compile", Kind: KindTypecheck, Run: gw + " --no-daemon compileJava", Tiers: pc, Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}},
 			Check{Name: "check", Kind: KindTest, Run: gw + " --no-daemon check", JUnit: reports + "build/test-results/test/*.xml", Tiers: pp, Network: "registry", // for what only running the tests needs
 				Paths: []string{"**/*.java", "**/*.kt", "*.gradle*"}})
+	}
+	if pom != "" {
+		mavenLinters(t, dir, pom, p)
+	} else {
+		gradleLinters(t, dir, settings, p)
 	}
 	// Neither build tool checks for known vulnerabilities by itself.
 	switch {

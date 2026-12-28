@@ -135,15 +135,22 @@ services:
 |---|---|
 | Databases | `postgres`, `pgvector`, `mysql`, `mariadb`, `mongo`, `cassandra`, `clickhouse`, `neo4j` |
 | Caches | `redis`, `valkey`, `memcached` |
-| Queues | `rabbitmq`, `kafka`, `nats` |
-| Search | `elasticsearch`, `opensearch`, `meilisearch`, `qdrant` |
-| Stand-ins | `mailpit` catches mail (port 1025, pages at 8025); `moto` answers like Amazon's services, S3 among them (port 5000) |
+| Queues | `rabbitmq`, `kafka`, `nats`, `mosquitto` (MQTT) |
+| Search | `elasticsearch`, `opensearch`, `meilisearch`, `typesense`, `qdrant`, `chroma` |
+| Sign-in and secrets | `keycloak` (user `admin`), `openbao`, which also speaks Vault's API |
+| Stand-ins | `mailpit` catches mail (port 1025, pages at 8025); `moto` answers like Amazon's services, S3 among them (port 5000); `elasticmq` like SQS alone (port 9324); `azurite` like Azure's storage: blobs at 10000, queues at 10001, tables at 10002 |
 
-One of your own is any image. `ready` is a command that succeeds inside its container once it can be used:
+The passwords, keys and tokens of all of them are `$PROBACI_SERVICE_PASSWORD`, which is new for each run.
+
+One of your own is any image. `ready` is a command that succeeds inside its container once it can be used. `command` is what the image is started with, if its own default does not serve:
 
 ```yaml
 services:
-  search: {image: 'typesense/typesense:29.0', port: 8108, ready: ['bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8108']}
+  broker:
+    image: 'eclipse-mosquitto:2.0'
+    port: 1883
+    command: ['mosquitto', '-c', '/mosquitto-no-auth.conf']
+    ready: ['nc', '-z', '127.0.0.1', '1883']
 ```
 
 ## <a name="tia"></a>Only the tests a change can break
