@@ -35,7 +35,7 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 | A real job at CircleCI | an account and a token | [connect it](runners.md#connect-circleci) | the same |
 | A real rented server | an account at Hetzner, about €0.02 | [a server for each job](servers.md#a-server-for-each-job) | the job ends, and Hetzner's console shows no server left |
 | A comment on a merge request | a project at GitLab with a token | [reports to GitLab](hooks.md#github-and-gitlab) | a second run changes the comment of the first |
-| sange starting probaci | a person who approves probaci in sange with a typed phrase | [sange](hooks.md#sange) | a push starts the run |
+| sange starting probaci | a released sange, and a person who approves probaci in sange with a typed phrase | [sange](hooks.md#sange) | a push starts the run |
 | An image of macOS | a Mac with 78 GB free | [jobs in a VM](runners.md#jobs-in-a-vm) | a job of GitHub, GitLab, Gitea and Woodpecker each ends in one |
 | A real job in a Windows image | a repository with a Windows workflow | [jobs in a VM](runners.md#jobs-in-a-vm) | a GitHub job ends in it; jobs of GitLab and Gitea did |
 | VMs on Linux | a Linux computer with `/dev/kvm` | [VMs on Linux with Incus](runners.md#vms-on-linux-with-incus) | `runners image build` makes one, and a job ends in a clone of it |
@@ -45,7 +45,7 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 | Fedora | finding out what its setup waits for | `runners vm prepare` works in a VM that you set up | an image is made without anybody there |
 | Debian, Kali, Arch, Omarchy, Pop!_OS, Ubuntu 24.04, macOS before 27 | one try of each, from its installer to a job | [`runners vm prepare`](runners.md#other-systems-in-a-vm-of-your-own) works in the first three and in Ubuntu 24.04 | `image build` makes an image of each, and it has run a job |
 | Images for x64 | a Mac with an Intel processor | the same | an x64 image has run a job |
-| The first release | a decision by the maintainers | [Release](release.md) | `install.sh` and `install.ps1` download it, instead of building from the source |
+| The first release | GitHub running jobs again for the organisation, then a release day | [Release](release.md) | `install.sh` and `install.ps1` download it, instead of building from the source |
 
 ## Only the tests a change can break
 
