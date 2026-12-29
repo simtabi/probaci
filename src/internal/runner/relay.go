@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,9 +20,16 @@ const relayStart = 30 * time.Second
 
 func attachCLI(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin, cmd.Stdout = stdin, stdout
+	var said bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &said
 	cmd.WaitDelay = 5 * time.Second
-	return cmd.Run()
+	err := cmd.Run()
+	// What the runtime and the relay complain of is the only sign of why it did not start.
+	if text := strings.TrimSpace(said.String()); err != nil && text != "" {
+		lines := strings.Split(text, "\n")
+		err = fmt.Errorf("%w: %s", err, strings.Join(lines[max(0, len(lines)-5):], "; "))
+	}
+	return err
 }
 
 // startRelay gives a job a way to the AI replay server and to nothing else. It
@@ -90,7 +98,8 @@ func (c Container) startRelay(ctx context.Context, run runFunc, s *Spec) (stop f
 	case err = <-exited:
 		err = errors.Join(errors.New("the relay container stopped; the tools image may be older than this probaci, so build it again: "+config.ToolsImageBuild), err)
 	case <-timer.C:
-		err = fmt.Errorf("the relay container was not listening after %s", relayStart)
+		stop()
+		return nil, errors.Join(fmt.Errorf("the relay container was not listening after %s", relayStart), <-exited)
 	case <-ctx.Done():
 		err = ctx.Err()
 	}

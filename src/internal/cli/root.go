@@ -61,6 +61,11 @@ func Execute() int {
 		if c.HasParent() && c.Parent().Name() == "config" && c.Name() != "show" {
 			return nil // some of these repair a settings file that cannot be read
 		}
+		if c.CommandPath() == "probaci replay-relay" {
+			// It runs in a job's container as the person's own user, which may not
+			// read the image's home, and has no settings of its own.
+			return nil
+		}
 		mine, err := app.UseMachineSettings()
 		switch {
 		case err == nil:
