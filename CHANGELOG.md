@@ -203,6 +203,7 @@ other CI services there too.
 
 ### Fixed by a test on Windows and against a GitLab server
 
+- **On macOS another program could take over the replay server or the egress proxy** of a run with containers, for what connects through `127.0.0.1`: jobs then got its answers, and it saw their token. probaci now holds that address too.
 - The random part of a run ID is longer, 10 characters and not 6, so two runs of the same second do not get the same one.
 - **Jobs run on Windows with nothing but Git for Windows installed.** probaci finds the shell that comes with Git, which
   its installer leaves off the PATH. Before, a job without a container ended with "host runner needs sh on PATH". A job

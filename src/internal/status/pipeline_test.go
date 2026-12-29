@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -51,13 +52,13 @@ func runGitLab(t *testing.T, dir string, part int, env ...string) (string, bool)
 func TestTheGitLabFileWantsAPostedStatusForThisCommit(t *testing.T) {
 	testutil.RequireListen(t)
 	token, sha := randomHex(t), strings.Repeat("ab", 20)
-	answer := ""
+	var answer atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != token || r.URL.Path != "/api/v4/projects/7/repository/commits/"+sha+"/statuses" || r.URL.Query().Get("name") != "probaci/pre-push" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprint(w, answer)
+		fmt.Fprint(w, answer.Load())
 	}))
 	defer api.Close()
 	posted := func(id int, state string) string {
@@ -78,12 +79,12 @@ func TestTheGitLabFileWantsAPostedStatusForThisCommit(t *testing.T) {
 		{"such a job after a failure", "[" + posted(1, "failed") + `,{"id":2,"name":"probaci/pre-push","status":"success","description":null}]`, false},
 		{"not JSON", "<html>", false},
 	} {
-		answer = c.answer
+		answer.Store(c.answer)
 		if out, ok := runGitLab(t, t.TempDir(), 0, with...); ok != c.ok || strings.Contains(out, token) {
 			t.Errorf("%s: %v\n%s", c.name, ok, out)
 		}
 	}
-	answer = "[" + posted(1, "success") + "]"
+	answer.Store("[" + posted(1, "success") + "]")
 	if out, ok := runGitLab(t, t.TempDir(), 0, append(env, "PROBACI_READ_TOKEN=")...); ok || !strings.Contains(out, "PROBACI_READ_TOKEN is not set") {
 		t.Errorf("without a token: %s", out)
 	}

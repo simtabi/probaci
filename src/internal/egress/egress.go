@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/simtabi/probaci/src/internal/listen"
 	"github.com/simtabi/probaci/src/internal/report"
 )
 
@@ -117,11 +118,11 @@ type Proxy struct {
 
 // Start listens on addr ("127.0.0.1:0" for an ephemeral port).
 func Start(addr string) (*Proxy, error) {
-	ln, err := net.Listen("tcp", addr)
+	lns, err := listen.Open(addr)
 	if err != nil {
 		return nil, err
 	}
-	p := &Proxy{ln: ln, policies: map[string]Policy{}, tunnels: map[net.Conn]bool{}}
+	p := &Proxy{ln: lns[0], policies: map[string]Policy{}, tunnels: map[net.Conn]bool{}}
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	p.Dial = d.DialContext
 	p.dialOut = (&net.Dialer{Timeout: d.Timeout, Control: outward}).DialContext
@@ -132,7 +133,9 @@ func Start(addr string) (*Proxy, error) {
 	p.plain = transport(func(ctx context.Context, network, addr string) (net.Conn, error) { return p.Dial(ctx, network, addr) })
 	p.plainOut = transport(p.dialOut)
 	p.srv = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = p.srv.Serve(ln) }()
+	for _, ln := range lns {
+		go func() { _ = p.srv.Serve(ln) }()
+	}
 	return p, nil
 }
 

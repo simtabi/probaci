@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/simtabi/probaci/src/internal/listen"
 )
 
 // Provider maps a path prefix to an upstream and the env var SDKs read.
@@ -94,16 +96,18 @@ type Server struct {
 
 // Start listens on addr.
 func Start(addr string, opt Options) (*Server, error) {
-	ln, err := net.Listen("tcp", addr)
+	lns, err := listen.Open(addr)
 	if err != nil {
 		return nil, err
 	}
 	if opt.Client == nil {
 		opt.Client = &http.Client{Timeout: 5 * time.Minute}
 	}
-	s := &Server{opt: opt, ln: ln}
+	s := &Server{opt: opt, ln: lns[0]}
 	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = s.srv.Serve(ln) }()
+	for _, ln := range lns {
+		go func() { _ = s.srv.Serve(ln) }()
+	}
 	return s, nil
 }
 
