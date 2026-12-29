@@ -41,7 +41,7 @@ func TestGenerateValidatesForEveryFixture(t *testing.T) {
 			for _, j := range c.Jobs {
 				names[j.Name] = true
 			}
-			for _, b := range []string{"guardrails", "secret-scan"} {
+			for _, b := range []string{"guardrails", "secret-scan", "personal-data"} {
 				if !names[b] {
 					t.Errorf("builtin %s missing", b)
 				}
@@ -74,6 +74,8 @@ func TestParseRejects(t *testing.T) {
 		"dir absolute":      "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, dir: /etc}\n",
 		"image is a flag":   "version: 1\njobs:\n  - {name: a, kind: lint, tiers: [pre-push], run: x, image: --privileged}\n",
 		"images is a flag":  "version: 1\nimages: {node: --privileged}\njobs: []\n",
+		"unknown region":    "version: 1\njobs: []\npersonal_data: {regions: [EU, XX]}\n",
+		"no region":         "version: 1\njobs: []\npersonal_data: {regions: []}\n",
 		"service flag":      "version: 1\nservices: {db: {image: -v/:/host}}\njobs: []\n",
 	}
 	for name, raw := range cases {

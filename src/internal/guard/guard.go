@@ -27,6 +27,7 @@ import (
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/gitx"
+	"github.com/simtabi/probaci/src/internal/personal"
 	"github.com/simtabi/probaci/src/internal/report"
 	"github.com/simtabi/probaci/src/internal/secrets"
 )
@@ -48,6 +49,8 @@ const (
 	RulePaidEgress      = "paid-api-egress"
 	RuleApprovalInvalid = "approval-invalid"
 	RuleHiddenEdit      = "hidden-edit"
+	RuleSwitchedOff     = "check-switched-off"
+	RuleScriptWeakened  = "job-script-weakened"
 )
 
 // Input is what a guardrail check needs.
@@ -251,7 +254,7 @@ func Check(in Input) (*Result, error) {
 			if err != nil {
 				return nil, err
 			}
-			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
+			v = append(v, allowedValues(f, content(in, f), added, true)...)
 			continue
 		}
 		if strings.HasPrefix(f, ".probaci/recordings/") && st == "M" {
@@ -265,7 +268,7 @@ func Check(in Input) (*Result, error) {
 			if err != nil {
 				return nil, err
 			}
-			v = append(v, allowedSecrets(f, content(in, f), added, true)...)
+			v = append(v, allowedValues(f, content(in, f), added, true)...)
 			continue
 		}
 		added, removed, err := diffLines(in, base, f, st)
@@ -283,7 +286,7 @@ func Check(in Input) (*Result, error) {
 				v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: a.n, Message: "added " + m})
 			}
 		}
-		v = append(v, allowedSecrets(f, content(in, f), added, false)...)
+		v = append(v, allowedValues(f, content(in, f), added, false)...)
 		if isTest {
 			if dropped := countDecl(removed) - countDecl(added); dropped > 0 {
 				v = append(v, report.Violation{Rule: RuleTestsRemoved, File: f, Message: fmt.Sprintf("%d test declaration(s) removed", dropped)})
@@ -293,10 +296,12 @@ func Check(in Input) (*Result, error) {
 			v = append(v, thresholds(f, added, removed)...)
 			v = append(v, ignores(f, content(in, f), added)...)
 		}
+		v = append(v, switchedOff(in, base, f, st)...)
 		if isSnapshot(f) && countPrefix(removed, "exports[") > countPrefix(added, "exports[") {
 			v = append(v, report.Violation{Rule: RuleSnapshotDeleted, File: f, Message: "snapshot entries removed"})
 		}
 	}
+	v = append(v, scriptsWeakened(in, base, status)...)
 	res.Violations = v
 	n, err := ApplyApprovals(in.Root, rules, base, res.Violations)
 	if in.Staged || in.Committed {
@@ -443,12 +448,18 @@ func content(in Input, f string) string {
 	return string(b)
 }
 
-// allowedSecrets reports a marker that makes the secret scan pass over a value,
-// when the change brought either of the two. Text that only names the marker is not
-// reported. In code the marker itself is reported as a lint-disable, so markers is
-// false there.
-func allowedSecrets(f, text string, added []line, markers bool) []report.Violation {
-	if len(added) == 0 || !strings.Contains(text, secrets.AllowMarker) {
+// allowedValues reports a marker that makes the secret scan or the scan for personal data
+// pass over a value, when the change brought either of the two. Text that only names the
+// marker is not reported. In code the marker itself is reported as a lint-disable, so
+// markers is false there.
+func allowedValues(f, text string, added []line, markers bool) []report.Violation {
+	person := func(l string) bool { return personal.Suspicious(f, l) }
+	return append(allowed(f, text, added, markers, secrets.AllowMarker, "something that looks like a credential from the secret scan", secrets.Suspicious),
+		allowed(f, text, added, markers, personal.AllowMarker, "something that looks like personal data from the scan for it", person)...)
+}
+
+func allowed(f, text string, added []line, markers bool, marker, what string, suspicious func(string) bool) []report.Violation {
+	if len(added) == 0 || !strings.Contains(text, marker) {
 		return nil
 	}
 	isNew := map[int]bool{}
@@ -458,13 +469,13 @@ func allowedSecrets(f, text string, added []line, markers bool) []report.Violati
 	var v []report.Violation
 	lines := strings.Split(text, "\n")
 	for i, l := range lines {
-		if !strings.Contains(l, secrets.AllowMarker) || isNew[i+1] && !markers {
+		if !strings.Contains(l, marker) || isNew[i+1] && !markers {
 			continue
 		}
-		same := secrets.Suspicious(l)
-		next := i+1 < len(lines) && secrets.Suspicious(lines[i+1])
+		same := suspicious(l)
+		next := i+1 < len(lines) && suspicious(lines[i+1])
 		if (same || next) && isNew[i+1] || next && isNew[i+2] {
-			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: i + 1, Message: secrets.AllowMarker + " hides something that looks like a credential from the secret scan"})
+			v = append(v, report.Violation{Rule: RuleLintDisable, File: f, Line: i + 1, Message: marker + " hides " + what})
 		}
 	}
 	return v
@@ -819,6 +830,7 @@ func DiffConfig(before, after *config.Config) []report.Violation {
 	diffCoverage(add, o.Coverage, n.Coverage)
 	diffGuardrails(add, o.Guardrails, n.Guardrails)
 	diffAI(add, o.AI, n.AI)
+	diffPersonal(add, o.Personal, n.Personal)
 	for _, k := range changedKeys(o.Services, n.Services) {
 		add("service %s changed or removed", k)
 	}
@@ -829,7 +841,7 @@ func DiffConfig(before, after *config.Config) []report.Violation {
 		add("vm %s changed or removed", k)
 	}
 	// Images count through the jobs that use them; project is only a label.
-	for _, f := range changedFields(o, n, "Version", "Project", "Images", "Runner", "Tiers", "Jobs", "Services", "Secrets", "Guardrails", "Coverage", "AI", "VMs") {
+	for _, f := range changedFields(o, n, "Version", "Project", "Images", "Runner", "Tiers", "Jobs", "Services", "Secrets", "Guardrails", "Coverage", "AI", "VMs", "Personal") {
 		add("%s changed", f)
 	}
 	return v
@@ -971,6 +983,29 @@ func diffGuardrails(add addFunc, o, n config.Guardrails) {
 	}
 	for _, f := range changedFields(o, n, "Protected", "AgentIdentities", "ExtraSkipMarkers", "ExtraLintDisables", "MaxTestDrop", "RequireSignedApprovals", "ApprovalsFile", "BaseBranch") {
 		add("guardrails %s changed", f)
+	}
+}
+
+// diffPersonal reports a scan for personal data that looks for less or in fewer files. No
+// regions means all of them.
+func diffPersonal(add addFunc, o, n *config.PersonalData) {
+	var was, now config.PersonalData
+	if o != nil {
+		was = *o
+	}
+	if n != nil {
+		now = *n
+	}
+	if len(now.Regions) > 0 {
+		if len(was.Regions) == 0 {
+			add("personal_data looks at %s only", strings.Join(now.Regions, ", "))
+		}
+		for _, r := range missing(was.Regions, now.Regions) {
+			add("personal_data no longer looks at %s", r)
+		}
+	}
+	for _, g := range missing(now.Exclude, was.Exclude) {
+		add("personal_data no longer reads %s", g)
 	}
 }
 

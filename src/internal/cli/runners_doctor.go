@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -140,7 +139,7 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 			add("container runtime", "ok", s.Bin+" answers", "")
 		}
 	}
-	vmpal, _ := exec.LookPath("vmpal")
+	vmpal, _ := fleet.VMProgram()
 	images, err := fleet.States(ctx, "")
 	if err != nil {
 		add("images", "fail", err.Error(), "remove that file, then run probaci runners vm prepare for its VM")

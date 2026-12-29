@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -137,7 +138,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	if gitx.IsRepo(opt.Root) {
 		e.rec.Commit = gitx.HEAD(opt.Root)
 		e.rec.Branch = gitx.Branch(opt.Root)
-		e.rec.Dirty = gitx.Dirty(opt.Root)
+		e.rec.Dirty = gitx.Dirty(opt.Root) || gitx.SubmodulesChanged(opt.Root)
 	}
 	base := guard.ResolveBase(opt.Root, cfg)
 	e.rec.BaseCommit = base.Commit
@@ -164,11 +165,8 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 	}
 	// The tree may have changed since it was read above. Clean must hold on both
 	// sides of the copy, or the record would vouch for content in no commit.
-	if e.rec.Commit != "" && (gitx.HEAD(opt.Root) != e.rec.Commit || gitx.Dirty(opt.Root)) {
+	if e.rec.Commit != "" && (gitx.HEAD(opt.Root) != e.rec.Commit || gitx.Dirty(opt.Root) || gitx.SubmodulesChanged(opt.Root)) {
 		e.rec.Dirty = true
-	}
-	if fileExists(filepath.Join(opt.Root, ".gitmodules")) {
-		fmt.Fprintln(os.Stderr, "probaci: git submodules are not part of a run; jobs do not see their files")
 	}
 	if opt.Request.Relaxed != nil {
 		fmt.Fprintf(os.Stderr, "probaci: this run is partial and cannot be posted: %s\n", strings.Join(opt.Request.Relaxed, "; "))
@@ -181,7 +179,7 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		if it.Skip {
 			continue
 		}
-		if it.TIA {
+		if it.TIA || it.Only != nil {
 			e.chosen[it.Job.Name] = it
 		}
 		switch it.Job.Builtin {
@@ -283,6 +281,8 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		if r, ok := e.results[it.Job.Name]; ok {
 			if req.TIA && it.Job.TIA != "" && (!it.Skip || strings.HasPrefix(it.Reason, "--tia")) {
 				r.Selected = it.Reason
+			} else if it.Only != nil {
+				r.Selected = cmp.Or(r.Selected, it.Reason)
 			}
 			e.rec.Jobs = append(e.rec.Jobs, *r)
 		}
@@ -704,16 +704,23 @@ func (e *engine) job(ctx context.Context, j config.Job) *report.JobResult {
 	start := time.Now()
 	attempts := 0
 	var firstFailTests map[string]bool
+	narrowed, retried := e.chosen[j.Name].Only, false
 	for {
 		attempts++
 		code, parsed, status, reason := e.attempt(ctx, ex, j, env, secretEnv, vmCfg, logPath, work, out, attempts)
 		r.ExitCode, r.Status, r.Reason = code, status, reason
 		r.Failures, r.Tests = parsed.Failures, parsed.Tests
-		if status == report.StatusFail && attempts == 1 && j.Retries > 0 && ctx.Err() == nil {
-			firstFailTests = failedTests(parsed)
+		if narrowed != nil && ctx.Err() == nil && (status == report.StatusPass || status == report.StatusFail) && !ranAll(narrowed, parsed.Tests) {
+			// A test was renamed, or the tool did not find it by its name.
+			j.Run, narrowed = e.chosen[j.Name].Whole, nil
+			r.Selected = "every test: not every test that failed before ran by its name"
 			continue
 		}
-		if attempts == 2 && status == report.StatusPass {
+		if status == report.StatusFail && !retried && j.Retries > 0 && ctx.Err() == nil {
+			firstFailTests, retried = failedTests(parsed), true
+			continue
+		}
+		if retried && status == report.StatusPass {
 			r.Status = report.StatusFlaky
 			r.Reason = "failed on the first attempt, passed on the retry"
 			for t := range firstFailTests {
@@ -764,7 +771,9 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 			fmt.Fprintf(f, "probaci: service %s was started; probaci has no way to see when it is ready, so wait for it in run, or set ready under services\n", s)
 		}
 	}
-	if it, ok := e.chosen[j.Name]; ok {
+	if it, ok := e.chosen[j.Name]; ok && it.Only != nil && j.Run != it.Whole {
+		fmt.Fprintf(f, "probaci: --only-failed runs %s\n", it.Reason)
+	} else if ok && it.TIA {
 		if err := os.WriteFile(filepath.Join(out, "changed.txt"), []byte(strings.Join(it.Files, "\x00")), 0o644); err != nil {
 			f.Close()
 			return -1, report.Parsed{}, report.StatusError, err.Error()
@@ -781,7 +790,7 @@ func (e *engine) attempt(ctx context.Context, ex Executor, j config.Job, env, se
 		script = "(\n" + j.Install + "\n) || { echo 'probaci: install failed' >&2; exit 1; }\n" + script
 	}
 	if j.Tool != "" {
-		script = fmt.Sprintf("command -v %s >/dev/null 2>&1 || { echo 'probaci: required tool %s is not installed in this environment' >&2; exit 127; }\n%s", j.Tool, j.Tool, script)
+		script = toolCheck(j.Tool) + script
 	}
 	if e.inContainer() && vmCfg == nil {
 		script = fetchNodeTools(e.work, j) + fetchRustTools(j) + fetchPythonTools(j) + script

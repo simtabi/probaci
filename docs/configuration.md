@@ -18,6 +18,7 @@
 | `coverage` | none | threshold for the `coverage` builtin |
 | `hooks` | none | what happens before a run, after each job and after the run: [Hooks, events and reports](hooks.md) |
 | `ai` | offline | paid-API protection |
+| `personal_data` | none | what the `personal-data` job looks for and where: `regions` (`EU`, country codes; all when absent) and `exclude` (globs). See [Personal data](tools/personal-data.md) |
 | `vms` | none | the VMs that jobs with `vm:` run in: [their fields](#vms) |
 | `matrix` | none | accepted for older files, but nothing uses it: write one job per platform. `doctor` warns about it |
 | `remote` | see below | the trimmed GitHub workflow |
@@ -57,7 +58,7 @@
 | `name` | unique; used by `--job`, `explain`, `failures` |
 | `kind` | `format`, `lint`, `typecheck`, `secrets`, `test`, `integration`, `build`, `audit`, `license`, `image-scan`, `sbom`, `coverage`, `guardrail`, `e2e`, `perf`, `migration`, `eval`, `golden`, `install`, `sast`, `custom` |
 | `tiers` | any of `pre-commit`, `pre-push`, `full` |
-| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`) |
+| `run` / `builtin` | exactly one: a `sh -c` script, or a builtin (`secret-scan`, `guardrails`, `coverage`, `sbom`, `license`, `egress`, `golden`, `eval`, `versions`, `commitlint`, `personal-data`) |
 | `dir` | package directory, relative to the project root; an absolute path or one that climbs out of the project (`../x`) is a config error (exit 3) |
 | `install` | dependency install, run once per package per run with registry network. One that takes too long gives exit 6 and one that cannot reach the network exit 4, as for `run`; in a VM, before the job's script each time |
 | `image` | image key or digest-pinned reference; a value starting with `-` is a config error (exit 3), as it is under `images:` and `services:` |
@@ -176,6 +177,8 @@ services:
 | Go | the cache of `go test` leaves out packages that nothing changed for |
 | Vitest | `vitest related` |
 | Jest | `jest --findRelatedTests` |
+| Bun 1.4 and newer | `bun test --changed`, which follows imports from the changed files |
+| Playwright | the changed test files, when nothing else changed. Its own `--only-changed` follows what a test imports and not the pages it opens, so after any other change every test runs |
 | Pest 5 and newer | `pest --tia`, with a map of which test uses which file. probaci keeps the map between runs, outside the project |
 | pytest | testmon, where the project has `pytest-testmon` and runs in a container. probaci keeps its map of which test runs which line |
 | Rust workspaces | cargo-nextest runs the packages that changed and those that use them, where the project has `.config/nextest.toml`. Tests in documentation all run |
@@ -185,6 +188,17 @@ services:
 PHP projects with Pest 5 get an image with PCOV, which Pest needs to make its map. The first run with `--tia` runs every test to make it. After that a change to one class runs the tests of that class, and a change that no test uses runs none. A comment alone counts as no change. Pest compares with a git history of its own that probaci keeps beside the map; your repository is not touched. With Pest 4 or older, or PHPUnit, every test runs.
 
 With testmon and mix, too, the first run is a whole one, a change that no test uses runs none, and a test that failed is chosen again until it passes. What probaci keeps for them is thrown away when a file other than their source code changed, such as a template or a data file, as neither sees which test reads it. testmon leaves out coverage from `pytest-cov`, since some of the tests cannot reach a project's minimum. On the host every pytest test runs, because the project is at a new path each time.
+
+Tried on 2026-12-28 with one large open-source project each, on Linux arm64. A mistake was put into one file, and what `--tia` found was compared with a whole run. networkx got `pytest-testmon` for it, and clap a `.config/nextest.toml`:
+
+| Project | Whole run | First run with `--tia` | Nothing changed | One file changed | Failures found |
+|---|---|---|---|---|---|
+| spatie/laravel-data, Pest 5.5 | 1,411 tests, 21 s | 30 s | under 1 s | 116 tests, 5 s | 7 of 7 |
+| networkx, pytest | 9,792 tests, 134 s | 332 s | 3 s | 49 tests, 8 s | 49 of 49 |
+| phoenix, Elixir 1.18 | 1,205 tests, 57 to 113 s | 106 s | 5 s | 629 tests, 22 to 75 s | 145 of 145 |
+| clap, Rust | 1,412 tests, 48 s | no map is made | not tried | 9 tests, 29 s, in a package that no other uses | 5 of 5, in one that all others use, so every test ran |
+
+testmon makes the first run about two and a half times as long. In Rust most of the time is the compiler's.
 
 Everything runs when a lock file, a setting or a container file changed. When a whole run later fails in a test that the choice left out, probaci says so.
 

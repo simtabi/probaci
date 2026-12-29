@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -28,6 +29,15 @@ func Snapshot(root, dest string, staged bool) (int, error) {
 		if err != nil {
 			return copied, err
 		}
+		subs, err := gitx.Submodules(root, "")
+		if err != nil {
+			return copied, err
+		}
+		of, err := copySubmodules(subs, dest, "", !staged)
+		copied += of
+		if err != nil {
+			return copied, err
+		}
 		n, err := gitx.WriteLeftOut(root, dest)
 		if n > 0 {
 			fmt.Fprintf(os.Stderr, "probaci: %d file(s) that the sparse checkout leaves out are part of this run, as the index has them\n", n)
@@ -45,6 +55,11 @@ func repoSnapshot(root, dest string, staged bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return copyFiles(root, dest, files)
+}
+
+// copyFiles copies files of root as they are on disk, without probaci's own run state.
+func copyFiles(root, dest string, files []string) (int, error) {
 	n := 0
 	for _, f := range files {
 		if strings.HasPrefix(f, ".probaci/") && !strings.HasPrefix(f, ".probaci/recordings/") && f != ".probaci/approvals.yml" {
@@ -56,6 +71,59 @@ func repoSnapshot(root, dest string, staged bool) (int, error) {
 		}
 		if ok {
 			n++
+		}
+	}
+	return n, nil
+}
+
+// copySubmodules puts each submodule in its folder in dest, and those in it. With disk one
+// that is changed is copied as the project itself is; any other is written as the commit
+// that is recorded for it. above is the path of the repository they belong to.
+func copySubmodules(subs []gitx.Submodule, dest, above string, disk bool) (int, error) {
+	if len(subs) == 0 {
+		return 0, nil
+	}
+	to, err := os.OpenRoot(dest) // refuses a path that a link takes out of the copy
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = to.Close() }()
+	n := 0
+	for _, s := range subs {
+		name := path.Join(above, s.Path)
+		if s.Dir == "" {
+			fmt.Fprintf(os.Stderr, "probaci: the submodule %s is not checked out, so jobs do not see its files; \"git submodule update --init --recursive\" brings them\n", name)
+			continue
+		}
+		if err := to.MkdirAll(filepath.FromSlash(s.Path), 0o755); err != nil {
+			return n, fmt.Errorf("the submodule %s: %w", name, err)
+		}
+		in := filepath.Join(dest, filepath.FromSlash(s.Path))
+		changed := disk && s.Changed()
+		copied, rev := 0, s.Commit
+		if changed {
+			fmt.Fprintf(os.Stderr, "probaci: the submodule %s is not at the commit that is recorded for it, or has changes; this run has it as it is on disk\n", name)
+			rev = ""
+			files, err := s.Files()
+			if err != nil {
+				return n, err
+			}
+			copied, err = copyFiles(s.Dir, in, files)
+			if err != nil {
+				return n, err
+			}
+		} else if copied, err = s.Write(in); err != nil {
+			return n, err
+		}
+		n += copied
+		inner, err := s.Submodules(rev)
+		if err != nil {
+			return n, err
+		}
+		copied, err = copySubmodules(inner, in, name, changed)
+		n += copied
+		if err != nil {
+			return n, err
 		}
 	}
 	return n, nil
@@ -152,6 +220,15 @@ func CommittedSnapshot(ctx context.Context, root, dest string) (string, error) {
 	}
 	if err := os.Rename(from, dest); err != nil {
 		return "", err
+	}
+	if co.System == "git" {
+		subs, err := gitx.Submodules(root, rev)
+		if err != nil {
+			return "", err
+		}
+		if _, err := copySubmodules(subs, dest, "", false); err != nil {
+			return "", err
+		}
 	}
 	if dirty, err := co.Dirty(ctx); err == nil && dirty {
 		fmt.Fprintln(os.Stderr, "probaci: files that are changed or not committed are not part of this run")

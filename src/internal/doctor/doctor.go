@@ -150,6 +150,12 @@ func Run(root string, cfg *config.Config, cfgErr error) Report {
 			if isolation == "host" {
 				c.Status = "fail"
 			}
+			for _, name := range []string{"pwsh", "powershell"} {
+				if _, err := LookPath(name); err == nil {
+					c.Status, c.Detail = "warn", "no sh: a job without a container runs in PowerShell when every line is a program with plain words, and ends with exit 4 when one needs sh"
+					break
+				}
+			}
 		}
 		add(c)
 	}

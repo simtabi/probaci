@@ -31,6 +31,8 @@ type picture struct {
 	os       string            // runner.os, "" when it is not known
 	matrix   values            // the job's combination
 	computed bool              // the combination is not all known
+	names    map[string]any    // what else is known, by its whole name in lower case, such as inputs.x
+	env      map[string]string // variables that are known where the expression stands
 	needs    map[string]string // results of needed jobs that are known, by id in lower case
 	steps    map[string]bool   // ids of earlier steps, which passed, or the job would have stopped
 }
@@ -46,7 +48,14 @@ func (p picture) describe() string {
 // value looks up a name such as github.event_name. ok is false when it is not known.
 // Names on GitHub are the same in upper and lower case.
 func (p picture) value(name string) (v any, ok bool) {
+	if set, isEnv := strings.CutPrefix(name, "env."); isEnv {
+		v, ok := p.env[set]
+		return v, ok
+	}
 	name = strings.ToLower(name)
+	if v, ok := p.names[name]; ok {
+		return v, !exprRe.MatchString(asText(v))
+	}
 	pull := strings.HasPrefix(p.event, "pull_request")
 	switch name {
 	case "true":
@@ -63,18 +72,22 @@ func (p picture) value(name string) (v any, ok bool) {
 		}
 		return nil, p.event != ""
 	case "github.ref":
-		return "refs/pull/1/merge", pull
+		return localRef, pull
 	case "github.ref_type":
 		return "branch", pull
 	case "runner.os":
 		return p.os, p.os != ""
+	case "job.status":
+		return "success", p.steps != nil // or the job would have stopped
 	}
 	parts := strings.Split(name, ".")
 	switch {
 	case parts[0] == "matrix":
 		v, ok, isPart := p.matrix.find(strings.Join(parts[1:], "."))
-		_, isList := v.(list)
-		if isList || isPart || exprRe.MatchString(asText(v)) {
+		if l, isList := v.(list); isList {
+			return structureOf([]byte(l))
+		}
+		if isPart || exprRe.MatchString(asText(v)) {
 			return nil, false
 		}
 		return v, ok || !p.computed && p.matrix != nil // null when this combination lacks it
@@ -85,6 +98,50 @@ func (p picture) value(name string) (v any, ok bool) {
 		return "success", p.steps[parts[1]]
 	}
 	return nil, false
+}
+
+// localRef stands for the branch of a pull request in conditions. No text gets it.
+const localRef = "refs/pull/1/merge"
+
+// expr gives the value of one ${{ }}. The text of an input or a matrix value may hold
+// expressions itself, such as a secret, which then stand in its place.
+func (p picture) expr(whole string) (v any, ok bool) {
+	in := strings.TrimSpace(whole[3 : len(whole)-2])
+	if m := directRe.FindStringSubmatch(in); m != nil {
+		if strings.EqualFold(m[1], "matrix") && p.matrix != nil {
+			v, ok, isPart := p.matrix.find(m[2])
+			if l, isList := v.(list); isList {
+				return structureOf([]byte(l))
+			}
+			return v, !isPart && (ok || !p.computed)
+		}
+		if v, ok := p.names[strings.ToLower(in)]; ok {
+			return v, !hasOtherExpr(asText(v))
+		}
+	}
+	if len(in) > maxCondition {
+		return nil, false
+	}
+	e := &expression{rest: in, picture: p}
+	e.next()
+	res := e.or()
+	if e.broken || e.tok != "" || !res.known || strings.Contains(asText(res.value), localRef) {
+		return nil, false
+	}
+	return res.value, true
+}
+
+var directRe = regexp.MustCompile(`(?i)^(matrix|inputs)\.([a-z0-9_.-]+)$`)
+
+// text writes what is known into s. Any other expression stays, for the caller to list.
+func (p picture) text(s string) string {
+	return exprRe.ReplaceAllStringFunc(s, func(whole string) string {
+		v, ok := p.expr(whole)
+		if _, parts := v.(structure); !ok || parts {
+			return whole
+		}
+		return asText(v)
+	})
 }
 
 // truth evaluates an if:. Locally a job stops at its first failure, so at any point
@@ -136,6 +193,8 @@ func operandOf(v any) operand {
 		return operand{truthOf(x != 0), v, true}
 	case string:
 		return operand{truthOf(x != ""), v, true}
+	case structure:
+		return operand{yes, v, true}
 	}
 	return operand{no, nil, true}
 }
@@ -258,6 +317,8 @@ func number(v any) (float64, bool) {
 			n, err := strconv.ParseFloat(x, 64)
 			return n, err == nil
 		}
+	case structure:
+		return 0, false
 	}
 	return 0, true
 }
@@ -294,7 +355,7 @@ func (e *expression) unary() operand {
 
 // call reads the arguments of a function and gives its result.
 func (e *expression) call(name string) operand {
-	var args []string
+	var args []any
 	known := true
 	for !e.broken && !e.take(")") {
 		if len(args) > 0 && !e.take(",") {
@@ -302,7 +363,7 @@ func (e *expression) call(name string) operand {
 		}
 		a := e.or()
 		known = known && a.known
-		args = append(args, strings.ToLower(asText(a.value)))
+		args = append(args, a.value)
 	}
 	name = strings.ToLower(name)
 	switch name {
@@ -311,15 +372,11 @@ func (e *expression) call(name string) operand {
 	case "failure", "cancelled":
 		return operandOf(false)
 	}
-	if known && len(args) == 2 {
-		switch name {
-		case "contains":
-			return operandOf(strings.Contains(args[0], args[1]))
-		case "startswith":
-			return operandOf(strings.HasPrefix(args[0], args[1]))
-		case "endswith":
-			return operandOf(strings.HasSuffix(args[0], args[1]))
-		}
+	if !known || e.broken {
+		return operand{}
+	}
+	if v, ok := result(name, args); ok {
+		return operandOf(v)
 	}
 	return operand{}
 }

@@ -54,6 +54,8 @@ var DefaultImages = map[string]string{
 	"scala":       "sbtscala/scala-sbt:eclipse-temurin-21.0.8_9_1.11.7_3.7.3@sha256:fcdd8b9bfed60398f0d190c17f8032f55a56e4041bb23c2c18bde1512b8e3c72",
 	"osv-scanner": "ghcr.io/google/osv-scanner:v2.3.0@sha256:6421cdd773a54fad5fd991895b4f3840beba55a2f30a8182185919e13979a2c8",
 	"zizmor":      "ghcr.io/zizmorcore/zizmor:1.18.0@sha256:c5bbdb28b75702f181695d7a878e562ccb5c0a01847db87edda7476908d73dd6",
+	"groovy":      "groovy:5-jdk21-alpine@sha256:28b28ccf0a828242d2236cdaf390cb21b774b114c4a3e3fe9c623f76d58be2e4",
+	"nix":         "nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90",
 	// Semgrep publishes one image per release; resolved 2026-12-22.
 	"semgrep": "semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402",
 	"alpine":  "alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",

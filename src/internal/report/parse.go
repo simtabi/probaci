@@ -136,6 +136,10 @@ func parseGeneric(in ParseInput) []Failure {
 			add(f, false)
 			continue
 		}
+		if f, ok := nixBlock(in, lines, i); ok {
+			add(f, false)
+			continue
+		}
 		if f, warning, ok := denyBlock(in, lines, i); ok {
 			add(f, warning)
 			continue

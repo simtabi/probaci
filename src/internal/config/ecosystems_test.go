@@ -17,7 +17,7 @@ import (
 var downloads = map[string][]string{
 	"npm": {"registry.npmjs.org"}, "pnpm": {"registry.npmjs.org"}, "yarn": {"registry.yarnpkg.com"}, "bun": {"registry.npmjs.org"},
 	"composer": {"repo.packagist.org", "codeload.github.com"}, "go": {"proxy.golang.org", "sum.golang.org"},
-	"uv": {"pypi.org", "files.pythonhosted.org"}, "poetry": {"pypi.org", "files.pythonhosted.org"}, "python3": {"pypi.org", "files.pythonhosted.org"},
+	"uv": {"pypi.org", "files.pythonhosted.org"}, "poetry": {"pypi.org", "files.pythonhosted.org"}, "python3": {"pypi.org", "files.pythonhosted.org", "github.com", "release-assets.githubusercontent.com"},
 	"cargo": {"index.crates.io", "static.crates.io", "static.rust-lang.org"}, "mvn": {"repo.maven.apache.org"}, "gradle": {"repo.maven.apache.org", "plugins.gradle.org"},
 	"dotnet": {"api.nuget.org"}, "bundle": {"rubygems.org", "index.rubygems.org"}, "swift": {"github.com"},
 	"dart": {"pub.dev"}, "flutter": {"pub.dev"}, "mix": {"repo.hex.pm", "builds.hex.pm"},

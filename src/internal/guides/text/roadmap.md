@@ -16,11 +16,11 @@ flowchart LR
 | Part | What you get | State |
 |---|---|---|
 | 1 | results for each test in Bun, Node.js, Playwright, Rust and .NET; file and line for errors of Rust, .NET, Maven, Kotlin and Dart; known vulnerabilities in Swift, Dart and Elixir; commit statuses at GitLab | built |
-| 2 | `--tia`: only the tests a change can break | built for Go, Vitest, Jest, Pest 5, pytest, Rust and Elixir |
+| 2 | `--tia`: only the tests a change can break | built for Go, Vitest, Jest, Bun, Playwright, Pest 5, pytest, Rust and Elixir |
 | 3 | Buildkite, Azure Pipelines and CircleCI | built, and tested with stand-ins; a real job needs an account at each |
-| 4 | a VM or a rented server for each job on Linux | a rented server is built, for GitHub; VMs are not |
+| 4 | a VM or a rented server for each job on Linux | built: a rented server, for GitHub, and VMs of Incus. No VM has been made with it yet, only containers |
 | 5 | more services for tests, each with a check that it is ready | 23 more are built, 29 in all |
-| 6 | more languages | 23 more are built |
+| 6 | more languages | 29 more are built |
 | 7 | more linters and scanners in languages probaci already knew | built |
 | 8 | Jenkins, TeamCity, GoCD, Semaphore, Bitbucket, OneDev, Crow CI, HCP Terraform | looked at, and [not built](#do-not-fit-one-job-per-machine) |
 
@@ -38,8 +38,12 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 | sange starting probaci | a person who approves probaci in sange with a typed phrase | [sange](hooks.md#sange) | a push starts the run |
 | An image of macOS | a Mac with 78 GB free | [jobs in a VM](runners.md#jobs-in-a-vm) | a job of GitHub, GitLab, Gitea and Woodpecker each ends in one |
 | A real job in a Windows image | a repository with a Windows workflow | [jobs in a VM](runners.md#jobs-in-a-vm) | a GitHub job ends in it; jobs of GitLab and Gitea did |
+| VMs on Linux | a Linux computer with `/dev/kvm` | [VMs on Linux with Incus](runners.md#vms-on-linux-with-incus) | `runners image build` makes one, and a job ends in a clone of it |
+| PowerShell on Windows | a Windows without Git for Windows | `probaci run` in a project with a plain `go test ./...` | the job runs, and one with a pipe is refused |
+| The file for GitLab | a project at GitLab with a token | [the remote workflow](trust.md#the-trimmed-remote-workflow) | a merge request without the status fails |
+| Bazel, `nix flake check`, Microsoft.Testing.Platform | a real project of each | [what is recognised](detectors.md#what-is-recognised) | each passes once and fails once for a planted mistake |
 | Fedora | finding out what its setup waits for | `runners vm prepare` works in a VM that you set up | an image is made without anybody there |
-| Debian, Pop!_OS, Kali, Omarchy, Ubuntu 24.04, macOS before 27 | one try of each, from its installer to a job | the same | an image of each has run a job |
+| Debian, Kali, Arch, Omarchy, Pop!_OS, Ubuntu 24.04, macOS before 27 | one try of each, from its installer to a job | [`runners vm prepare`](runners.md#other-systems-in-a-vm-of-your-own) works in the first three and in Ubuntu 24.04 | `image build` makes an image of each, and it has run a job |
 | Images for x64 | a Mac with an Intel processor | the same | an x64 image has run a job |
 | The first release | a decision by the maintainers | [Release](release.md) | `install.sh` and `install.ps1` download it, instead of building from the source |
 
@@ -55,11 +59,10 @@ These parts are built and tested with stand-ins or in small. Each still needs so
 - The report says for each job what was chosen, or why everything ran.
 - When a full run fails in a test that the last selection left out, probaci says that the selection missed it.
 
-Built are Go, Vitest, Jest, Pest 5, pytest with testmon, Rust workspaces with cargo-nextest, and Elixir. The others could use:
+Built are Go, Vitest, Jest, Bun, Playwright, Pest 5, pytest with testmon, Rust workspaces with cargo-nextest, and Elixir. The others could use:
 
 | Language | What it would use | Chooses |
 |---|---|---|
-| JavaScript, TypeScript | `playwright test --only-changed`, `bun test --changed` | test files |
 | Java, Kotlin | Gradle's build cache; for Maven, its build cache extension | tasks, modules |
 | Scala | sbt `testQuick`, Mill `selective.run` | classes, modules |
 | .NET | `dotnet affected` | projects |
@@ -107,9 +110,9 @@ Bitrise, Octopus, Kraken CI and Scalr have agents too; none has a known mode for
 
 | When | Which |
 |---|---|
-| Work today | [43 kinds of project](detectors.md#what-is-recognised), from JavaScript, PHP, Python and Go to C++, Kubernetes, Scala and SQL |
-| By demand | GraphQL, Groovy, CloudFormation, Bicep, Nix, Bazel |
-| A job of your own is enough | D, Fortran, Ada, COBOL, Haxe, V, Mojo, Lean, Move, Prolog |
+| Work today | [49 kinds of project](detectors.md#what-is-recognised), from JavaScript, PHP, Python and Go to C++, Kubernetes, Scala and SQL |
+| By demand | Haxe, Prolog, D, Fortran, Ada |
+| A job of your own is enough | COBOL, V, Mojo, Lean, Move |
 
 Any language works today with a job you write yourself: a command, an image, and `junit:` if the tool writes such a file. [Configuration](configuration.md) shows the fields. A language counts as supported only after a real project ran with its real tools.
 

@@ -307,7 +307,7 @@ func (s *Server) workflowCheck(w http.ResponseWriter, r *http.Request) {
 	d := checkData{picker: p}
 	setup, err := fleet.Load()
 	if err == nil {
-		d.Report, err = fleet.CheckWorkflows(p.Root, setup.PoolsOn("github", "gitea", "forgejo"))
+		d.Report, err = setup.Check(p.Root)
 	}
 	switch {
 	case errors.Is(err, fleet.ErrNoWorkflows):

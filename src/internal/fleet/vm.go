@@ -3,13 +3,11 @@ package fleet
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +18,7 @@ import (
 	"github.com/simtabi/probaci/src/internal/store"
 )
 
-// A runner in a VM is one `vmpal run`: it clones the base VM, runs one job in the clone,
+// A runner in a VM is one `vmpal run`, or a script that does the same with Incus: it clones the base VM, runs one job in the clone,
 // and deletes the clone, also when it is stopped. It goes on without the supervisor, so
 // what the next supervisor needs to find it is in files beside its log:
 //
@@ -190,6 +188,17 @@ func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
 // security boundary. --isolated keeps this computer's folders, ports and clipboard, and
 // the network of its VMs, out of the clone.
 func VMArgs(p Pool, platform, guest, name, jit string) []string {
+	return append([]string{
+		"run", p.Base(), "--name", name, "--isolated", "--in-background",
+		"--cpus", strconv.Itoa(p.CPUs), "--memory", strings.ToUpper(p.Memory),
+		"--timeout", "24h", // the most it takes, counted from the start; see cloneLimit
+		"--copy-in", jit + ":probaci-jit",
+		"--",
+	}, inGuest(platform, guest)...)
+}
+
+// inGuest is the command that starts a platform's runner in a clone.
+func inGuest(platform, guest string) []string {
 	unix, windows := inClone, inWindows
 	switch platform {
 	case "gitlab":
@@ -207,38 +216,10 @@ func VMArgs(p Pool, platform, guest, name, jit string) []string {
 	case "circleci":
 		unix, windows = inCloneCircleCI, "" // and here
 	}
-	start := []string{"/bin/sh", "-c", unix}
 	if guest == "windows" {
-		start = []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windows}
+		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windows}
 	}
-	return append([]string{
-		"run", p.Base(), "--name", name, "--isolated", "--in-background",
-		"--cpus", strconv.Itoa(p.CPUs), "--memory", strings.ToUpper(p.Memory),
-		"--timeout", "24h", // the most it takes, counted from the start; see cloneLimit
-		"--copy-in", jit + ":probaci-jit",
-		"--",
-	}, start...)
-}
-
-// vmpal runs one command of VMPal's and returns what it prints.
-func vmpal(ctx context.Context, bin string, limit time.Duration, args ...string) (string, error) {
-	if bin == "" {
-		return "", exitcode.New(exitcode.Environment, "runners in a VM need VMPal and its vmpal command, which are for macOS")
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, args...).Output()
-	if err != nil {
-		if why := (*exitcode.Error)(nil); errors.As(context.Cause(ctx), &why) {
-			return "", why
-		}
-		var said *exec.ExitError
-		if errors.As(err, &said) && len(said.Stderr) > 0 {
-			err = errors.New(lastLine(string(said.Stderr)))
-		}
-		return "", exitcode.New(exitcode.Environment, "vmpal %s: %s", args[0], clean(err.Error()))
-	}
-	return string(out), nil
+	return []string{"/bin/sh", "-c", unix}
 }
 
 // CheckBase reports why jobs of a platform cannot run in clones of a VM.
@@ -268,20 +249,15 @@ func CheckBase(ctx context.Context, bin, name, platform string) error {
 }
 
 func checkBase(ctx context.Context, bin, name string) (vmInfo, error) {
-	var vm vmInfo
-	out, err := vmpal(ctx, bin, time.Minute, "info", name, "--json")
+	vm, err := makerOf(bin).info(ctx, name)
 	if err != nil {
 		return vm, fmt.Errorf("%w; probaci runners image build %q makes an image", err, name)
 	}
-	if err := json.Unmarshal([]byte(out), &vm); err != nil {
-		return vm, exitcode.New(exitcode.Environment, "vmpal describes %s in a form probaci does not know", name)
-	}
-	vm.Guest = strings.ToLower(vm.Guest)
 	switch {
 	case !slices.ContainsFunc(Systems, func(s System) bool { return s.Guest == vm.Guest }):
 		return vm, exitcode.New(exitcode.Environment, "%s is a %s VM; probaci can use those with Linux, macOS and Windows", name, clean(vm.Guest))
 	case vm.State != "stopped":
-		return vm, exitcode.New(exitcode.Environment, "%s is %s, and only a VM that is shut down can be cloned; vmpal stop %q shuts it down", name, clean(vm.State), name)
+		return vm, exitcode.New(exitcode.Environment, "%s is %s, and only a VM that is shut down can be cloned; %s stop %q shuts it down", name, clean(vm.State), filepath.Base(bin), name)
 	}
 	return vm, nil
 }
@@ -307,7 +283,11 @@ func (s *Supervisor) launchVM(c Connection, p Pool, m machine, registration stri
 	if err != nil {
 		return err
 	}
-	args := append([]string{"-c", around, "sh", file + "exit", file + "jit", s.VMPal}, VMArgs(p, c.Platform, image.Runs(), m.name, file+"jit")...)
+	job, err := makerOf(s.VMPal).job(context.Background(), p, c.Platform, image.Runs(), m.name, file+"jit")
+	if err != nil {
+		return err
+	}
+	args := append([]string{"-c", around, "sh", file + "exit", file + "jit"}, job...)
 	return detach(file+"lock", file+"raw", "/bin/sh", args...)
 }
 
@@ -343,7 +323,7 @@ func (s *Supervisor) vms() ([]machine, error) {
 	return found, nil
 }
 
-// haltVM asks vmpal to end, which deletes the clone, and makes it end after a minute.
+// haltVM asks that program to end, which deletes the clone, and makes it end after a minute.
 // What it leaves then is deleted by removeVM.
 func haltVM(m machine) error {
 	file, err := vmPath(m.name, "lock")
@@ -371,13 +351,13 @@ var haltWait = time.Minute
 
 // removeVM deletes the clone if one is left, and the files.
 func (s *Supervisor) removeVM(ctx context.Context, m machine) error {
-	there, err := vmList(ctx, s.VMPal)
+	there, err := makerOf(s.VMPal).list(ctx)
 	if err != nil {
 		return err
 	}
 	// Only a VM with exactly the name this program gave it.
 	if slices.ContainsFunc(there, func(v vmInfo) bool { return v.Name == m.name }) {
-		if _, err := vmpal(ctx, s.VMPal, 5*time.Minute, "delete", m.name, "--force", "--permanently"); err != nil {
+		if err := makerOf(s.VMPal).discard(ctx, m.name); err != nil {
 			return err
 		}
 	}

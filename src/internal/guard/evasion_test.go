@@ -114,6 +114,24 @@ func TestAnAllowedSecretIsReportedInAnyFile(t *testing.T) {
 	}
 }
 
+func TestAllowedPersonalDataIsReported(t *testing.T) {
+	t.Parallel()
+	marker := w("probaci:", "allow-personal-data")
+	number := "SSN 219" + "-09-" + "4218" // of the right form, and nobody's
+	for f, text := range map[string]string{
+		"notes.txt":  "# " + marker + "\n" + number + "\n",
+		"a.go":       "// " + marker + "\nvar x = 1\n",
+		"people.sql": "-- " + marker + "\nINSERT INTO p (email) VALUES ('x');\n",
+	} {
+		if got := violations(t, map[string]string{f: "a\n"}, map[string]string{f: "a\n" + text}); got[guard.RuleLintDisable] != 1 {
+			t.Errorf("%s: %v", f, got)
+		}
+	}
+	if got := violations(t, map[string]string{"docs/a.md": "a\n"}, map[string]string{"docs/a.md": "a\nWrite `" + marker + "` above a value.\n"}); got[guard.RuleLintDisable] != 0 {
+		t.Errorf("text that only names the marker: %v", got)
+	}
+}
+
 func TestACommittedRunJudgesTheCommit(t *testing.T) {
 	t.Parallel()
 	clean := "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"

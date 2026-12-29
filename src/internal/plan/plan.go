@@ -36,6 +36,8 @@ type Item struct {
 	Reason string
 	TIA    bool     // the job runs its tia command
 	Files  []string // the changed files it is given, from its folder
+	Only   []string // the tests that failed before, which the job's command now names
+	Whole  string   // the command that runs every test, when Only is set
 }
 
 // alwaysRun are builtins that a narrowed run still executes: skipping guardrails
@@ -117,6 +119,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 		return nil, fmt.Errorf("--tia leaves tests out, and the full tier is the run that leaves none out; use another tier")
 	}
 	passed, failed := map[string]bool{}, map[string]bool{}
+	tests := map[string][]string{}
 	if req.OnlyFailed {
 		if req.Last == nil {
 			return nil, fmt.Errorf("--only-failed needs a previous run in this worktree")
@@ -127,6 +130,7 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 				passed[j.Name] = true
 			}
 			failed[j.Name] = !passed[j.Name] && (j.Status != report.StatusSkipped || strings.HasPrefix(j.Reason, heldBack))
+			tests[j.Name] = failedTests(j)
 		}
 	}
 	var items []Item
@@ -170,6 +174,18 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 		}
 		items = append(items, it)
 	}
+	if !slices.ContainsFunc(items, needsEveryTest) {
+		for i := range items {
+			it := &items[i]
+			if it.Skip || it.TIA || it.Job.VM != "" {
+				continue
+			}
+			if run := onlyTests(it.Job, tests[it.Job.Name]); run != "" {
+				it.Only, it.Whole, it.Job.Run = tests[it.Job.Name], it.Job.Run, run
+				it.Reason = fmt.Sprintf("only the %d test(s) that failed in run %s", len(it.Only), req.Last.ID)
+			}
+		}
+	}
 	for n := range wanted {
 		if !found[n] {
 			names := make([]string, 0, len(jobs))
@@ -190,6 +206,11 @@ func Select(cfg *config.Config, req Request) ([]Item, error) {
 		}
 	}
 	return items, nil
+}
+
+// needsEveryTest reports whether a job reads what all tests leave behind.
+func needsEveryTest(it Item) bool {
+	return !it.Skip && (it.Job.Builtin == "coverage" || it.Job.Builtin == "golden")
 }
 
 // skippable refuses a --skip that names no job, which would hide a spelling mistake,

@@ -11,6 +11,10 @@ import (
 var (
 	// MSBuild, dotnet format and tsc: App.cs(4,26): error CS0029: text [App.csproj]
 	parenRe = regexp.MustCompile(`^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\): (error|warning) ([A-Z]+\d*): (.+)$`)
+	// Bicep: /work/main.bicep(2,7) : Error BCP055: text [https://aka.ms/...]
+	bicepRe = regexp.MustCompile(`^(.+?)\((\d+),\d+\) : (Error|Warning) ([\w-]+): (.+?)(?: \[https?://[^\]]+\])?$`)
+	// cfn-lint: a.yaml:6:7:6:16:E3002:text, with where it ends as well
+	cfnRe = regexp.MustCompile(`^(.+?):(\d+):\d+:\d+:\d+:([EWI]\d{4}):(.+)$`)
 	// Which project MSBuild was building.
 	projectRe = regexp.MustCompile(`\s\[[^\]]+proj(?:::[^\]]+)?\]$`)
 	// Maven: [ERROR] /work/App.java:[3,26] text
@@ -34,6 +38,9 @@ var (
 	// cargo-deny: error[banned]: text, then where, below it.
 	denyHead  = regexp.MustCompile(`^(error|warning)\[([a-z][\w-]+)\]: (.+)$`)
 	denyPlace = regexp.MustCompile(`^\s*┌─ (.+?):(\d+):\d+$`)
+	// Nix: error: text, then its place on the next line.
+	nixHead  = regexp.MustCompile(`^\s*error: (.+)$`)
+	nixPlace = regexp.MustCompile(`^\s+at (/.+?|\S+\.nix):(\d+):\d+:$`)
 	// Infection: 1) /work/src/Cart.php:14    [M] GreaterThanOrEqualTo [ID] 5bb6e9
 	mutantRe = regexp.MustCompile(`^\d+\) (\S.*?):(\d+)\s+\[M\] (\w+)`)
 	// xo: the file on a line of its own, then an indented line for each finding.
@@ -109,6 +116,12 @@ func compilerLine(in ParseInput, l string) (f Failure, warning, ok bool) {
 	if m := parenRe.FindStringSubmatch(l); m != nil {
 		return made(m[1], m[2], m[5], projectRe.ReplaceAllString(m[6], "")), m[4] == "warning", true
 	}
+	if m := bicepRe.FindStringSubmatch(l); m != nil {
+		return made(m[1], m[2], m[4], m[5]), m[3] == "Warning", true
+	}
+	if m := cfnRe.FindStringSubmatch(l); m != nil {
+		return made(m[1], m[2], m[3], m[4]), m[3][0] != 'E', true
+	}
 	if m := mavenRe.FindStringSubmatch(l); m != nil {
 		return made(m[2], m[3], "", m[5]), m[1] == "WARNING", true
 	}
@@ -138,6 +151,20 @@ func compilerLine(in ParseInput, l string) (f Failure, warning, ok bool) {
 		return made(folder+m[3], m[4], m[5], m[1]), false, true
 	}
 	return f, false, false
+}
+
+// nixBlock reads a fault that Nix found at lines[i], and its place on the next line.
+func nixBlock(in ParseInput, lines []string, i int) (f Failure, ok bool) {
+	head := nixHead.FindStringSubmatch(lines[i])
+	if head == nil || i+1 == len(lines) {
+		return f, false
+	}
+	at := nixPlace.FindStringSubmatch(lines[i+1])
+	if at == nil {
+		return f, false
+	}
+	line, _ := strconv.Atoi(at[2])
+	return Failure{Job: in.Job, Check: in.Kind, File: in.rel(at[1]), Line: line, Message: head[1]}, true
 }
 
 // denyBlock reads what cargo-deny found at lines[i], and its place on the next line.

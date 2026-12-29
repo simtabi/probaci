@@ -1,0 +1,8 @@
+type Query {
+  shop(id: ID!): Shop
+}
+
+type Shop {
+  id: ID!
+  name: String
+}

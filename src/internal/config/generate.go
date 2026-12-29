@@ -80,6 +80,7 @@ func Generate(res *detect.Result) *Config {
 		Job{Name: "sbom", Kind: detect.KindSBOM, Builtin: "sbom", Tiers: []string{"pre-push", "full"}},
 		Job{Name: "license", Kind: detect.KindLicense, Builtin: "license", Tiers: []string{"pre-push", "full"}},
 		Job{Name: "egress", Kind: detect.KindGuardrail, Builtin: "egress", Tiers: []string{"pre-push", "full"}},
+		Job{Name: "personal-data", Kind: "custom", Builtin: "personal-data", Tiers: []string{"full"}},
 	)
 	if cov := coverageFor(res); cov != nil {
 		c.Coverage = cov

@@ -3,12 +3,12 @@ package fleet
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -183,7 +183,7 @@ func LastWork() (Work, error) {
 
 // Workshop makes and changes images, one at a time for this user.
 type Workshop struct {
-	VMPal string
+	VMPal string       // or Incus: what VMProgram finds
 	Say   func(string) // told each step
 }
 
@@ -248,9 +248,17 @@ func Possible(name, from, processor string, c Choice) error {
 	return nil
 }
 
+// vmDisk is where the VMs of this computer are.
+func vmDisk() (string, error) {
+	if runtime.GOOS == "linux" {
+		return "/var/lib/incus", nil
+	}
+	return os.UserHomeDir()
+}
+
 // Room says that there is too little space to make an image, or nothing.
 func Room(system, processor string) error {
-	home, err := os.UserHomeDir()
+	home, err := vmDisk()
 	if err != nil {
 		return err
 	}
@@ -277,7 +285,7 @@ var lookEvery = 2 * time.Second // shorter in tests
 // watchRoom ends the context when other programs, or the VM itself, take the space.
 func watchRoom(ctx context.Context) (context.Context, func()) {
 	ctx, end := context.WithCancelCause(ctx)
-	home, err := os.UserHomeDir()
+	home, err := vmDisk()
 	if err != nil { // Room has said so
 		return ctx, func() { end(nil) }
 	}
@@ -315,7 +323,7 @@ func (w Workshop) Build(ctx context.Context, name, system, processor string, c C
 }
 
 func (w Workshop) build(ctx context.Context, name, from, processor string, c Choice, say func(string)) (made VMImage, err error) {
-	there, err := vmList(ctx, w.VMPal)
+	there, err := makerOf(w.VMPal).list(ctx)
 	if err != nil {
 		return made, err
 	}
@@ -337,24 +345,19 @@ func (w Workshop) build(ctx context.Context, name, from, processor string, c Cho
 			err = errors.Join(err, w.discard(context.WithoutCancel(ctx), name))
 		}
 	}()
-	args := []string{"create", of.From[processor], "--name", name, "--cpus", "4", "--memory", "8", "--disk", "60", "--wait", "--timeout", "3h", "--json"}
 	password := ""
-	switch of.Guest {
-	case "linux":
-		args = append(args, "--terminal-only")
-	case "macos": // it asks for the password of its account before anything runs as root
+	if of.Guest == "macos" { // it asks for the password of its account before anything runs as root
 		dir, err := os.MkdirTemp("", "probaci-new-")
 		if err != nil {
 			return made, err
 		}
 		defer os.RemoveAll(dir)
 		password = filepath.Join(dir, "password") // vmpal makes it, for this user only
-		args = append(args, "--password-file", password)
 	}
-	if _, err = vmpal(ctx, w.VMPal, 3*time.Hour+time.Minute, args...); err != nil {
+	if err = makerOf(w.VMPal).create(ctx, name, of, processor, password); err != nil {
 		return made, err
 	}
-	if _, err = vmpal(ctx, w.VMPal, 6*time.Minute, "stop", name); err != nil {
+	if err = makerOf(w.VMPal).stop(ctx, name); err != nil {
 		return made, err
 	}
 	made, err = w.fill(ctx, name, password, c, say)
@@ -367,12 +370,12 @@ func (w Workshop) build(ctx context.Context, name, from, processor string, c Cho
 
 // discard deletes a VM for good, if it is there.
 func (w Workshop) discard(ctx context.Context, name string) error {
-	there, err := vmList(ctx, w.VMPal)
+	there, err := makerOf(w.VMPal).list(ctx)
 	if err != nil {
 		return err
 	}
 	if slices.ContainsFunc(there, func(v vmInfo) bool { return v.Name == name }) {
-		_, err = vmpal(ctx, w.VMPal, 5*time.Minute, "delete", name, "--force", "--permanently")
+		err = makerOf(w.VMPal).discard(ctx, name)
 	}
 	return err
 }
@@ -419,8 +422,7 @@ func (i VMImage) keep() error {
 
 func (w Workshop) shut(ctx context.Context, name string, say func(string)) error {
 	say("shutting " + name + " down")
-	_, err := vmpal(ctx, w.VMPal, 6*time.Minute, "stop", name)
-	return err
+	return makerOf(w.VMPal).stop(ctx, name)
 }
 
 // fill starts a VM, installs the choice, and shuts it down again. After an error it may
@@ -471,30 +473,12 @@ func (w Workshop) install(ctx context.Context, name, guest, password string, c C
 		return "", err
 	}
 	say("starting " + name)
-	start := []string{"start", name, "--background", "--wait"}
-	if _, err = vmpal(ctx, w.VMPal, 15*time.Minute, start...); err != nil && ctx.Err() == nil {
+	if err = makerOf(w.VMPal).start(ctx, name); err != nil && ctx.Err() == nil {
 		say("it did not start; trying once more")
-		_, err = vmpal(ctx, w.VMPal, 15*time.Minute, start...)
+		err = makerOf(w.VMPal).start(ctx, name)
 	}
 	if err != nil {
 		return "", err
-	}
-	to, run := "/tmp/probaci-prepare.sh", []string{"--admin", "--timeout", "2h", "--", "/bin/bash", "/tmp/probaci-prepare.sh"}
-	switch guest {
-	case "macos": // vmpal's --admin waits there for someone to agree in the VM, so sudo does it
-		to, run = "probaci-prepare.sh", []string{"--timeout", "2h", "--", "/bin/bash", "probaci-prepare.sh"}
-	case "windows":
-		to = `C:\Users\Public\probaci-prepare.ps1`
-		run = []string{"--admin", "--timeout", "2h", "--", "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", to}
-	}
-	copies := [][2]string{{f.Name(), to}}
-	if password != "" {
-		copies = append(copies, [2]string{password, "probaci-password"})
-	}
-	for _, c := range copies {
-		if _, err := vmpal(ctx, w.VMPal, 5*time.Minute, "cp", c[0], name+":"+c[1]); err != nil {
-			return "", err
-		}
 	}
 	var names []string
 	for _, it := range c.Items(guest, "arm64") { // or x64, for which there may be one more
@@ -506,7 +490,7 @@ func (w Workshop) install(ctx context.Context, name, guest, password string, c C
 		names = append(names, "Docker")
 	}
 	say("installing " + strings.Join(names, ", ") + " and the tools in it, and starting each once; this takes some minutes")
-	said, err = vmpal(ctx, w.VMPal, 2*time.Hour, append([]string{"exec", name}, run...)...)
+	said, err = makerOf(w.VMPal).fill(ctx, name, guest, f.Name(), password)
 	if err != nil {
 		return "", err
 	}
@@ -540,7 +524,7 @@ func (w Workshop) Refresh(ctx context.Context, name string) (fresh VMImage, err 
 		if err != nil {
 			return err
 		}
-		next, old := beside(name, " next"), beside(name, " old")
+		next, old := beside(name, "-next"), beside(name, "-old")
 		if err := errors.Join(Possible(next, was.System, was.Processor, was.Choice), Room(was.System, was.Processor)); err != nil {
 			return err
 		}
@@ -550,11 +534,11 @@ func (w Workshop) Refresh(ctx context.Context, name string) (fresh VMImage, err 
 		say("putting the new " + name + " in the place of the old one")
 		// Not ctx: this is quick, and half of it would leave no image of this name.
 		ctx := context.WithoutCancel(ctx)
-		if _, err := vmpal(ctx, w.VMPal, time.Minute, "set", name, "--name", old); err != nil {
+		if err := makerOf(w.VMPal).rename(ctx, name, old); err != nil {
 			return errors.Join(err, w.discard(ctx, next), forget(next))
 		}
-		if _, err := vmpal(ctx, w.VMPal, time.Minute, "set", next, "--name", name); err != nil {
-			_, back := vmpal(ctx, w.VMPal, time.Minute, "set", old, "--name", name)
+		if err := makerOf(w.VMPal).rename(ctx, next, name); err != nil {
+			back := makerOf(w.VMPal).rename(ctx, old, name)
 			return errors.Join(err, back, w.discard(ctx, next), forget(next))
 		}
 		fresh.Name = name
@@ -566,7 +550,8 @@ func (w Workshop) Refresh(ctx context.Context, name string) (fresh VMImage, err 
 // beside is a name for a second VM, no longer than a name may be.
 func beside(name, what string) string { return name[:min(len(name), 63-len(what))] + what }
 
-// Remove puts an image that probaci made and no pool uses into VMPal's Trash.
+// Remove puts an image that probaci made and no pool uses into VMPal's Trash. Incus
+// has none.
 func (w Workshop) Remove(ctx context.Context, name string) error {
 	return w.work(ctx, "remove", name, func(say func(string)) error {
 		if _, err := w.own(ctx, name); err != nil {
@@ -579,8 +564,12 @@ func (w Workshop) Remove(ctx context.Context, name string) error {
 		if pools := s.Using(name); len(pools) > 0 {
 			return exitcode.New(exitcode.Usage, "the pool %s uses %s; change or remove that first", strings.Join(pools, ", "), name)
 		}
-		say("moving " + name + " to the Trash")
-		if _, err := vmpal(ctx, w.VMPal, 5*time.Minute, "delete", name); err != nil {
+		if KeepsRemoved() {
+			say("moving " + name + " to the Trash")
+		} else {
+			say("deleting " + name)
+		}
+		if err := makerOf(w.VMPal).remove(ctx, name); err != nil {
 			return err
 		}
 		return forget(name)
@@ -619,7 +608,7 @@ func States(ctx context.Context, bin string) ([]ImageState, error) {
 	}
 	var there []vmInfo
 	if bin != "" && len(all) > 0 {
-		if there, err = vmList(ctx, bin); err != nil {
+		if there, err = makerOf(bin).list(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -649,20 +638,5 @@ func stateOf(i ImageState, there []vmInfo) string {
 	return "ready"
 }
 
-// vmInfo is what VMPal says of a VM.
+// vmInfo is what VMPal or Incus says of a VM.
 type vmInfo struct{ ID, Name, Guest, State string }
-
-func vmList(ctx context.Context, bin string) ([]vmInfo, error) {
-	out, err := vmpal(ctx, bin, time.Minute, "list", "--json")
-	if err != nil {
-		return nil, err
-	}
-	var there struct{ VMs []vmInfo }
-	if err := json.Unmarshal([]byte(out), &there); err != nil {
-		return nil, exitcode.New(exitcode.Environment, "vmpal lists its VMs in a form probaci does not know")
-	}
-	for i := range there.VMs {
-		there.VMs[i].Guest = strings.ToLower(there.VMs[i].Guest)
-	}
-	return there.VMs, nil
-}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -27,7 +26,7 @@ probaci knows and the tools jobs call. Each download is checked against the chec
 makers published, and each runner is started once. A job then gets a clone of the VM,
 where all of it is ready as soon as the clone has started.
 
-This needs a Mac with VMPal and its vmpal command.`,
+This needs a Mac with VMPal and its vmpal command, or Linux with Incus.`,
 	}
 	c.AddCommand(imageBuild(g), imageList(g), imageShow(g), imageCheck(g), imageRefresh(g), imageRemove(g))
 	return c
@@ -42,7 +41,7 @@ func choiceFlags(c *cobra.Command) *fleet.Choice {
 
 // workshop works on images and says each step on the error stream, until Ctrl-C.
 func workshop(cc *cobra.Command) (context.Context, context.CancelFunc, fleet.Workshop) {
-	bin, _ := exec.LookPath("vmpal")
+	bin, _ := fleet.VMProgram()
 	ctx, stop := signal.NotifyContext(cc.Context(), os.Interrupt, syscall.SIGTERM)
 	return ctx, stop, fleet.Workshop{VMPal: bin, Say: func(text string) { fmt.Fprintln(cc.ErrOrStderr(), text) }}
 }
@@ -68,13 +67,17 @@ func imageBuild(g *globals) *cobra.Command {
 	var choice *fleet.Choice
 	c := &cobra.Command{
 		Use: "build [name]", Short: "Make an image: a new VM with the runners and tools in it",
-		Long: `build makes a new VM with VMPal, installs all runners for its system in it, starts each of
+		Long: `build makes a new VM, installs all runners for its system in it, starts each of
 them once, and shuts the VM down. The first image of a system takes longest, because the
 system is downloaded. When something fails, or on Ctrl-C, the VM is deleted again.
 
 An image for x64 also runs on a Mac with Apple silicon, where its processor is emulated,
 so its jobs are slower. macOS is for arm64 only, and a Mac runs two such VMs at once.
-Docker is in Linux images only. Windows needs a licence of yours.`,
+Docker is in Linux images only. Windows needs a licence of yours.
+
+On Linux the VM is made with Incus, of ubuntu or centos, for this computer's own processor.
+That needs /dev/kvm. Where there is none, vm prepare readies a container of Incus instead,
+whose jobs share this computer's kernel.`,
 		Example: "  probaci runners image build\n  probaci runners image build ubuntu-x64 --processor x64\n  probaci runners image build --system windows\n  probaci runners image build --system centos\n  probaci runners image build small --only github --dry-run",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
@@ -82,7 +85,7 @@ Docker is in Linux images only. Windows needs a licence of yours.`,
 			if system != "ubuntu" {
 				name += "-" + system
 			}
-			if processor != "arm64" {
+			if processor != fleet.HostProcessor() {
 				name += "-" + processor
 			}
 			if len(args) == 1 {
@@ -120,7 +123,7 @@ Docker is in Linux images only. Windows needs a licence of yours.`,
 		},
 	}
 	c.Flags().StringVar(&system, "system", "ubuntu", "the system in it: ubuntu, centos, windows or macos")
-	c.Flags().StringVar(&processor, "processor", "arm64", "arm64 or x64")
+	c.Flags().StringVar(&processor, "processor", fleet.HostProcessor(), "arm64 or x64")
 	choice = choiceFlags(c)
 	dryRun(c, &dry)
 	return c
@@ -128,7 +131,7 @@ Docker is in Linux images only. Windows needs a licence of yours.`,
 
 // imageStates lists the images, or the one that is named.
 func imageStates(cc *cobra.Command, args []string) ([]fleet.ImageState, error) {
-	bin, _ := exec.LookPath("vmpal")
+	bin, _ := fleet.VMProgram()
 	all, err := fleet.States(cc.Context(), bin)
 	if err != nil || len(args) == 0 {
 		return all, err
@@ -203,14 +206,14 @@ func imageShow(g *globals) *cobra.Command {
 func imageCheck(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use: "check [name]", Short: "Check that images are there, shut down and up to date",
-		Long: `check compares each image with VMPal and with the versions this probaci installs. It
+		Long: `check compares each image with its VM and with the versions this probaci installs. It
 starts no VM and changes nothing. It exits 1 when jobs cannot run in clones of an image,
 or when it holds other versions; probaci runners image refresh renews it then.`,
 		Example: "  probaci runners image check\n  probaci runners image check probaci-base --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
-			if _, err := exec.LookPath("vmpal"); err != nil {
-				return exitcode.New(exitcode.Environment, "images need VMPal and its vmpal command, which are for macOS")
+			if _, err := fleet.VMProgram(); err != nil {
+				return exitcode.New(exitcode.Environment, fleet.NoVMs)
 			}
 			all, err := imageStates(cc, args)
 			if err != nil {
@@ -240,7 +243,7 @@ or when it holds other versions; probaci runners image refresh renews it then.`,
 func imageWhy(i fleet.ImageState) string {
 	switch i.State {
 	case "gone":
-		return "VMPal has no such VM any more"
+		return "there is no such VM any more"
 	case "replaced":
 		return "the VM of this name is not the one that was readied; probaci runners vm prepare readies it"
 	case "busy":
@@ -276,9 +279,9 @@ It works on images that probaci made. For a VM of yours, use probaci runners vm 
 func imageRemove(g *globals) *cobra.Command {
 	var yes bool
 	c := &cobra.Command{
-		Use: "remove <name>", Short: "Move an image that probaci made to VMPal's Trash",
-		Long: `remove moves an image to the Trash, from which VMPal can bring it back. It asks first;
---yes answers for you. An image that a pool uses stays, and so does a VM that probaci did
+		Use: "remove <name>", Short: "Remove an image that probaci made",
+		Long: `remove moves an image to the Trash, from which VMPal can bring it back; Incus has no
+Trash, so there it is deleted for good. It asks first; --yes answers for you. An image that a pool uses stays, and so does a VM that probaci did
 not make.`,
 		Example: "  probaci runners image remove probaci-base-x64",
 		Args:    cobra.ExactArgs(1),
@@ -287,7 +290,7 @@ not make.`,
 				if g.json || !output.IsTerminal(os.Stdin) {
 					return exitcode.New(exitcode.Usage, "removing an image needs an answer from a person at a terminal, or --yes")
 				}
-				if err := ask(cc.InOrStdin(), os.Stderr, []question{{"Move the image " + args[0] + " to the Trash", &yes}}); err != nil {
+				if err := ask(cc.InOrStdin(), os.Stderr, []question{{removal(args[0]), &yes}}); err != nil {
 					return err
 				}
 				if !yes {
@@ -299,9 +302,16 @@ not make.`,
 			if err := shop.Remove(ctx, args[0]); err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]any{"image": args[0], "removed": true}, func(w io.Writer) { fmt.Fprintf(w, "%s is in the Trash\n", args[0]) })
+			return printer(g).Emit(map[string]any{"image": args[0], "removed": true}, func(w io.Writer) { fmt.Fprintf(w, "%s is removed\n", args[0]) })
 		},
 	}
 	c.Flags().BoolVar(&yes, "yes", false, "do not ask")
 	return c
+}
+
+func removal(image string) string {
+	if fleet.KeepsRemoved() {
+		return "Move the image " + image + " to the Trash"
+	}
+	return "Delete the image " + image + " for good"
 }

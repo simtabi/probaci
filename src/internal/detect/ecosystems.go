@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -29,12 +30,17 @@ type nodeDetector struct{}
 
 func (nodeDetector) Name() string { return "node" }
 
+// nodeAlias is a version that names another package, or a folder.
+var nodeAlias = regexp.MustCompile(`^(?:(?:workspace|npm):(@?[^@*^~]+)@.*|(?:file|link|portal):(\.[^#]*))$`)
+
 type packageJSON struct {
 	Name            string            `json:"name"`
 	PackageManager  string            `json:"packageManager"`
 	Scripts         map[string]string `json:"scripts"`
 	Dependencies    map[string]string `json:"dependencies"`
 	DevDependencies map[string]string `json:"devDependencies"`
+	Peers           map[string]string `json:"peerDependencies"`
+	Optional        map[string]string `json:"optionalDependencies"`
 	Workspaces      json.RawMessage   `json:"workspaces"`
 	Engines         map[string]string `json:"engines"`
 }
@@ -56,9 +62,14 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	for k, v := range pj.DevDependencies {
 		deps[k] = v
 	}
-	for k, v := range deps {
-		if strings.HasPrefix(v, "workspace:") || strings.HasPrefix(v, "file:") {
+	// A workspace links a package of its own whatever version is asked for, so every name
+	// counts; those of no package here are dropped later.
+	for _, group := range []map[string]string{deps, pj.Peers, pj.Optional} {
+		for k, v := range group {
 			p.DependsOn = append(p.DependsOn, k)
+			if m := nodeAlias.FindStringSubmatch(v); m != nil {
+				p.DependsOn = append(p.DependsOn, m[1]+m[2])
+			}
 		}
 	}
 	if _, ok := deps["typescript"]; ok || t.Exists(join(dir, "tsconfig.json")) {
@@ -184,6 +195,12 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if pj.Scripts["test"] != "" && !strings.Contains(pj.Scripts["test"], "no test specified") {
 		c := Check{Name: "test", Kind: KindTest, Run: run("test"), Tiers: pp, Paths: paths}
 		c.Run, c.JUnit = reported(pm, pj.Scripts, "test", c.Run)
+		script := strings.TrimSpace(pj.Scripts["test"])
+		if c.JUnit != "" && bunTest.MatchString(script) {
+			c.TIA = bunAffected(c.Run)
+		} else if c.JUnit != "" && playwrightTest.MatchString(script) {
+			c.TIA = playwrightAffected(c.Run)
+		}
 		if contains(p.TestFrameworks, "vitest") {
 			c.Run = exec + " vitest run --reporter=default --reporter=junit --outputFile=\"$PROBACI_OUT/junit.xml\""
 			c.TIA = "xargs -0 " + exec + " vitest related --run --passWithNoTests --reporter=default --reporter=junit --outputFile=\"$PROBACI_OUT/junit.xml\" < \"$PROBACI_OUT/changed.txt\""
@@ -206,6 +223,9 @@ func (nodeDetector) Detect(t Tree, dir string) (*Package, bool) {
 		if s := pj.Scripts["test:e2e"]; s != "" {
 			c := Check{Name: "e2e", Kind: KindE2E, Tiers: full}
 			c.Run, c.JUnit = reported(pm, pj.Scripts, "test:e2e", run("test:e2e"))
+			if c.JUnit != "" && playwrightTest.MatchString(strings.TrimSpace(s)) {
+				c.TIA = playwrightAffected(c.Run)
+			}
 			p.Checks = append(p.Checks, c)
 		}
 	}
@@ -1277,26 +1297,133 @@ func (dotnetDetector) Detect(t Tree, dir string) (*Package, bool) {
 	if v := t.Read(join(dir, "global.json")); v != "" {
 		p.VersionFiles["global.json"] = "present"
 	}
-	p.Install = locked(p, "dotnet restore", "dotnet restore --locked-mode")
+	targets := dotnetTargets(sln, proj)
+	p.Install = locked(p, eachTarget(targets, "dotnet restore", ""), eachTarget(targets, "dotnet restore", "--locked-mode"))
 	p.Formatters = []string{"dotnet format"}
 	paths := []string{"**/*.cs", "**/*.fs", "**/*.vb", "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "*.sln", "*.slnx"}
 	manifests := []string{t.Read(join(dir, "Directory.Packages.props"))}
 	for _, f := range slices.Concat(t.below(dir, "*.csproj"), t.below(dir, "*.fsproj"), t.below(dir, "*.vbproj")) {
 		manifests = append(manifests, t.Read(f))
 	}
-	test := Check{Name: "test", Kind: KindTest, Run: "dotnet test --no-restore", Tiers: pp, Paths: paths}
-	if reportsTRX(t, dir, sln, proj) {
-		test.Run += ` --logger trx --results-directory "$PROBACI_OUT"`
-		test.JUnit = "$PROBACI_OUT/*.trx"
-	}
+	test := Check{Name: "test", Kind: KindTest, Tiers: pp, Paths: paths}
+	test.Run, test.JUnit = dotnetTest(t, dir, sln, proj, targets)
 	p.Checks = append(p.Checks,
-		Check{Name: "format", Kind: KindFormat, Run: "dotnet format --verify-no-changes", Tiers: pc, Paths: paths},
-		Check{Name: "build", Kind: KindBuild, Run: "dotnet build --no-restore", Tiers: pp, Paths: paths},
+		Check{Name: "format", Kind: KindFormat, Run: eachTarget(targets, "dotnet format", "--verify-no-changes"), Tiers: pc, Paths: paths},
+		Check{Name: "build", Kind: KindBuild, Run: eachTarget(targets, "dotnet build", "--no-restore"), Tiers: pp, Paths: paths},
 		test,
-		Check{Name: "audit", Kind: KindAudit, Run: dotnetAudit, Tiers: pp, Network: "registry", Paths: paths})
+		Check{Name: "audit", Kind: KindAudit, Run: dotnetAudit(targets), Tiers: pp, Network: "registry", Paths: paths})
 	p.AIProviders = aiProviders(manifests...)
 	p.Services = servicesIn(t, dir, manifests...)
 	return p, true
+}
+
+// dotnetTargets are what each command must name, as dotnet asks which one is meant where a
+// folder has several solutions or projects. There is none to name where it has one.
+func dotnetTargets(sln, proj []string) []string {
+	files := sln
+	if len(sln) == 0 {
+		files = proj
+	}
+	names := map[string]string{}
+	for _, f := range files { // a.slnx beside a.sln is the same solution in the newer format
+		name := path.Base(f)
+		if stem := strings.TrimSuffix(strings.TrimSuffix(name, ".slnx"), ".sln"); strings.HasSuffix(name, ".slnx") || names[stem] == "" {
+			names[stem] = name
+		}
+	}
+	if len(sln)+len(proj) < 2 {
+		return nil
+	}
+	return slices.Sorted(maps.Values(names))
+}
+
+// eachTarget runs a command for each target, all of them even when one fails.
+func eachTarget(targets []string, command, options string) string {
+	switch len(targets) {
+	case 0:
+		return strings.TrimSpace(command + " " + options)
+	case 1:
+		return strings.TrimSpace(command + " " + shellArg(targets[0]) + " " + options)
+	}
+	names := make([]string, len(targets))
+	for i, f := range targets {
+		names[i] = shellArg(f)
+	}
+	return "code=0; for target in " + strings.Join(names, " ") + "; do " + strings.TrimSpace(command+` "$target" `+options) + " || code=1; done; [ $code -eq 0 ]"
+}
+
+// dotnetTest is the command that runs the tests, and where it leaves a report of each.
+func dotnetTest(t Tree, dir string, sln, proj, targets []string) (run, junit string) {
+	options, command := "--no-restore", "dotnet test"
+	if option := platformReport(t, dir); option != "" {
+		if len(targets) > 0 {
+			command += map[bool]string{true: " --solution", false: " --project"}[len(sln) > 0]
+		}
+		return eachTarget(targets, command, options+" "+option+` --results-directory "$PROBACI_OUT/tests"`), "$PROBACI_OUT/tests/*.trx"
+	}
+	if len(targets) > 0 {
+		// Every one must know the logger, as they get the same options.
+		for _, f := range targets {
+			one, none := []string{join(dir, f)}, []string(nil)
+			if len(sln) == 0 {
+				one, none = none, one
+			}
+			if !reportsTRX(t, dir, one, none) {
+				return eachTarget(targets, command, options), ""
+			}
+		}
+		return eachTarget(targets, command, options+` --logger=trx --results-directory "$PROBACI_OUT/tests"`), "$PROBACI_OUT/tests/*.trx"
+	}
+	if reportsTRX(t, dir, sln, proj) {
+		return command + " " + options + ` --logger trx --results-directory "$PROBACI_OUT"`, "$PROBACI_OUT/*.trx"
+	}
+	return command + " " + options, ""
+}
+
+var (
+	platformRunner = regexp.MustCompile(`"runner"\s*:\s*"Microsoft\.Testing\.Platform"`)
+	platformTests  = regexp.MustCompile(`(?i)Sdk="MSTest\.Sdk|Include="(?:MSTest(?:\.\w+)?|NUnit|xunit(?:\.v3[\w.-]*)?|TUnit(?:\.\w+)?|Microsoft\.NET\.Test\.Sdk|Microsoft\.Testing\.[\w.]+)"`)
+	platformTRX    = regexp.MustCompile(`(?i)Sdk="MSTest\.Sdk|Include="(?:MSTest|TUnit|Microsoft\.Testing\.Extensions\.TrxReport)"`)
+	platformXunit  = regexp.MustCompile(`(?i)Include="xunit\.v3[\w.-]*"`)
+)
+
+// platformReport is the option that makes the tests write a report where global.json chooses
+// Microsoft.Testing.Platform for dotnet test. The option comes from a package, and a project
+// without it fails on the option, so every test project must have the same one.
+func platformReport(t Tree, dir string) string {
+	if !platformRunner.Match(jsonc(t.Read(join(dir, "global.json")))) {
+		return ""
+	}
+	all := t.Read(join(dir, "Directory.Build.props")) + t.Read(join(dir, "Directory.Build.targets")) + t.Read(join(dir, "Directory.Packages.props"))
+	if has(all, "TestingExtensionsProfile") {
+		return ""
+	}
+	tests, trx, xunit := 0, 0, 0
+	common := platformTRX.MatchString(regexp.MustCompile(`<PackageVersion\b[^>]*>`).ReplaceAllString(all, "")) // a version alone adds nothing
+	for _, f := range slices.Concat(t.below(dir, "*.csproj"), t.below(dir, "*.fsproj"), t.below(dir, "*.vbproj")) {
+		text := t.Read(f)
+		if !platformTests.MatchString(text) {
+			continue
+		}
+		tests++
+		if has(text, "TestingExtensionsProfile") {
+			return "" // one that may leave the package out
+		}
+		if common || platformTRX.MatchString(text) {
+			trx++
+		}
+		if platformXunit.MatchString(text) {
+			xunit++
+		}
+	}
+	switch tests {
+	case 0:
+	case trx:
+		return "--report-trx"
+	case xunit:
+		return "--report-xunit-trx"
+	}
+	return ""
 }
 
 // reportsTRX reports whether dotnet test in dir is sure to run a test project that knows
@@ -1333,7 +1460,13 @@ func reportsTRX(t Tree, dir string, sln, proj []string) bool {
 
 // dotnetAudit fails when a package is listed: the command itself exits 0 either
 // way. Rows start with ">" in every language the SDK prints.
-const dotnetAudit = `out=$(dotnet list package --vulnerable --include-transitive); code=$?; printf '%s\n' "$out"; if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -qE '^ *> '; then exit 1; fi; exit "$code"`
+func dotnetAudit(targets []string) string {
+	list := "dotnet list package --vulnerable --include-transitive"
+	if len(targets) > 0 {
+		list = eachTarget(targets, "dotnet list", "package --vulnerable --include-transitive")
+	}
+	return `out=$(` + list + `); code=$?; printf '%s\n' "$out"; if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -qE '^ *> '; then exit 1; fi; exit "$code"`
+}
 
 func (t Tree) parentHasSolution(dir string) bool {
 	for dir != "." && dir != "" {

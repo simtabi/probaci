@@ -13,7 +13,8 @@ case "$(uname -m)" in
 esac
 if command -v apt-get >/dev/null; then manager=apt
 elif command -v dnf >/dev/null; then manager=dnf
-else echo "this needs Ubuntu, Debian, Fedora or CentOS Stream" >&2; exit 1
+elif command -v pacman >/dev/null; then manager=pacman
+else echo "this needs a system with apt, dnf or pacman, such as Ubuntu, Debian, Fedora, CentOS Stream or Arch" >&2; exit 1
 fi
 
 # These systems update themselves soon after they start, and hold the package manager's
@@ -81,14 +82,32 @@ with_dnf() {
     dnf_install epel-release dnf-plugins-core
     dnf config-manager --set-enabled crb
   fi
-  # Docker comes from its makers: CentOS has none of its own.
+  # Docker comes from its makers: CentOS has none of its own. It does not start without
+  # iptables, which it only recommends and a small system lacks.
   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /etc/yum.repos.d/docker-ce.repo "https://download.docker.com/linux/$system/docker-ce.repo"
   packages=(git docker-ce ShellCheck yamllint python3)
   [ -z "$languages" ] || packages+=(python3-pip php-cli composer)
   dnf_install ca-certificates curl jq unzip xz zip tar findutils gcc gcc-c++ make sudo \
-    docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin openssl zlib krb5-libs libicu "${packages[@]}"
+    iptables-nft docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin openssl zlib krb5-libs libicu "${packages[@]}"
   [ -z "$languages" ] || dnf_install php-mbstring php-xml php-pecl-zip
   dnf clean packages
+}
+
+with_pacman() {
+  local tries=0
+  packages=(git docker yamllint python)
+  [ -z "$languages" ] || packages+=(python-pip php composer)
+  pacman -Sy --noconfirm || true # the loop below says so when this keeps failing
+  # Arch for arm64 has no shellcheck.
+  ! pacman -Si shellcheck >/dev/null 2>&1 || packages+=(shellcheck)
+  # Arch has no updates for a part of its packages, so all of them are renewed.
+  until pacman -Syu --noconfirm --needed ca-certificates curl jq unzip xz zip tar findutils base-devel sudo \
+    docker-buildx docker-compose openssl zlib krb5 icu "${packages[@]}"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 6 ] || { echo "pacman cannot install what the runners need" >&2; exit 1; }
+    sleep 5
+  done
+  pacman -Scc --noconfirm
 }
 
 "with_$manager"
@@ -146,7 +165,8 @@ add() {
       *) tar -xzf "$file" -C "$to" --no-same-owner "$take" ;;
     esac
     : >"$file" # its space is needed before the next one comes
-    [ "$id" != github ] || "$to/bin/installdependencies.sh"
+    # It does not know Arch, where they are installed already.
+    [ "$id" != github ] || [ "$manager" = pacman ] || "$to/bin/installdependencies.sh"
     [ "$kind" != runner ] || chown -R "$account:" "$to" # they write beside themselves
   fi
   works "$to" "$says" "$version" || { echo "$id $version does not start: $(tail -1 /opt/probaci/downloads/said)" >&2; exit 1; }
@@ -159,6 +179,7 @@ for name in "${packages[@]}"; do
   case "$manager" in
     apt) version="$(dpkg-query -W "$name" | cut -f2)" ;;
     dnf) version="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$name")" ;;
+    pacman) version="$(pacman -Q "$name" | cut -d' ' -f2)" ;;
   esac
   echo "package $name $version" >>"$contents.new"
 done

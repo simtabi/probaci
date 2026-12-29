@@ -1,6 +1,7 @@
 package ghimport
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"path"
@@ -59,7 +60,8 @@ read_path() {
 }`
 
 // jobScript joins the steps of a job whose directory is dir, on a system runner.os names.
-func jobScript(exports, cmds []string, dir, system string) string {
+// The exports in late need the folders of the run.
+func jobScript(exports, late, cmds []string, dir, system string) string {
 	lines := append([]string{"set -e", pickShell}, exports...)
 	body := strings.Join(cmds, "\n")
 	if strings.Contains(body, "${pbc_limit:+") {
@@ -69,6 +71,7 @@ func jobScript(exports, cmds []string, dir, system string) string {
 		system = "Linux" // jobs that differ in nothing else are one job
 	}
 	lines = append(lines, `export GITHUB_WORKSPACE="$(cd `+toRoot(dir)+` && pwd)"`, "export RUNNER_OS="+system, runnerFiles)
+	lines = append(lines, late...)
 	if len(cmds) > 1 {
 		lines = append(lines, readFiles)
 	}
@@ -90,6 +93,29 @@ func toRoot(dir string) string {
 	return strings.TrimSuffix(strings.Repeat("../", strings.Count(d, "/")+1), "/")
 }
 
+// shellRe is an expression that the script has a variable for: a secret, or a folder that is
+// known only when the job runs.
+var shellRe = regexp.MustCompile(`\$\{\{\s*(?:secrets\.([A-Za-z0-9_]+)|(github\.workspace|runner\.temp))\s*\}\}`)
+
+// variable names the variable for an expression that shellRe matches.
+func variable(expression string) string {
+	m := shellRe.FindStringSubmatch(expression)
+	if m[2] != "" {
+		return map[string]string{"github.workspace": "GITHUB_WORKSPACE", "runner.temp": "RUNNER_TEMP"}[m[2]]
+	}
+	return m[1]
+}
+
+// inWorkspace takes ${{ github.workspace }} off a folder, which begins there anyway.
+func inWorkspace(dir string) string {
+	if at := workspaceRe.FindString(dir); at != "" {
+		return cmp.Or(dir[len(at):], ".")
+	}
+	return dir
+}
+
+var workspaceRe = regexp.MustCompile(`^\s*\$\{\{\s*github\.workspace\s*\}\}/*`)
+
 // quotedSecret reports whether a ${{ secrets.X }} stands between single quotes.
 // GitHub fills it in before the shell runs; a shell variable there stays as text.
 func quotedSecret(script string) bool {
@@ -101,13 +127,13 @@ func quotedSecret(script string) bool {
 		c := script[i]
 		switch {
 		case quote == '\'' && c == '$':
-			if at := secretRe.FindStringIndex(script[i:]); at != nil && at[0] == 0 {
+			if at := shellRe.FindStringIndex(script[i:]); at != nil && at[0] == 0 {
 				return true
 			}
 		case quote == 0 && c == '\n' && len(docs) > 0:
 			for _, d := range docs {
 				body, rest := d.split(script[i+1:])
-				if d.quoted && secretRe.MatchString(body) {
+				if d.quoted && shellRe.MatchString(body) {
 					return true
 				}
 				i = len(script) - len(rest) - 1
@@ -124,7 +150,7 @@ func quotedSecret(script string) bool {
 			backtick, quote = false, '"'
 		case quote == 0 && strings.HasPrefix(script[i:], "$'"): // where \' does not end it
 			end := ansiRe.FindString(script[i:])
-			if secretRe.MatchString(end) {
+			if shellRe.MatchString(end) {
 				return true
 			}
 			i += max(len(end), 1) - 1
@@ -202,24 +228,27 @@ func (h heredoc) split(s string) (body, rest string) {
 // first failing command. lost is told about each part that had an expression.
 func stepScript(s step, jobDir string, lost func(what string)) string {
 	if quotedSecret(s.Run) {
-		lost("a secret inside single quotes, where the shell does not fill it in (use double quotes); the command")
+		lost("a secret or a folder inside single quotes, where the shell does not fill it in (use double quotes); the command")
 	}
-	run := strings.TrimSpace(secretRe.ReplaceAllString(s.Run, "$${$1}"))
+	run := strings.TrimSpace(shellRe.ReplaceAllStringFunc(s.Run, func(e string) string { return "${" + variable(e) + "}" }))
 	if exprRe.MatchString(run) {
 		lost("the command")
 		run = exprRe.ReplaceAllString(run, "")
 	}
 	var b strings.Builder
 	b.WriteString("(")
-	if wd := s.WorkingDirectory; wd != "" {
-		if exprRe.MatchString(wd) {
+	if wd := inWorkspace(s.WorkingDirectory); wd != "" {
+		if hasOtherExpr(wd) {
 			lost("working-directory")
 		}
 		// GitHub takes this from the repository root, not from the job's directory.
-		if !path.IsAbs(wd) {
+		if !path.IsAbs(wd) && (hasOtherExpr(wd) || !strings.HasPrefix(wd, "${{")) {
 			wd = path.Join(toRoot(jobDir), wd)
 		}
 		b.WriteString("cd " + shellValue(wd) + " && ")
+	}
+	if s.action != "" {
+		b.WriteString(`GITHUB_ACTION_PATH="$GITHUB_WORKSPACE"` + quote("/"+s.action) + " ")
 	}
 	for _, k := range sortedKeys(s.Env) {
 		if hasOtherExpr(s.Env[k]) {
@@ -259,8 +288,8 @@ func shellValue(v string) string {
 		if m[0] > last {
 			b.WriteString(quote(v[last:m[0]]))
 		}
-		if name := secretRe.FindStringSubmatch(v[m[0]:m[1]]); name != nil {
-			b.WriteString(`"${` + name[1] + `}"`)
+		if e := v[m[0]:m[1]]; shellRe.MatchString(e) {
+			b.WriteString(`"${` + variable(e) + `}"`)
 		}
 		last = m[1]
 	}
@@ -273,8 +302,8 @@ func shellValue(v string) string {
 	return b.String()
 }
 
-// hasOtherExpr reports an expression that is not a plain secret.
-func hasOtherExpr(v string) bool { return exprRe.MatchString(secretRe.ReplaceAllString(v, "")) }
+// hasOtherExpr reports an expression that is neither a plain secret nor a known folder.
+func hasOtherExpr(v string) bool { return exprRe.MatchString(shellRe.ReplaceAllString(v, "")) }
 
 func sortedKeys(m map[string]string) []string {
 	out := make([]string, 0, len(m))

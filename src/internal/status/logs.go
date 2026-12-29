@@ -55,6 +55,7 @@ type RemoteLogs struct {
 	Runs       int         `json:"runs"`       // all of them
 	Unfinished int         `json:"unfinished"` // queued or still going: neither passed nor failed
 	Failed     []RemoteRun `json:"failed_runs"`
+	Notes      []string    `json:"notes,omitempty"` // pipelines that were not followed
 }
 
 // perPage is the most GitHub returns at once.

@@ -271,7 +271,7 @@ func (solidityDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.Lockfiles = []string{"soldeer.lock"}
 	}
 	if t.Exists(join(dir, ".gitmodules")) {
-		p.Warnings = append(p.Warnings, "git submodules are not part of a run, so the job lacks what forge install put in lib: take it from Soldeer ([dependencies] in foundry.toml), or fetch it in the job's install")
+		p.Warnings = append(p.Warnings, "a run has the git submodules that forge install put in lib only when they are checked out: git submodule update --init --recursive")
 	}
 	paths := []string{"**/*.sol", "foundry.toml", "remappings.txt", "soldeer.lock"}
 	p.Checks = []Check{

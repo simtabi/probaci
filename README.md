@@ -82,6 +82,7 @@ The pages below are the documentation. `probaci docs` prints them too, without a
 - [Commands and exit codes](docs/tools/commands.md) — every command, flag and exit code
 - [Web UI](docs/tools/web-ui.md) — start runs in a browser, watch them, read earlier ones
 - [JSON and MCP schemas](docs/tools/schemas.md) — the published schemas in `docs/schema/`
+- [Personal data](docs/tools/personal-data.md) — likely personal data in files, by country and law
 - [Go and Python](docs/tools/api.md) — run the checks from your own program
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch

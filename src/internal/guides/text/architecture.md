@@ -26,6 +26,7 @@ flowchart LR
 | VM | reset to a snapshot, start, copy in over SSH, run, copy out |
 | Hooks | commands and messages before a run, after each job and after the run ([Hooks](hooks.md)) |
 | Web UI, MCP server, `tui` | other ways to start a run and read it; they call the same code as `run` |
+| Personal data | `internal/personal` finds likely personal data in files; it knows the forms, check digits, words and laws, and never returns a value ([Personal data](tools/personal-data.md)) |
 | Your own runners | a part of its own, `internal/fleet`: it waits for jobs of a CI service and starts a VM, a container or a rented server for each ([Your own runners](runners.md)) |
 
 Source layout: `src/` is the Go module (`github.com/simtabi/probaci/src`), `src/cmd/probaci` is the entry point and every package lives in `src/internal/`.
@@ -65,6 +66,8 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 `internal/ghimport` translates each job in `.github/workflows`, `.gitea/workflows` and `.forgejo/workflows` into a probaci job in the full tier, named `gha:<workflow>:<job>`, `gitea:...` or `forgejo:...`:
 
 - Each `run:` step runs in a shell of its own with its `env`, `working-directory` and `continue-on-error`, and with its `timeout-minutes` where the image has `timeout`.
+- A composite action in the project (`uses: ./path`) becomes its steps, with its inputs and their defaults. A reusable workflow in the project becomes its jobs in place of the job that calls it, named after both, such as `gha:ci:tests:unit`, with the inputs and secrets that are passed. They may call others, up to 10 deep and 500 calls in all; one that calls itself is refused. A workflow that only others call is not imported a second time by itself.
+- `${{ }}` with a value that is known at `init` is written out in commands, `env`, `with`, directories and the matrix. `github.workspace` and `runner.temp` become the variables of the run. After a step that writes to `GITHUB_ENV`, `env` counts as unknown.
 - Aliases and merge keys are written out first.
 - Each combination of a matrix, after `exclude` and `include`, becomes a job, up to 32. Combinations that do the same here are imported once. Those for macOS or Windows are left out when others run on Linux. Values keep their YAML type, so `false` is false in an `if:`.
 - Setup actions choose the image, with the version they name; one for a second language is listed, as a job has one image. The options of the golangci-lint and hadolint actions are used where they have a counterpart, and listed where not. A job whose `working-directory` is outside the project, or known only on GitHub, is left out and listed. Service containers become services, and `${{ secrets.X }}` becomes a declared secret read from the environment.
@@ -73,7 +76,7 @@ Workspace-internal dependencies (`workspace:*`, Composer path repositories, Go `
 
 The jobs are a copy. When a workflow changes, `probaci doctor` names the jobs that are new or gone, and those whose steps, directory, image, platform, `env`, `needs`, service names or secrets differ, or that may take longer than the workflow lets them; `probaci detect --json` prints the new ones. A workflow that lets a job take longer than before is not one of them, and the job keeps its shorter limit. It cannot tell a change in the workflow from one made to the job in `.probaci.yml`, except for lines put before the steps, a shorter timeout, and an image where the workflow has none it can use, nor a new job from one left out on purpose, so such a project gets the warning each time and `doctor --strict` exits 4. The image of a service is not compared.
 
-Everything that cannot be translated is listed, never dropped: reusable workflows, third-party actions with no local equivalent, local composite actions, non-POSIX shells, other `${{ }}` expressions, and macOS or Windows `runs-on`, which need a VM.
+Everything that cannot be translated is listed, never dropped: actions and reusable workflows of other repositories with no local equivalent, local actions that are not composite, non-POSIX shells, `${{ }}` expressions whose value is not known, and macOS or Windows `runs-on`, which need a VM.
 
 The research for this ([research](research.md#act)) found act v0.2.96 current and maintained, but without OIDC, `timeout-minutes`, `concurrency`, `continue-on-error`, environments or cross-run artifacts, with no VM for macOS or Windows, and needing the host Docker socket. Delegating to act would also put the job outside probaci's isolation, secret masking, guardrails and reports. So probaci translates, lists what it could not, and leaves act as something a user may still call from a job of their own.
 
@@ -88,6 +91,7 @@ Tiers, guardrails and spending caps exist only in this file. No flag, environmen
 Every run starts clean:
 
 - **Snapshot.** The working tree (tracked plus untracked-not-ignored files) or, with `--staged`, exactly the git index, is copied into `.probaci/runs/<id>/work`. Jobs never run in the user's checkout, and the snapshot is deleted when the run ends.
+- **Submodules.** Git submodules are part of the copy, nested ones too. One that is at its recorded commit without changes is written from that commit, so an edit hidden from git is not tested. One with changes is copied as it is on disk, the run says so, and its result cannot be posted. `--staged` and `--committed` always take the recorded commit. Everything is read from local git; when the commit is not there, the run stops and names the command that fetches it.
 - **Tools that do not know the proxy are told in their own way**: Java by its settings, Maven by a settings file, and sbt, which cannot send a password, by a small relay inside the job's container.
 - **Hooks are jobs or messages.** A command runs in the same sandbox as a job. A message is sent by probaci itself, and only when the hook is the same in the commit the branch started from, so a branch cannot send results or secrets elsewhere.
 - **A service is asked whether it is ready** before a job that needs it starts. One that stops says why at once.
