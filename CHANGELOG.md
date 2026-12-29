@@ -22,6 +22,7 @@ other CI services there too.
 - **`probaci run --only-failed` runs only the tests that failed** in jobs that are a plain call of `go test`, pytest, Vitest, Jest, Pest or PHPUnit. When one of them does not run by its name, the whole job runs.
 - **`run --tia` works in Elixir projects with dependencies that have a `priv` or `src` folder**, such as Phoenix. The job failed there after all tests passed.
 - `make container-check` also covers services, installs and replayed AI calls.
+- The tools image builds without the `SHELL` warning of Podman and the `debconf` warnings of apt.
 
 ### Personal data, submodules, and more of your workflows
 
