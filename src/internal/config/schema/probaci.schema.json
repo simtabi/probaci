@@ -21,7 +21,7 @@
         "dir": {"type": "string", "description": "Package directory relative to the project root."},
         "run": {"type": "string", "description": "Shell command (sh -c). Reports go under $PROBACI_OUT."},
         "tia": {"type": "string", "description": "Runs in place of run under --tia, with the changed files in $PROBACI_OUT/changed.txt."},
-        "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint"]},
+        "builtin": {"enum": ["secret-scan", "guardrails", "coverage", "sbom", "license", "egress", "golden", "eval", "versions", "commitlint", "personal-data"]},
         "install": {"type": "string", "pattern": "\\S", "description": "Dependency install run first in the same fresh container."},
         "image": {"type": "string", "description": "Image key from images/defaults, or a full reference pinned by digest."},
         "parser": {"enum": ["generic", "go-test", "cargo-test", "junit", "sarif", "eslint-unix", "none"]},
@@ -116,6 +116,13 @@
         "require_signed_approvals": {"type": "boolean"},
         "extra_skip_markers": {"type": "array", "items": {"type": "string", "pattern": "\\S"}},
         "extra_lint_disables": {"type": "array", "items": {"type": "string", "pattern": "\\S"}}
+      }
+    },
+    "personal_data": {
+      "type": "object", "additionalProperties": false, "description": "What the personal-data builtin looks for, and where.",
+      "properties": {
+        "regions": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Z]{2}$"}, "description": "EU for its 27 members, or two-letter country codes. All of them when absent."},
+        "exclude": {"$ref": "#/$defs/stringList", "description": "Globs from the project root of files that are not read."}
       }
     },
     "coverage": {

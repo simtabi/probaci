@@ -37,7 +37,9 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `skip-marker-added` | a skip, xfail, todo or ignore marker is added to test code |
 | `focus-marker-added` | `.only`, `fit`, `fdescribe` or similar is added |
 | `lint-disable-added` | a suppression comment is added anywhere (`eslint-disable`, `//nolint`, `# noqa`, `@ts-ignore`, `@phpstan-ignore`, `#[allow(...)]`, `rubocop:disable`, `# nosec`, `# ruff: noqa`, `//lint:ignore`, `stylelint-disable`, coverage ignores, ...) |
-| `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, `minMsi`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, `threshold` in `codecov.yml` and `clippy.toml`; in `.golangci.yml` the `max-*`, `threshold`, `lines`, `statements`, `min-complexity` and `line-length` limits) |
+| `threshold-lowered` | a numeric minimum in a protected config goes down or is removed (`fail_under`, `minMsi`, coverage thresholds, codecov `target`, phpstan `level`) or a maximum goes up (`max-warnings`, `max-statements`, `threshold` in `codecov.yml` and `clippy.toml`; ESLint's `max-lines: [error, 300]` and `complexity`, RuboCop's `Max`; in `.golangci.yml` the `max-*`, `threshold`, `lines`, `statements`, `min-complexity` and `line-length` limits) |
+| `check-switched-off` | a tool's own configuration checks less: a rule set to `off` or down to a warning (ESLint, Biome, Oxlint, stylelint, commitlint, golangci-lint, Dart, Cargo lints), a strict switch turned off (`strict = false` for mypy, TypeScript's `strict`, PHPStan's `check…`), a cop with `Enabled: false`, a linter or preset taken out of `select`, `enable`, `extends` or `includes`, or such a setting removed. A new file counts when the project's root has one of the same name |
+| `job-script-weakened` | a script that a job calls lost or changed a line, or got one that lets a failure pass (`\|\| true`, `exit 0`, `set +e`): shell and PowerShell scripts, targets of a Makefile or justfile with the targets they need, scripts of `package.json` and `composer.json`, and what those call in turn, five deep. Lines that only add a command do not count, nor does a script that a job only gives to shellcheck or shfmt |
 | `ignore-widened` | an exclusion is added to a protected lint, format, coverage or scanner config, an entry of a list below such a key among them. The steps and schedules of a workflow in `.github/workflows/` are not exclusions, unless a line has a word such as `exclude` |
 | `snapshot-deleted` | a snapshot file or snapshot entries are removed |
 | `recording-edited` | a recorded API response is modified |
@@ -55,7 +57,7 @@ Every setting is compared with the one at the fork point, with defaults filled i
 - a higher coverage minimum, a lower `max_test_drop`, more protected paths, agent identities or markers, required signatures;
 - a smaller registry allowlist, more paid hosts, stricter `ai.egress`, `ai.mode: offline`, lower eval caps.
 
-So a new image version, an `env` value or a changed `install` needs an approval, because each can change what a check really does. Changing a script that a job calls is not detected: see [limitations](limitations.md).
+So a new image version, an `env` value or a changed `install` needs an approval, because each can change what a check really does. A script that a job calls is compared too, by the rule `job-script-weakened`. Programs in other languages than the shell are not, because a job that runs one may well be testing it.
 
 Files under `testdata/` are fixtures and are not scanned for markers, nor are Markdown and other prose files. One marker is looked for in every file: `allow-secret` on or above something that looks like a credential.
 

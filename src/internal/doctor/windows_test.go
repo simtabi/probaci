@@ -44,3 +44,21 @@ func TestDoctorOnWindowsLooksForAShellAndNamesNoHomebrew(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorSaysWhatPowerShellCanDoWithoutSh(t *testing.T) {
+	look, shell, goos := doctor.LookPath, doctor.Shell, doctor.GOOS
+	t.Cleanup(func() { doctor.LookPath, doctor.Shell, doctor.GOOS = look, shell, goos })
+	doctor.GOOS = "windows"
+	doctor.Shell = func() (string, error) { return "", errors.New("no sh found") }
+	doctor.LookPath = func(name string) (string, error) {
+		if name == "powershell" {
+			return name, nil
+		}
+		return "", exec.ErrNotFound
+	}
+	for _, check := range doctor.Run(t.TempDir(), &config.Config{Runner: config.Runner{Isolation: "host"}}, nil).Checks {
+		if check.Name == "shell" && (check.Status != "warn" || !strings.Contains(check.Detail, "PowerShell")) {
+			t.Errorf("%+v", check)
+		}
+	}
+}

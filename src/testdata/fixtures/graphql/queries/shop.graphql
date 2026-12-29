@@ -1,0 +1,5 @@
+query Shop {
+  shop(id: 1) {
+    name
+  }
+}

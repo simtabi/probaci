@@ -50,6 +50,14 @@ One Linux job, 10-minute timeout, first-party actions only, cancelled when super
 3. a guardrail re-check: skip, focus and suppression markers added in the diff, and a warning when `.probaci.yml` changed;
 4. `remote.quick_test`, a fast lint and test subset, if you set one.
 
+At GitLab:
+
+```sh
+probaci remote workflow --gitlab > .gitlab/probaci-verify.yml
+```
+
+Then add `include: [{local: .gitlab/probaci-verify.yml}]` to `.gitlab-ci.yml`, set the CI/CD variable `PROBACI_READ_TOKEN` (masked, not protected) to a project access token with the scope `read_api`, and turn on "Pipelines must succeed". The token is needed in public projects too: GitLab shows statuses only to somebody who is signed in, and a job's own token may not read them. The job wants a status that was posted for this exact commit; a job of the pipeline that only has the same name does not count. `remote.quick_test` becomes a job of its own, with your default image.
+
 ## Branch protection
 
 ```sh

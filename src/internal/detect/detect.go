@@ -86,7 +86,7 @@ type Package struct {
 	Checks          []Check           `json:"checks"`
 	CoveredBy       string            `json:"covered_by,omitempty"` // the folder whose checks include this one's
 	DependsOn       []string          `json:"depends_on,omitempty"`
-	SharedFiles     []string          `json:"shared_files,omitempty"` // of the whole project, such as a workspace's lock file
+	SharedFiles     []string          `json:"shared_files,omitempty"` // outside its folder, such as a workspace's lock file; patterns too
 	Warnings        []string          `json:"warnings,omitempty"`
 }
 
@@ -280,7 +280,7 @@ func Run(root string, opt Options) (*Result, error) {
 	res.Ecosystems = keys(eco)
 	res.AIProviders = keys(ai)
 	res.Monorepo = len(res.Workspaces) > 0 || len(dirs) > 1
-	linkDependencies(res)
+	linkDependencies(res, jsGraph(t, res))
 	return res, nil
 }
 
@@ -359,30 +359,51 @@ func finish(p *Package) {
 	p.AIProviders = uniq(p.AIProviders)
 }
 
-// linkDependencies records workspace-internal dependencies so --changed-only can
-// rebuild dependents of a changed package.
-func linkDependencies(res *Result) {
+// linkDependencies records workspace-internal dependencies, direct ones and theirs in turn,
+// so --changed-only can rebuild dependents of a changed package. graph is what the packages
+// of a JavaScript workspace use besides.
+func linkDependencies(res *Result, graph map[string]*jsProject) {
 	byName := map[string]string{}
 	for _, p := range res.Packages {
 		if p.Name != "" {
 			byName[p.Ecosystem+"/"+p.Name] = p.Dir
 		}
 	}
+	uses := map[string][]string{} // by ecosystem and folder, as two can share one
+	for _, p := range graph {
+		uses["node/"+p.dir] = slices.Clone(p.uses)
+	}
 	for i := range res.Packages {
 		p := &res.Packages[i]
-		var deps []string
+		at := p.Ecosystem + "/" + p.Dir
 		for _, d := range p.DependsOn {
 			if dir, ok := byName[p.Ecosystem+"/"+d]; ok && dir != p.Dir {
-				deps = append(deps, dir)
+				uses[at] = append(uses[at], dir)
 			} else if strings.HasPrefix(d, ".") {
 				// A path dependency (composer path repo, go replace => ../x).
 				if rel := path.Clean(path.Join(p.Dir, d)); !strings.HasPrefix(rel, "..") && rel != p.Dir {
-					deps = append(deps, rel)
+					uses[at] = append(uses[at], rel)
 				}
 			}
 		}
-		sort.Strings(deps)
-		p.DependsOn = uniq(deps)
+	}
+	for i := range res.Packages {
+		p := &res.Packages[i]
+		all := []string{p.Dir}
+		for k := 0; k < len(all); k++ {
+			for _, d := range uses[p.Ecosystem+"/"+all[k]] {
+				if !contains(all, d) {
+					all = append(all, d)
+				}
+			}
+			if g := graph[all[k]]; g != nil && p.Ecosystem == "node" {
+				p.SharedFiles = append(p.SharedFiles, g.files...)
+			}
+		}
+		p.DependsOn = all[1:]
+		sort.Strings(p.DependsOn)
+		sort.Strings(p.SharedFiles)
+		p.SharedFiles = uniq(p.SharedFiles)
 	}
 }
 

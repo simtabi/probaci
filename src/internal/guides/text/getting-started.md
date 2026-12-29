@@ -21,7 +21,7 @@ When something fails:
 ```sh
 probaci failures                  # file:line, test or rule, message, log paths
 probaci explain go:test           # what the job checks and how to satisfy it
-probaci run --only-failed         # re-run just what failed
+probaci run --only-failed         # re-run just what failed, down to the test
 ```
 
 ## For agents

@@ -36,3 +36,14 @@ func TestSpotlessNamesEveryFile(t *testing.T) {
 	compare(t, lines(report.Parse("generic", report.ParseInput{Log: log}, true).Failures),
 		[]string{"a/A.java:7  not formatted as Spotless does it", "b/B.java:0  not formatted as Spotless does it", "c/C.kt:0  not formatted as Spotless does it"})
 }
+
+// Printed by Bicep 0.50.24, cfn-lint 1.64.0 and Nix 2.36.1 for planted faults.
+func TestTheFindingsOfBicepCloudFormationAndNix(t *testing.T) {
+	for log, want := range map[string]string{
+		"/work/mods/bad.bicep(2,21) : Error BCP055: Cannot access properties of type \"string\". An \"object\" type is required. [https://aka.ms/bicep/core-diagnostics#BCP055]\n/work/main.bicep(2,7) : Warning no-unused-params: Parameter \"extra\" is declared but never used. [https://aka.ms/bicep/linter-diagnostics#no-unused-params]\n": "mods/bad.bicep:2 BCP055 Cannot access properties of type \"string\". An \"object\" type is required.",
+		"stacks/bad.yaml:6:7:6:16:E3002:Additional properties are not allowed ('BucketNam' was unexpected. Did you mean 'BucketName'?)\n":                               "stacks/bad.yaml:6 E3002 Additional properties are not allowed ('BucketNam' was unexpected. Did you mean 'BucketName'?)",
+		"error: syntax error, unexpected '=', expecting ';'\n       at /work/bad/x.nix:2:5:\n            1| { a = 1\n            2|   b = 2; }\n             |     ^\n": "bad/x.nix:2  syntax error, unexpected '=', expecting ';'",
+	} {
+		compare(t, lines(report.Parse("generic", report.ParseInput{Log: log}, true).Failures), []string{want})
+	}
+}

@@ -9,14 +9,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The first release. probaci runs a project's whole CI on your own computer before you push, and can run the jobs of GitHub and
 other CI services there too.
 
-- **Checks before a push**: `probaci setup` prepares a project in one step, for 43 kinds of project; `probaci run` runs it in containers, VMs or directly.
+- **Checks before a push**: `probaci setup` prepares a project in one step, for 49 kinds of project; `probaci run` runs it in containers, VMs or directly.
 - **Guardrails** that notice when a check was weakened to make it pass, for people and coding agents alike.
 - **Your own runners** for GitHub, GitLab, Gitea, Forgejo and Woodpecker, and, not yet tried with a real account, Buildkite, Azure Pipelines and CircleCI.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### Weakened checks and failed tests
+
+- **A rule switched off in a tool's own configuration fails the guardrails** (`check-switched-off`): ESLint's `off`, mypy's `strict = false`, a cop that is not enabled, a linter taken out of a list, and the same in Biome, stylelint, TypeScript, Ruff, Flake8, PHPStan, golangci-lint, Dart and Cargo.
+- **A weakened script that a job calls does too** (`job-script-weakened`): shell scripts, targets of a Makefile, and scripts of `package.json` and `composer.json`, with what they call. Limits written as a list, such as `max-lines: [error, 300]`, and RuboCop's `Max` are compared.
+- **`probaci run --only-failed` runs only the tests that failed** in jobs that are a plain call of `go test`, pytest, Vitest, Jest, Pest or PHPUnit. When one of them does not run by its name, the whole job runs.
+- **`run --tia` works in Elixir projects with dependencies that have a `priv` or `src` folder**, such as Phoenix. The job failed there after all tests passed.
+- `make container-check` also covers services, installs and replayed AI calls.
+
+### Personal data, submodules, and more of your workflows
+
+- **Likely personal data in files is found** by the new `personal-data` job, which `config init` adds to the full tier: identity, tax, social security, health and bank numbers of the United States, the EU, the United Kingdom and more than 30 other countries, by form, check digit and a word nearby, and columns of contact details, birth dates or health in CSV, JSON and SQL files. Each finding names the country and the laws, never the value. `personal_data.regions` and `personal_data.exclude` narrow it.
+- **The import of GitHub, Gitea and Forgejo workflows follows local composite actions and local reusable workflows**, with inputs, defaults, secrets and nesting, and works out more `${{ }}` expressions: inputs, `env`, `format`, `join`, `fromJSON`, `toJSON` and lists in `contains`. `probaci doctor` may name jobs that were imported before as changed, until they are imported again.
+- **Git submodules are part of a run**, each at its recorded commit, or as it is on disk when it has changes. Nothing is fetched.
+
+### GitLab, Linux and Windows
+
+- **GitLab: `runners check` reads `.gitlab-ci.yml`**, with included files, child pipelines, `extends`, `!reference`, `default` and `parallel: matrix`, and names tags that no pool has.
+- **GitLab: `remote logs` follows child pipelines**, also those of a parent that GitLab calls passed, and says which it did not follow.
+- **GitLab: `remote workflow --gitlab`** prints a file that verifies the posted status and repeats the cheap checks.
+- **Windows without Git for Windows.** Jobs of plain commands run in PowerShell; a job that needs sh ends with exit 4 before a part of it ran. The checks of free disk space work on Windows too. Neither was run on a real Windows yet.
+- **VMs for jobs on Linux come from [Incus](https://github.com/simtabi/probaci/blob/main/docs/runners.md#vms-on-linux-with-incus)**: images, clones and pools, as with VMPal on a Mac. A clone reaches the internet, but not the computer, its network or other clones.
+- **`runners vm prepare` takes Debian, Ubuntu 24.04, Kali and Arch** too, and systems built on them.
+- Docker starts in an image or VM of CentOS Stream or Fedora that had no `iptables`.
+
 ### More tests chosen by a change
 
+- **Six more kinds of project** in `init`: GraphQL, Groovy scripts and Jenkinsfiles, CloudFormation and SAM, Bicep, Nix and Bazel.
+- **`probaci run --tia` chooses tests of Bun and Playwright too**: Bun's by what they import, Playwright's among the changed test files when nothing else changed.
+- **`--changed-only` knows more of a JavaScript workspace**: dependencies with a plain version, peers, `paths` of tsconfig.json, imports by path, tasks and shared files of turbo.json, and Nx's `implicitDependencies`, tags and `namedInputs`. In every language, a change now also reaches the packages that use it through another.
+- **.NET tests on Microsoft.Testing.Platform give a result for each test**, and so do several projects without a solution, which failed before because `dotnet` asked which one was meant.
 - **`probaci run --tia` chooses tests of Python, Rust and Elixir too**: with testmon, with cargo-nextest in a workspace, and with `mix test --stale`. A failing test is chosen again until it passes, and everything runs when a file changed that the tool does not follow.
 - **The hooks of `pre-commit`** run as a job of their own where a project has `.pre-commit-config.yaml`, whose changes the guardrails watch.
 
@@ -175,6 +203,8 @@ other CI services there too.
 
 ### Fixed by a test on Windows and against a GitLab server
 
+- **In container mode, recorded AI answers did not reach a job without a network or with a service**: the relay container stopped while reading a settings file it may not open. A relay that does not start now says why.
+- **On macOS another program could take over the replay server or the egress proxy** of a run with containers, for what connects through `127.0.0.1`: jobs then got its answers, and it saw their token. probaci now holds that address too.
 - The random part of a run ID is longer, 10 characters and not 6, so two runs of the same second do not get the same one.
 - **Jobs run on Windows with nothing but Git for Windows installed.** probaci finds the shell that comes with Git, which
   its installer leaves off the PATH. Before, a job without a container ended with "host runner needs sh on PATH". A job

@@ -27,6 +27,7 @@ import (
 	"github.com/simtabi/probaci/src/internal/detect"
 	"github.com/simtabi/probaci/src/internal/gitx"
 	"github.com/simtabi/probaci/src/internal/guard"
+	"github.com/simtabi/probaci/src/internal/personal"
 	"github.com/simtabi/probaci/src/internal/report"
 	"github.com/simtabi/probaci/src/internal/secrets"
 	"github.com/simtabi/probaci/src/internal/status"
@@ -49,6 +50,8 @@ func (e *engine) builtin(ctx context.Context, j config.Job) *report.JobResult {
 		e.guardrails(r, &log)
 	case "secret-scan":
 		e.secretScan(ctx, r, &log)
+	case "personal-data":
+		e.personalData(r, &log)
 	case "coverage":
 		e.coverage(r, &log)
 	case "sbom":
@@ -201,24 +204,67 @@ func (e *engine) commitlint(r *report.JobResult, log *bytes.Buffer) {
 	}
 }
 
-func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes.Buffer) {
-	var files []string
+// filesToScan lists the files of a run that a scan reads: all of the snapshot, or those that
+// changed. It also returns what tells the files of submodules apart.
+func (e *engine) filesToScan(r *report.JobResult, log *bytes.Buffer) (files []string, elsewhere func(string) bool, ok bool) {
+	// No commit of this repository can hold a file below a submodule, only its commit id.
+	// The run has the submodules of the commit it is of, whatever the index says.
+	subs, _ := gitx.Submodules(e.opt.Root, e.rec.Selection.Committed)
+	elsewhere = func(f string) bool {
+		return slices.ContainsFunc(subs, func(s gitx.Submodule) bool { return strings.HasPrefix(f, s.Path+"/") })
+	}
+	for _, s := range subs {
+		fmt.Fprintf(log, "not scanned: the submodule %s, which is a repository of its own\n", s.Path)
+	}
 	if e.opt.Request.ChangedOnly {
-		files = e.opt.Request.Changed
+		files = slices.Clone(e.opt.Request.Changed) // the caller may drop some
 	} else {
 		// The snapshot is the file set. Asking git for it would answer for the
 		// project's repository, which ignores the run directory it sits in.
 		err := filepath.WalkDir(e.work, func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
-				rel, _ := filepath.Rel(e.work, p)
-				files = append(files, filepath.ToSlash(rel))
+				if rel, _ := filepath.Rel(e.work, p); !elsewhere(filepath.ToSlash(rel)) {
+					files = append(files, filepath.ToSlash(rel))
+				}
 			}
 			return err
 		})
 		if err != nil || len(files) == 0 {
-			r.Status, r.Reason = report.StatusError, fmt.Sprintf("secret scan read no snapshot (%d files listed, error: %v)", len(files), err)
-			return
+			r.Status, r.Reason = report.StatusError, fmt.Sprintf("the scan read no snapshot (%d files listed, error: %v)", len(files), err)
+			return nil, nil, false
 		}
+	}
+	return files, elsewhere, true
+}
+
+// personalData looks for people's data in the files of the project.
+func (e *engine) personalData(r *report.JobResult, log *bytes.Buffer) {
+	files, _, ok := e.filesToScan(r, log)
+	if !ok {
+		return
+	}
+	var set config.PersonalData
+	if p := e.cfg.Personal; p != nil {
+		set = *p
+	}
+	all := len(files)
+	files = slices.DeleteFunc(files, func(f string) bool {
+		return slices.ContainsFunc(set.Exclude, func(g string) bool { return guard.GlobMatch(g, f) })
+	})
+	found, read, unread := personal.Scan(e.work, files, set.Regions)
+	fmt.Fprintf(log, "%d files read, %d findings, %d left out by personal_data.exclude, %d not read (binary, too large or unreadable)\n", read, len(found), all-len(files), len(unread))
+	for _, u := range unread {
+		fmt.Fprintln(log, "not read: "+u)
+	}
+	for _, f := range found {
+		r.Failures = append(r.Failures, report.Failure{Job: r.Name, Check: "personal-data", File: f.File, Line: f.Line, Rule: f.Kind, Message: f.Message(), Next: "probaci explain personal-data"})
+	}
+}
+
+func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes.Buffer) {
+	files, elsewhere, ok := e.filesToScan(r, log)
+	if !ok {
+		return
 	}
 	found, scanned, unread := secrets.Scan(e.work, files)
 	fmt.Fprintf(log, "builtin scanner: %d files scanned, %d findings, %d not read (binary, too large or unreadable)\n", scanned, len(found), len(unread))
@@ -244,6 +290,7 @@ func (e *engine) secretScan(ctx context.Context, r *report.JobResult, log *bytes
 				fs[i].File = strings.TrimPrefix(strings.TrimPrefix(fs[i].File, e.work), "/")
 				fs[i].Next = "probaci explain secret-scan"
 			}
+			fs = slices.DeleteFunc(fs, func(f report.Failure) bool { return elsewhere(filepath.ToSlash(f.File)) })
 			r.Failures = append(r.Failures, fs...)
 		}
 	}

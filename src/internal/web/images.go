@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +28,7 @@ func systemOptions() []systemOption {
 	var all []systemOption
 	for _, s := range fleet.Systems {
 		for _, p := range fleet.Processors {
-			if s.From[p] != "" {
+			if fleet.Makes(s, p) {
 				all = append(all, systemOption{s.Name + "-" + p, s.Label + " for " + p, s.Name, p})
 			}
 		}
@@ -39,7 +38,8 @@ func systemOptions() []systemOption {
 
 type imagesData struct {
 	Err     string
-	VMPal   bool // its command is here, so images can be made
+	VMPal   bool // its command is here, or that of Incus, so images can be made
+	Kept    bool // an image that is removed can be brought back
 	Rows    []imageRow
 	Work    fleet.Work
 	Runners []fleet.Item
@@ -51,8 +51,8 @@ type imagesData struct {
 
 // imagesNow is what the page shows; it asks VMPal, but starts nothing.
 func (s *Server) imagesNow(ctx context.Context) imagesData {
-	bin, err := exec.LookPath("vmpal")
-	d := imagesData{VMPal: err == nil}
+	bin, err := fleet.VMProgram()
+	d := imagesData{VMPal: err == nil, Kept: fleet.KeepsRemoved()}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	all, err := fleet.States(ctx, bin)
@@ -69,7 +69,7 @@ func (s *Server) imagesNow(ctx context.Context) imagesData {
 		case "busy":
 			r.Label, r.Class, r.Why = "not shut down", "status-red", "Only a VM that is shut down can be cloned."
 		case "gone":
-			r.Class, r.Why = "status-red", "VMPal has no VM of this name any more."
+			r.Class, r.Why = "status-red", "There is no VM of this name any more."
 		case "replaced":
 			r.Class, r.Why = "status-red", "The VM of this name is not the one that was readied."
 		}
@@ -96,7 +96,7 @@ func (s *Server) imagesNow(ctx context.Context) imagesData {
 }
 
 func (s *Server) images(w http.ResponseWriter, r *http.Request) {
-	form := map[string]string{"name": fleet.BaseVM, "system": "ubuntu-arm64"}
+	form := map[string]string{"name": fleet.BaseVM, "system": "ubuntu-" + fleet.HostProcessor()}
 	if _, taken, _ := fleet.FindImage(fleet.BaseVM); taken { // what cannot be read is said on the page
 		form["name"] = ""
 	}
@@ -122,9 +122,9 @@ func (s *Server) atImages(w http.ResponseWriter, r *http.Request, do func(contex
 		s.failLink(w, r, http.StatusConflict, "Nothing was changed", report.Plain(last.Busy())+".", "/runners/images", "Back to the images")
 		return
 	}
-	bin, err := exec.LookPath("vmpal")
+	bin, err := fleet.VMProgram()
 	if err != nil {
-		s.failLink(w, r, http.StatusBadRequest, "Nothing was changed", "Images need VMPal and its vmpal command, which are for macOS.", "/runners/images", "Back to the images")
+		s.failLink(w, r, http.StatusBadRequest, "Nothing was changed", fleet.NoVMs+".", "/runners/images", "Back to the images")
 		return
 	}
 	begun, ended := make(chan struct{}, 1), make(chan error, 1)

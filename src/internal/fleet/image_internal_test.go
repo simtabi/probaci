@@ -76,7 +76,7 @@ func (w *shopWorld) put(name, text string) {
 }
 
 func (w *shopWorld) vms() string {
-	there, err := vmList(context.Background(), w.shop.VMPal)
+	there, err := makerOf(w.shop.VMPal).list(context.Background())
 	if err != nil {
 		w.t.Fatal(err)
 	}

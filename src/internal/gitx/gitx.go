@@ -252,8 +252,8 @@ var diffNames = []string{"diff", "--no-ext-diff", "--no-renames", "--relative", 
 
 var stagedNames = []string{"diff", "--cached", "--no-ext-diff", "--no-renames", "--relative", "--name-only", "-z", "--", "."}
 
-// afresh are the options of the same comparisons in compareAfresh. No run copies a
-// submodule, so what git says of one is of no account.
+// afresh are the options of the same comparisons in compareAfresh. A run takes
+// a submodule from its recorded commit unless it is changed, which SubmodulesChanged says.
 var afresh = []string{"--ignore-submodules=all", "--no-renames", "--relative", "--name-only", "-z"}
 
 // freshFolder is a git folder of our own beside the project's: it holds nothing but the
@@ -265,8 +265,10 @@ type freshFolder struct {
 	env                []string
 }
 
-func newFreshFolder(dir string) (g *freshFolder, err error) {
-	out, err := Run(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix", "--absolute-git-dir", "--git-path", "objects", "--git-common-dir", "--show-object-format")
+// newFreshFolder makes one with the given entries of an index, or else with those of the
+// project's. git is what asks the project itself.
+func newFreshFolder(dir, entries string, git func(string, ...string) (string, error)) (g *freshFolder, err error) {
+	out, err := git(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--show-prefix", "--absolute-git-dir", "--git-path", "objects", "--git-common-dir", "--show-object-format")
 	if err != nil {
 		return nil, err
 	}
@@ -275,9 +277,10 @@ func newFreshFolder(dir string) (g *freshFolder, err error) {
 		return nil, errors.New("the path of the repository has a line break in it, which probaci cannot read")
 	}
 	top, prefix, gitDir, objects, lfs, format := at[0], at[1], at[2], at[3], filepath.Join(at[4], "lfs"), at[5]
-	entries, err := Run(dir, "ls-files", "--stage", "--full-name", "-z", "--", ":/")
-	if err != nil {
-		return nil, err
+	if entries == "" {
+		if entries, err = git(dir, "ls-files", "--stage", "--full-name", "-z", "--", ":/"); err != nil {
+			return nil, err
+		}
 	}
 	tmp, err := os.MkdirTemp("", "probaci-git-")
 	if err != nil {
@@ -304,7 +307,7 @@ func newFreshFolder(dir string) (g *freshFolder, err error) {
 	if err := os.WriteFile(filepath.Join(tmp, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	keep, err := keptSettings(dir, gitDir, lfs)
+	keep, err := keptSettings(dir, gitDir, lfs, git)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +387,7 @@ func WriteLeftOut(dir, to string) (int, error) {
 		return 0, err
 	}
 	defer os.RemoveAll(tmp)
-	g, err := newFreshFolder(dir)
+	g, err := newFreshFolder(dir, "", Run)
 	if err != nil {
 		return 0, err
 	}
@@ -407,7 +410,7 @@ func WriteLeftOut(dir, to string) (int, error) {
 // compareAfresh lists the files below dir that differ from the index, or in it from HEAD,
 // by a git folder that holds nothing but that index. Attributes come from the index too.
 func compareAfresh(dir string) ([]string, error) {
-	g, err := newFreshFolder(dir)
+	g, err := newFreshFolder(dir, "", Run)
 	if err != nil {
 		return nil, err
 	}
@@ -627,8 +630,8 @@ var gitIdent = regexp.MustCompile(`\$Id: (?:[0-9a-f]{40}|[0-9a-f]{64}) \$`)
 // what the file system can do, and the programs that "git lfs install
 // --local" writes, which are known to compare honestly. A filter of the person's own, such
 // as git-crypt, may read the repository, so it is run with the real git folder.
-func keptSettings(dir, gitDir, lfs string) ([]setting, error) {
-	all, err := settings(dir)
+func keptSettings(dir, gitDir, lfs string, git func(string, ...string) (string, error)) ([]setting, error) {
+	all, err := settings(dir, git)
 	if err != nil {
 		return nil, err
 	}
@@ -691,8 +694,8 @@ func (s setting) String() string {
 func (s setting) projects() bool { return s.scope != "system" && s.scope != "global" }
 
 // settings lists every setting git would use in dir, with included files read.
-func settings(dir string) ([]setting, error) {
-	out, err := Run(dir, "config", "--list", "--show-scope", "-z")
+func settings(dir string, git func(string, ...string) (string, error)) ([]setting, error) {
+	out, err := git(dir, "config", "--list", "--show-scope", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -919,7 +922,7 @@ func Messages(dir, base string) ([]Commit, error) {
 // VerifyCommit reports whether sha is signed with a key the person trusts. The project's
 // own configuration names no part of that: with any gpg setting there, no signature counts.
 func VerifyCommit(dir, sha string) bool {
-	all, err := settings(dir)
+	all, err := settings(dir, Run)
 	if err != nil {
 		return false
 	}

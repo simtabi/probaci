@@ -214,3 +214,29 @@ func TestAToolsOwnRegistryIsNoWeakening(t *testing.T) {
 		t.Errorf("%q", said)
 	}
 }
+
+func TestAScanForPersonalDataThatLooksForLessIsReported(t *testing.T) {
+	t.Parallel()
+	const none = "version: 1\njobs: []\n"
+	for _, c := range []struct {
+		was, now string
+		want     int
+	}{
+		{"", "{regions: [EU]}", 1},
+		{"{regions: [EU, US]}", "{regions: [EU]}", 1},
+		{"{regions: [EU]}", "{regions: [EU, US]}", 0},
+		{"{regions: [EU]}", "", 0},
+		{"", "{exclude: [a/**]}", 1},
+		{"{exclude: [a/**]}", "", 0},
+	} {
+		with := func(s string) *config.Config {
+			if s == "" {
+				return parsed(t, none)
+			}
+			return parsed(t, none+"personal_data: "+s+"\n")
+		}
+		if v := guard.DiffConfig(with(c.was), with(c.now)); len(v) != c.want {
+			t.Errorf("%q to %q: %+v", c.was, c.now, v)
+		}
+	}
+}

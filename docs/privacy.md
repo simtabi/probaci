@@ -15,7 +15,7 @@ It reads the configuration and the folders, sends nothing and changes nothing. W
 
 ## The rule that matters most
 
-**Do not test with real records.** Use made-up data. A patient's or student's record in a test file, a snapshot or a database dump is in git, in each copy of the repository and in each log, and no setting of probaci takes it out again. probaci finds credentials, not personal data.
+**Do not test with real records.** Use made-up data. A patient's or student's record in a test file, a snapshot or a database dump is in git, in each copy of the repository and in each log, and no setting of probaci takes it out again. The [`personal-data` job](tools/personal-data.md) of the full tier finds likely personal data in files, before it is pushed when you run that tier; it cannot find all of it.
 
 ## What is kept
 

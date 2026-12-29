@@ -51,7 +51,7 @@ func TestMixSeesWhichFilesChangedSinceTheTestsPassed(t *testing.T) {
 	// Prints the project's files that are newer than the build, as mix looks at dates.
 	mix := `[ "$1 $2" = "test --stale" ] || exit 9
 [ -d _build/test ] && find . -name '*.ex*' -newer _build/test/built | sed 's/^/stale: /' || echo everything
-mkdir -p _build/test && touch _build/test/built
+mkdir -p _build/test/lib/a deps/a/priv && ln -sfn ../../../../deps/a/priv _build/test/lib/a/priv && touch _build/test/built
 exit "$(cat code)"`
 	bin := tools(t, map[string]string{"mix": mix})
 	run := func(files map[string]string, want int) string {

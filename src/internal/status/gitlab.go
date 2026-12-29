@@ -121,6 +121,28 @@ type glPipeline struct {
 	URL    string `json:"web_url"`
 }
 
+// glBridge is a job that starts another pipeline.
+type glBridge struct {
+	Name     string `json:"name"`
+	Stage    string `json:"stage"`
+	Status   string `json:"status"`
+	Reason   string `json:"failure_reason"`
+	Allowed  bool   `json:"allow_failure"`
+	URL      string `json:"web_url"`
+	Pipeline struct {
+		Project int64 `json:"project_id"`
+	} `json:"pipeline"`
+	Child *struct {
+		glPipeline
+		Project int64 `json:"project_id"`
+	} `json:"downstream_pipeline"`
+}
+
+const (
+	maxDepth    = 3  // of child pipelines; GitLab itself allows 2
+	maxChildren = 50 // that are followed for one commit
+)
+
 type glJob struct {
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
@@ -131,7 +153,8 @@ type glJob struct {
 	URL     string `json:"web_url"`
 }
 
-// FailedLogs is Client.FailedLogs for the pipelines of a commit, or the one named.
+// FailedLogs is Client.FailedLogs for the pipelines of a commit, or the one named, and for
+// the child pipelines they start, of which GitLab's own list says nothing.
 func (g GitLab) FailedLogs(ctx context.Context, project, sha string, pipeline int64, lines int, mask func(string) string) (*RemoteLogs, error) {
 	clean := func(s string) string { return mask(report.Plain(s)) }
 	var list []glPipeline
@@ -151,25 +174,77 @@ func (g GitLab) FailedLogs(ctx context.Context, project, sha string, pipeline in
 		}
 	}
 	out := &RemoteLogs{Runs: len(list), Failed: []RemoteRun{}}
+	type started struct {
+		glPipeline
+		depth int
+	}
+	var todo []started
 	for _, p := range list {
-		switch p.Status {
-		case "failed":
-		case "success", "canceled", "skipped", "manual":
-			continue
-		default: // created, pending, running and the like
-			out.Unfinished++
-			continue
-		}
+		todo = append(todo, started{p, 0})
+	}
+	asked, children := map[int64]bool{}, 0
+	for len(todo) > 0 {
+		p := todo[0]
+		todo = todo[1:]
 		name := p.Name
 		if name == "" {
 			name = "pipeline " + p.Source
 		}
-		run := RemoteRun{ID: p.ID, Name: clean(name), Conclusion: p.Status, URL: clean(p.URL), Jobs: []RemoteJob{}}
+		var refused []RemoteJob // jobs that failed to start a pipeline
+		if !asked[p.ID] && p.Status != "skipped" {
+			asked[p.ID] = true
+			bridges, err := pages[glBridge](ctx, g, project, fmt.Sprintf("/pipelines/%d/bridges", p.ID))
+			if err != nil && !errors.Is(err, errNotThere) {
+				return nil, err
+			}
+			var next []started
+			for _, b := range bridges {
+				switch {
+				case b.Child == nil && b.Status == "failed":
+					job := RemoteJob{Name: clean(b.Name), Conclusion: clean(b.Status), FailedStep: clean(b.Stage), URL: clean(b.URL), Log: []string{}, Note: "it could not start its pipeline"}
+					if b.Reason != "" {
+						job.Note += ": GitLab says " + clean(b.Reason)
+					}
+					if b.Allowed {
+						job.Note += "; this job is allowed to fail"
+					}
+					refused = append(refused, job)
+				case b.Child == nil || asked[b.Child.ID]:
+				case b.Child.Project != b.Pipeline.Project:
+					if b.Child.Status == "failed" {
+						out.Notes = append(out.Notes, fmt.Sprintf("%s started a pipeline of another project, which failed and is not followed: %s", clean(b.Name), clean(b.Child.URL)))
+					}
+				case p.depth >= maxDepth || children >= maxChildren:
+					out.Notes = append(out.Notes, fmt.Sprintf("the child pipeline of %s is not followed; ask for it with --run %d", clean(b.Name), b.Child.ID))
+				default:
+					children++
+					child := started{b.Child.glPipeline, p.depth + 1}
+					child.Name = name + " > " + b.Name
+					next = append(next, child)
+				}
+			}
+			out.Runs += len(next)
+			todo = append(next, todo...) // so that a child comes right after its parent
+		}
+		switch p.Status {
+		case "failed":
+		case "success", "canceled", "skipped", "manual":
+			if len(refused) == 0 {
+				continue
+			}
+		default: // created, pending, running and the like
+			out.Unfinished++
+			continue
+		}
+		run := RemoteRun{ID: p.ID, Name: clean(name), Conclusion: clean(p.Status), URL: clean(p.URL), Jobs: refused}
+		if refused == nil {
+			run.Jobs = []RemoteJob{}
+		}
 		jobs, err := pages[glJob](ctx, g, project, fmt.Sprintf("/pipelines/%d/jobs?scope%%5B%%5D=failed", p.ID))
 		if err != nil {
 			return nil, err
 		}
-		if len(jobs) == 0 {
+		if len(jobs)+len(refused) == 0 {
 			run.Note = "GitLab lists no failed job; the pipeline's page says why (often an invalid .gitlab-ci.yml or a failed child pipeline)"
 		}
 		for _, j := range jobs {
@@ -218,6 +293,9 @@ func pages[T any](ctx context.Context, g GitLab, project, path string) ([]T, err
 	}
 }
 
+// errNotThere is what an address that a server does not have comes to.
+var errNotThere = errors.New("GitLab does not have this")
+
 func (g GitLab) get(ctx context.Context, project, path string, into any) error {
 	body, status, err := g.fetch(ctx, project, path, maxAnswer)
 	if err != nil {
@@ -225,7 +303,11 @@ func (g GitLab) get(ctx context.Context, project, path string, into any) error {
 	}
 	if status != http.StatusOK {
 		msg := strings.TrimSpace(report.Plain(string(body)))
-		return fmt.Errorf("GitLab answered %d: %s", status, msg[:min(len(msg), 4096)])
+		err := fmt.Errorf("GitLab answered %d: %s", status, msg[:min(len(msg), 4096)])
+		if status == http.StatusNotFound {
+			err = fmt.Errorf("%w; %w", err, errNotThere)
+		}
+		return err
 	}
 	if err := json.Unmarshal(body, into); err != nil {
 		return fmt.Errorf("GitLab's answer is not readable: %w", err)

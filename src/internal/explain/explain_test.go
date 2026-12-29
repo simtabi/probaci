@@ -10,7 +10,7 @@ import (
 
 func TestEveryRuleAndKindIsExplained(t *testing.T) {
 	topics := []string{guard.RuleConfigWeakened, guard.RuleTestDeleted, guard.RuleTestsRemoved, guard.RuleSkipAdded, guard.RuleFocusAdded, guard.RuleLintDisable, guard.RuleThreshold, guard.RuleIgnoreWidened, guard.RuleSnapshotDeleted, guard.RuleRecordingEdited, guard.RuleTestCountDrop, guard.RuleTestsMissing, guard.RulePaidEgress, guard.RuleApprovalInvalid, guard.RuleHiddenEdit,
-		"format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "egress", "sast", "versions", "commitlint", "exit-codes", "tiers", "approvals", "tia", "hooks"}
+		"format", "lint", "typecheck", "secrets", "test", "integration", "build", "audit", "license", "image-scan", "sbom", "coverage", "guardrail", "e2e", "perf", "migration", "eval", "golden", "install", "egress", "sast", "versions", "commitlint", "personal-data", "exit-codes", "tiers", "approvals", "tia", "hooks"}
 	for _, tp := range topics {
 		e, ok := explain.Lookup(tp, nil)
 		if !ok || e.What == "" || (tp != "exit-codes" && len(e.Fix) == 0) {

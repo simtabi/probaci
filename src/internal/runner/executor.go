@@ -102,16 +102,6 @@ type Host struct{}
 func (Host) Name() string { return "host" }
 
 func (Host) Exec(ctx context.Context, s Spec) (int, error) {
-	shell, err := gitx.Shell()
-	if err != nil {
-		return -1, envErr("host runner: %v", err)
-	}
-	args := []string{"-c", s.Script}
-	if runtime.GOOS == "windows" { // where sh is bash, which splits a file name at its spaces unless told to be sh
-		args = append([]string{"--posix"}, args...)
-	}
-	cmd := exec.Command(shell, args...)
-	cmd.Dir = filepath.Join(s.Work, filepath.FromSlash(s.Subdir))
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		k, v, _ := strings.Cut(kv, "=")
@@ -134,6 +124,22 @@ func (Host) Exec(ctx context.Context, s Spec) (int, error) {
 		env["HTTP_PROXY"], env["HTTPS_PROXY"], env["http_proxy"], env["https_proxy"] = s.Proxy, s.Proxy, s.Proxy, s.Proxy
 		env["NO_PROXY"], env["no_proxy"] = "localhost,127.0.0.1", "localhost,127.0.0.1"
 	}
+	args := []string{"-c", s.Script}
+	if runtime.GOOS == "windows" { // where sh is bash, which splits a file name at its spaces unless told to be sh
+		args = append([]string{"--posix"}, args...)
+	}
+	shell, err := gitx.Shell()
+	cmd := exec.Command(shell, args...)
+	if err != nil && runtime.GOOS == "windows" {
+		var done func()
+		if cmd, done, err = inPowerShell(s, env); err == nil {
+			defer done()
+		}
+	}
+	if err != nil {
+		return -1, envErr("host runner: %v", err)
+	}
+	cmd.Dir = filepath.Join(s.Work, filepath.FromSlash(s.Subdir))
 	cmd.Env = sortedEnv(env)
 	read, write, err := os.Pipe()
 	if err != nil {

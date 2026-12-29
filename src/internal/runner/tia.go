@@ -9,6 +9,16 @@ import (
 	"github.com/simtabi/probaci/src/internal/store"
 )
 
+// ranAll reports whether each of the tests ran.
+func ranAll(names []string, tests []report.TestCase) bool {
+	for _, n := range names {
+		if !slices.ContainsFunc(tests, func(t report.TestCase) bool { return t.Name == n && t.Status != "skip" }) {
+			return false
+		}
+	}
+	return true
+}
+
 // missed says of a whole run which of its failures the last --tia run of the same change
 // had left out, so that nobody trusts a selection that does not see everything.
 func (e *engine) missed() {

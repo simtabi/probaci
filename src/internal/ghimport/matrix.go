@@ -169,19 +169,7 @@ func flatten(into values, key string, n *yaml.Node) {
 	key = strings.ToLower(key)
 	switch n.Kind {
 	case yaml.ScalarNode:
-		var v any = n.Value
-		switch n.ShortTag() {
-		case "!!null":
-			v = nil
-		case "!!bool":
-			v = strings.EqualFold(n.Value, "true")
-		case "!!int", "!!float":
-			var number float64
-			if n.Decode(&number) == nil {
-				v = number
-			}
-		}
-		into[key] = v
+		into[key] = scalar(n)
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			flatten(into, key+"."+n.Content[i].Value, n.Content[i+1])
@@ -249,10 +237,11 @@ func missingKeys(job *yaml.Node, all []combination) []string {
 	return out
 }
 
-// fill copies a job with the values of one combination written into its text. One the
-// combination lacks is empty, as on GitHub, unless the matrix was not all known.
-// Conditions keep their text: there, the text "false" is not the value false.
-func fill(job *yaml.Node, vs values, computed bool) *yaml.Node {
+// fill copies a job with what p knows written into its text: the values of one combination,
+// inputs and more. A matrix value the combination lacks is empty, as on GitHub, unless the
+// matrix was not all known. Conditions keep their text: there, the text "false" is not the
+// value false.
+func (p picture) fill(job *yaml.Node) *yaml.Node {
 	out := *job
 	out.Content = slices.Clone(job.Content)
 	for i := 1; i < len(out.Content); i += 2 {
@@ -263,36 +252,54 @@ func fill(job *yaml.Node, vs values, computed bool) *yaml.Node {
 			steps.Content = make([]*yaml.Node, len(v.Content))
 			for k, s := range v.Content {
 				if s.Kind == yaml.MappingNode {
-					steps.Content[k] = fill(s, vs, computed)
+					steps.Content[k] = p.fill(s)
 				} else {
-					steps.Content[k] = substitute(s, vs, computed)
+					steps.Content[k] = p.substitute(s, false)
 				}
 			}
 			out.Content[i] = &steps
 		default:
-			out.Content[i] = substitute(v, vs, computed)
+			out.Content[i] = p.substitute(v, false)
 		}
 	}
 	return &out
 }
 
-func substitute(n *yaml.Node, vs values, computed bool) *yaml.Node {
+// fillStrategy copies a job with what p knows written into its strategy, where a list or
+// an object may stand for a whole value, as in ${{ fromJSON(inputs.versions) }}.
+func (p picture) fillStrategy(job *yaml.Node) *yaml.Node {
+	out := *job
+	out.Content = slices.Clone(job.Content)
+	for i := 0; i+1 < len(out.Content); i += 2 {
+		if out.Content[i].Value == "strategy" {
+			out.Content[i+1] = p.substitute(out.Content[i+1], true)
+		}
+	}
+	return &out
+}
+
+func (p picture) substitute(n *yaml.Node, parts bool) *yaml.Node {
 	out := *n
 	out.Content = make([]*yaml.Node, len(n.Content))
 	for i, c := range n.Content {
-		out.Content[i] = substitute(c, vs, computed)
+		out.Content[i] = p.substitute(c, parts)
 	}
-	if n.Kind != yaml.ScalarNode || !matrixRe.MatchString(n.Value) {
+	if n.Kind != yaml.ScalarNode || !exprRe.MatchString(n.Value) {
 		return &out
 	}
-	out.Value = matrixRe.ReplaceAllStringFunc(n.Value, func(m string) string {
-		v, ok, isPart := vs.find(matrixRe.FindStringSubmatch(m)[1])
-		if _, isList := v.(list); isList || isPart || !ok && computed {
-			return m // the caller lists what is left
+	whole := exprRe.FindString(n.Value) == strings.TrimSpace(n.Value)
+	if whole && parts {
+		if v, ok := p.expr(strings.TrimSpace(n.Value)); ok {
+			if s, ok := v.(structure); ok {
+				return s.node
+			}
+			if b, ok := v.(bool); ok {
+				return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(b)}
+			}
 		}
-		return asText(v)
-	})
-	if matrixRe.FindString(n.Value) != n.Value {
+	}
+	out.Value = p.text(n.Value)
+	if !whole || out.Value == n.Value {
 		return &out
 	}
 	// timeout-minutes: '${{ matrix.t }}' is a number, but the version "3.10" is not 3.1.

@@ -105,3 +105,65 @@ func TestLockFilesOfOtherLanguagesAreAudited(t *testing.T) {
 		t.Errorf("nothing to install: %q", p.Install)
 	}
 }
+
+func TestDotnetOnTheOtherPlatformReportsWhereEveryProjectCan(t *testing.T) {
+	const global = `{"test": {"runner": "Microsoft.Testing.Platform"}} // since .NET 10`
+	ref := func(name string) string {
+		return `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="` + name + `" Version="4.*" /></ItemGroup></Project>`
+	}
+	for name, c := range map[string]struct {
+		files  map[string]string
+		option string
+	}{
+		"MSTest":               {map[string]string{"a.csproj": ref("MSTest")}, "--report-trx"},
+		"its SDK":              {map[string]string{"a.csproj": `<Project Sdk="MSTest.Sdk/4.5.3" />`}, "--report-trx"},
+		"TUnit, in a solution": {map[string]string{"a.slnx": "", "t/a.csproj": ref("TUnit"), "src/b.csproj": ref("Npgsql")}, "--report-trx"},
+		"xunit":                {map[string]string{"a.csproj": ref("xunit.v3.mtp-v2")}, "--report-xunit-trx"},
+		"NUnit, without it":    {map[string]string{"a.csproj": ref("NUnit")}, ""},
+		"NUnit, for all":       {map[string]string{"a.csproj": ref("NUnit"), "Directory.Build.props": ref("Microsoft.Testing.Extensions.TrxReport")}, "--report-trx"},
+		"only a version":       {map[string]string{"a.csproj": ref("NUnit"), "Directory.Packages.props": `<PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />`}, ""},
+		"two that differ":      {map[string]string{"a.slnx": "", "t/a.csproj": ref("TUnit"), "u/b.csproj": ref("xunit.v3")}, ""},
+		"a smaller profile":    {map[string]string{"a.csproj": `<Project Sdk="MSTest.Sdk/4.5.3"><TestingExtensionsProfile>None</TestingExtensionsProfile></Project>`}, ""},
+	} {
+		c.files["global.json"] = global
+		_, p := project(t, "dotnet", c.files)
+		want, junit := "dotnet test --no-restore", ""
+		if c.option != "" {
+			want, junit = want+" "+c.option+` --results-directory "$PROBACI_OUT/tests"`, "$PROBACI_OUT/tests/*.trx"
+		}
+		if got := check(t, p, "test"); got.Run != want || got.JUnit != junit {
+			t.Errorf("%s: %q, %q", name, got.Run, got.JUnit)
+		}
+	}
+}
+
+func TestDotnetNamesEachOfSeveralProjects(t *testing.T) {
+	const test = `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" /></ItemGroup></Project>`
+	bin := tools(t, map[string]string{"dotnet": `echo "[$*]"; case "$*" in (*a.csproj*) exit 1 ;; esac`})
+	dir, p := project(t, "dotnet", map[string]string{"a.csproj": test, "b c.csproj": test})
+	for _, name := range []string{"format", "build", "test"} {
+		out, code := sh(t, dir, bin, check(t, p, name).Run)
+		if code == 0 || !strings.Contains(out, "a.csproj ") || !strings.Contains(out, "b c.csproj ") {
+			t.Errorf("%s: exit %d: %s", name, code, out)
+		}
+	}
+	if out, code := sh(t, dir, bin, p.Install+" && echo installed"); code == 0 || strings.Contains(out, "installed") {
+		t.Errorf("a failed restore: %s", out)
+	}
+	if c := check(t, p, "test"); !strings.Contains(c.Run, "--logger=trx") || c.JUnit != "$PROBACI_OUT/tests/*.trx" {
+		t.Errorf("%+v", c)
+	}
+	if out, code := sh(t, dir, tools(t, map[string]string{"dotnet": `echo "[$*]"; echo '   > Old.Package 1.0'`}), check(t, p, "audit").Run); code != 1 || !strings.Contains(out, "[list b c.csproj package ") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	// The other platform takes the name after an option.
+	_, p = project(t, "dotnet", map[string]string{"a.csproj": `<Project Sdk="MSTest.Sdk/4.5.3" />`, "b.csproj": `<Project Sdk="MSTest.Sdk/4.5.3" />`, "global.json": `{"test":{"runner":"Microsoft.Testing.Platform"}}`})
+	if c := check(t, p, "test"); !strings.Contains(c.Run, `dotnet test --project "$target" --no-restore --report-trx`) {
+		t.Errorf("%s", c.Run)
+	}
+	// One solution in both formats is one, and is named where a project is beside it.
+	_, p = project(t, "dotnet", map[string]string{"a.sln": "x", "a.slnx": "x", "a.csproj": test})
+	if c := check(t, p, "build"); c.Run != "dotnet build a.slnx --no-restore" {
+		t.Errorf("%s", c.Run)
+	}
+}

@@ -9,6 +9,64 @@ import (
 	"github.com/simtabi/probaci/src/internal/config"
 )
 
+// The checks that both workflows repeat, with what each service calls its own.
+const (
+	scanStep = `base={{BASE}}
+git diff --name-only -z --diff-filter=d "$base" HEAD > "{{TEMP}}/changed-files"
+# xargs and grep also exit non-zero when nothing matches, so the output decides.
+found=$(xargs -0 -r grep -HnIE '(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|sk-ant-[A-Za-z0-9_-]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- < "{{TEMP}}/changed-files" || true)
+if [ -n "$found" ]; then
+  printf '%s\n' "$found"
+  echo "{{ERROR}}possible secret in the diff"; exit 1
+fi
+`
+
+	// Markers are written in two pieces, as in the guardrails, which would report this file otherwise.
+	guardrails = `base={{BASE}}
+# An approval pins a file by its SHA-256, so an approved file is left out
+# only while it is exactly what the person approved.
+approvals='` + config.DefaultApprovalsFile + `'
+approved=()
+if [ -f "$approvals" ]; then
+  git diff --name-only -z --diff-filter=d "$base" HEAD > "{{TEMP}}/changed-files"
+  while IFS= read -r -d '' file; do
+    [ -f "$file" ] || continue
+    sum=$(sha256sum < "$file" | cut -d' ' -f1)
+    if grep -qF "$sum" "$approvals"; then
+      printf '{{WARNING}}%q has an approval in %s; check that a person made it\n' "$file" "$approvals"
+      approved+=(":(exclude,literal)$file")
+    fi
+  done < "{{TEMP}}/changed-files"
+fi
+added=$(git diff --text --no-textconv --no-ext-diff -U0 "$base" HEAD -- . ':!*.md' ':!**/testdata/**' "${approved[@]}" | grep -E '^\+[^+]' || true)
+if printf '%s\n' "$added" | grep -nE '(\.skip\(|\.only\(|t\.Skip\(|@pytest\.mark\.skip|markTest` + `Skipped|eslint-` + `disable|@ts-` + `ignore|//no` + `lint|# no` + `qa|@phpstan-` + `ignore|#\[ignore\])'; then
+  echo "{{ERROR}}the diff adds a skip, focus or lint-disable marker; probaci guardrails require a human approval for these"; exit 1
+fi
+if git diff --name-only "$base" HEAD | grep -qx '.probaci.yml'; then
+  echo "{{WARNING}}.probaci.yml changed in this pull request; review it as a rules change"
+fi
+`
+)
+
+var (
+	github = strings.NewReplacer("{{BASE}}", `$(git merge-base "origin/${GITHUB_BASE_REF:-main}" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)`,
+		"{{TEMP}}", "$RUNNER_TEMP", "{{ERROR}}", "::error::", "{{WARNING}}", "::warning::")
+	// A fork's copy of the target branch can be old or missing, so GitLab's own answer comes next.
+	gitlab = strings.NewReplacer("{{BASE}}", `$(git merge-base "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}" HEAD 2>/dev/null || git rev-parse -q --verify "$CI_MERGE_REQUEST_DIFF_BASE_SHA^{commit}" || git rev-list --max-parents=0 HEAD)`,
+		"{{TEMP}}", "$temp", "{{ERROR}}", "ERROR: ", "{{WARNING}}", "WARNING: ", "pull request", "merge request")
+)
+
+// indented puts n spaces before each line that has something in it.
+func indented(n int, text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			lines[i] = strings.Repeat(" ", n) + l
+		}
+	}
+	return strings.Join(lines, "")
+}
+
 // Workflow returns the trimmed remote workflow. It trusts the local run for the
 // expensive work and keeps only what a reviewer needs to trust a merge: lint and
 // secret scan (cheap, catch a bypassed hook), the quick test subset if the config names one, a guardrail
@@ -66,41 +124,10 @@ jobs:
 
       - name: Secret scan (changed files)
         run: |
-          base=$(git merge-base "origin/${GITHUB_BASE_REF:-main}" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)
-          git diff --name-only -z --diff-filter=d "$base" HEAD > "$RUNNER_TEMP/changed-files"
-          # xargs and grep also exit non-zero when nothing matches, so the output decides.
-          found=$(xargs -0 -r grep -HnIE '(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|sk-ant-[A-Za-z0-9_-]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- < "$RUNNER_TEMP/changed-files" || true)
-          if [ -n "$found" ]; then
-            printf '%s\n' "$found"
-            echo "::error::possible secret in the diff"; exit 1
-          fi
-
+` + indented(10, github.Replace(scanStep)) + `
       - name: Guardrail re-check (skip markers and lint disables added in the diff)
         run: |
-          base=$(git merge-base "origin/${GITHUB_BASE_REF:-main}" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)
-          # An approval pins a file by its SHA-256, so an approved file is left out
-          # only while it is exactly what the person approved.
-          approvals='` + config.DefaultApprovalsFile + `'
-          approved=()
-          if [ -f "$approvals" ]; then
-            git diff --name-only -z --diff-filter=d "$base" HEAD > "$RUNNER_TEMP/changed-files"
-            while IFS= read -r -d '' file; do
-              [ -f "$file" ] || continue
-              sum=$(sha256sum < "$file" | cut -d' ' -f1)
-              if grep -qF "$sum" "$approvals"; then
-                printf '::warning::%q has an approval in %s; check that a person made it\n' "$file" "$approvals"
-                approved+=(":(exclude,literal)$file")
-              fi
-            done < "$RUNNER_TEMP/changed-files"
-          fi
-          added=$(git diff --text --no-textconv --no-ext-diff -U0 "$base" HEAD -- . ':!*.md' ':!**/testdata/**' "${approved[@]}" | grep -E '^\+[^+]' || true)
-          if printf '%s\n' "$added" | grep -nE '(\.skip\(|\.only\(|t\.Skip\(|@pytest\.mark\.skip|markTestSkipped|eslint-disable|@ts-ignore|//nolint|# noqa|@phpstan-ignore|#\[ignore\])'; then
-            echo "::error::the diff adds a skip, focus or lint-disable marker; probaci guardrails require a human approval for these"; exit 1
-          fi
-          if git diff --name-only "$base" HEAD | grep -qx '.probaci.yml'; then
-            echo "::warning::.probaci.yml changed in this pull request; review it as a rules change"
-          fi
-`
+` + indented(10, github.Replace(guardrails))
 	if quickTest == "" {
 		return text // a step that tests nothing would look like a test
 	}
@@ -109,6 +136,82 @@ jobs:
         run: |
           ` + quickTest + `
 `
+}
+
+// Pipeline is Workflow for GitLab, as a file that .gitlab-ci.yml includes. It uses an
+// image, git, curl and jq, and nothing of anybody else's.
+//
+// GitLab's list of a commit's statuses has its own jobs in it, whose names anybody who
+// writes the pipeline chooses. Only a status that was posted has a description.
+func Pipeline(statusContext, quickTest string) string {
+	context, _ := json.Marshal(strings.ReplaceAll(statusContext, "$", "$$")) // GitLab fills in variables here
+	const rules = `  # Every merge request, a draft too: GitLab starts nothing when one is marked ready.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  interruptible: true
+  timeout: 10 minutes
+`
+	text := `# Generated by ` + "`probaci remote workflow --gitlab`" + `. Save it as .gitlab/probaci-verify.yml and add to
+# .gitlab-ci.yml:
+#
+#   include:
+#     - local: .gitlab/probaci-verify.yml
+#
+# The full suite runs locally before push (probaci pre-push tier); this job verifies that
+# it did, for this exact commit, and repeats only the checks that are cheap and catch a
+# bypassed hook. The job is in the stage "test"; give it another if you have none of that name.
+#
+# Set the CI/CD variable PROBACI_READ_TOKEN, masked and not protected, to a project access
+# token with the scope read_api: GitLab shows statuses only to somebody who is signed in, and
+# a job's own token may not read them. Then turn on "Pipelines must succeed" in the settings for merge requests.
+
+probaci-verify:
+  image: docker.io/library/debian:stable-slim
+` + rules + `  variables:
+    GIT_DEPTH: "0"
+    CONTEXT: ` + string(context) + `
+  before_script:
+    - |
+      if ! { command -v git && command -v curl && command -v jq; } >/dev/null; then
+        apt-get update -qq && apt-get install -yqq --no-install-recommends ca-certificates curl git jq >/dev/null
+      fi
+  script:
+    # Local run was posted for this commit
+    - |
+      SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      if [ -z "${PROBACI_READ_TOKEN:-}" ]; then
+        echo "ERROR: the CI/CD variable PROBACI_READ_TOKEN is not set for this pipeline; see the top of .gitlab/probaci-verify.yml"; exit 1
+      fi
+      # The token goes through standard input, as other programs can read a command line.
+      answer=$(printf 'PRIVATE-TOKEN: %s' "$PROBACI_READ_TOKEN" | curl -sS --fail --header @- --get \
+        --data-urlencode "name=$CONTEXT" --data per_page=100 "$CI_API_V4_URL/projects/$CI_PROJECT_ID/repository/commits/$SHA/statuses") || answer=
+      if [ -z "$answer" ]; then
+        echo "ERROR: the statuses of ${SHA} cannot be read"; exit 1
+      fi
+      state=$(printf '%s' "$answer" | jq -r '[.[] | select(.name == env.CONTEXT and .description != null)] | sort_by(.id) | last | .status // "missing"')
+      echo "probaci status for ${SHA}: ${state}"
+      if [ "$state" != "success" ]; then
+        echo "ERROR: no passing ${CONTEXT} status for ${SHA}. Run 'probaci run --tier pre-push' and 'probaci status post' locally, after the push. Without a passing run there is nothing to post, which is how a push with --no-verify shows."
+        exit 1
+      fi
+    # Secret scan (changed files)
+    - |
+      temp=$(mktemp -d "${TMPDIR:-/tmp}/probaci.XXXXXX")
+` + indented(6, gitlab.Replace(scanStep)) + `    # Guardrail re-check (skip markers and lint disables added in the diff)
+    - |
+      temp=$(mktemp -d "${TMPDIR:-/tmp}/probaci.XXXXXX")
+` + indented(6, gitlab.Replace(guardrails))
+	quickTest = strings.TrimSpace(quickTest)
+	if quickTest == "" {
+		return text // a job that tests nothing would look like a test
+	}
+	return text + `
+# It has the image that .gitlab-ci.yml gives to every job.
+probaci-quick-test:
+` + rules + `  script:
+    - |
+` + indented(6, quickTest+"\n")
 }
 
 // Protection is the recommended branch ruleset for the default branch.

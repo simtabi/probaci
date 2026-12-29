@@ -18,9 +18,9 @@ func runnersVM(g *globals) *cobra.Command {
 	prepare := &cobra.Command{
 		Use: "prepare [vm]", Short: "Install the runners and tools in a VM that you made",
 		Long: `prepare makes a VM of yours ready for pools with --backend vm: one with Ubuntu,
-Fedora, CentOS Stream, Windows or macOS. It starts the VM, installs what probaci runners
-image build puts into its images, lets the VM's account use sudo without a password, and
-shuts the VM down. In macOS sudo has to work without a password before; prepare says how
+Debian, Fedora, CentOS Stream, Arch, Windows or macOS. It starts the VM, installs what
+probaci runners image build puts into its images, lets the VM's account use sudo without a
+password, and shuts the VM down. In macOS sudo has to work without a password before; prepare says how
 when it does not. Run it again after an update of probaci; what is up to date stays.
 
 The VM has to exist and be shut down. Without a VM of your own, use

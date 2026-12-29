@@ -50,7 +50,7 @@ type JobResult struct {
 	DurationMS int64      `json:"duration_ms"`
 	LogPath    string     `json:"log_path,omitempty"`
 	OutDir     string     `json:"out_dir,omitempty"`
-	Selected   string     `json:"selected,omitempty"` // under --tia: which tests ran, and why
+	Selected   string     `json:"selected,omitempty"` // under --tia and --only-failed: which tests ran, and why
 	Failures   []Failure  `json:"failures,omitempty"`
 	Tests      []TestCase `json:"tests,omitempty"`
 	FlakyTests []string   `json:"flaky_tests,omitempty"`

@@ -34,6 +34,7 @@ import (
 	"golang.org/x/text/message"
 
 	"github.com/simtabi/probaci/src/internal/exitcode"
+	"github.com/simtabi/probaci/src/internal/personal"
 	"github.com/simtabi/probaci/src/internal/version"
 )
 
@@ -65,6 +66,7 @@ type Config struct {
 	Matrix     []MatrixEntry      `yaml:"matrix,omitempty" json:"matrix,omitempty"`
 	Remote     Remote             `yaml:"remote,omitempty" json:"remote"`
 	Hooks      []Hook             `yaml:"hooks,omitempty" json:"hooks,omitempty"`
+	Personal   *PersonalData      `yaml:"personal_data,omitempty" json:"personal_data,omitempty"`
 
 	aiDeclared bool
 	given      map[string]bool // the runner settings the file has
@@ -82,6 +84,12 @@ func (c *Config) Freeze() { c.frozen = c.Hash() }
 // the base-URL variables that point SDKs at it, exist only for such projects.
 func (c *Config) AIDeclared() bool {
 	return c.aiDeclared || c.AI.LocalModel != nil || c.AI.Eval != nil || c.AI.Goldens != nil
+}
+
+// PersonalData narrows what the personal-data builtin looks for, and where.
+type PersonalData struct {
+	Regions []string `yaml:"regions,omitempty" json:"regions,omitempty"` // EU or country codes; none means all
+	Exclude []string `yaml:"exclude,omitempty" json:"exclude,omitempty"` // globs from the project root
 }
 
 // Runner sets the isolation defaults for every job.
@@ -443,6 +451,13 @@ func (c *Config) check() error {
 	if c.Version != version.SchemaVersion {
 		return fmt.Errorf("version %d is not supported by this binary (supports %d)", c.Version, version.SchemaVersion)
 	}
+	if c.Personal != nil {
+		for _, r := range c.Personal.Regions {
+			if !personal.Known(r) {
+				return fmt.Errorf("personal_data: unknown region %q (one of %s)", r, strings.Join(personal.Regions(), ", "))
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, j := range c.Jobs {
 		if seen[j.Name] {
@@ -759,6 +774,8 @@ var DefaultRegistries = []string{
 // toolRegistries are the hosts that only some projects need, by the program that asks them.
 // A job that names the program opens them, so no other project's jobs can reach them.
 var toolRegistries = map[string][]string{
+	"bazelisk":    {"releases.bazel.build", "bcr.bazel.build", "mirror.bazel.build"},
+	"bicep":       {"mcr.microsoft.com", "*.data.mcr.microsoft.com"}, // for the public modules
 	"buf":         {"buf.build"},
 	"cabal":       {"hackage.haskell.org"},
 	"cargo":       {"static.rust-lang.org"},

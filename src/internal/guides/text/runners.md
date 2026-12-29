@@ -41,7 +41,7 @@ All commands below work for GitLab too, with these differences:
 | Where jobs run | a VM or a container | a VM only |
 | Labels | `self-hosted` is added | they are GitLab's tags, exactly as written: `Linux` is not `linux` |
 | A pool without labels | takes jobs that ask for `self-hosted` only | takes jobs without tags |
-| `probaci runners check` | reads the workflows | does not read `.gitlab-ci.yml` |
+| `probaci runners check` | reads the workflows | reads `.gitlab-ci.yml` |
 
 GitLab gives jobs without tags to its own runners too, so name a tag when a job has to run here. Turn off *Instance runners* in the project's CI/CD settings when none may run elsewhere.
 
@@ -296,7 +296,7 @@ This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and ma
 
 ### Jobs in a VM
 
-This needs a Mac with VMPal and its `vmpal` command. Make an image once, and a pool that uses it:
+This needs a Mac with VMPal and its `vmpal` command, or [Linux with Incus](#vms-on-linux-with-incus). Make an image once, and a pool that uses it:
 
 ```bash
 probaci runners image build
@@ -324,7 +324,7 @@ Each download is checked against the checksum its makers published, and each run
 | see the images, what is in them and who uses them | `probaci runners image list`, `probaci runners image show <name>` |
 | find out whether they are up to date | `probaci runners image check`, or `probaci runners doctor` |
 | renew one after an update of probaci | `probaci runners image refresh <name>` |
-| move one to VMPal's Trash | `probaci runners image remove <name>` |
+| remove one, to VMPal's Trash where there is one | `probaci runners image remove <name>` |
 
 `refresh` makes the new image beside the old one and then puts it in its place, so jobs go on meanwhile and a failure changes nothing. A macOS image takes one of the two macOS VMs a Mac can run while it is made. Do it now and then, because GitHub asks for each new version of its runner within 30 days and refuses old ones after some weeks more; `doctor` says when. probaci never renews an image by itself.
 
@@ -333,10 +333,46 @@ Each download is checked against the checksum its makers published, and each run
 - **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may have Fedora too, for which there is no `image build` yet. One with Debian should work, but was not tried. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may also have [another Linux](#other-systems-in-a-vm-of-your-own), for which there is no `image build`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
 - **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.
+
+### Other systems in a VM of your own
+
+`vm prepare` works in a Linux with apt, dnf or pacman and systemd. Tried from start to end with the runner of Gitea and Docker, on arm64, as a container of Incus on 2026-12-28. The jobs were a stand-in that looked at what it can reach:
+
+| System | Result |
+|---|---|
+| Debian 13 | ready, and a job ran in a clone |
+| CentOS Stream 10 | ready, and a job ran in a clone |
+| Ubuntu 24.04 | ready |
+| Fedora 43 | ready |
+| Kali | ready |
+| Arch | ready, without shellcheck, which Arch has no package of for arm64 |
+
+Such a container is the same system as in a VM, apart from the kernel and the installer. Pop!_OS and Omarchy were not tried. They are built on Ubuntu and Arch, so probaci treats them the same.
+
+### VMs on Linux with Incus
+
+On Linux [Incus](https://linuxcontainers.org/incus/) makes the VMs. Install it, run `sudo incus admin init --minimal` once, and put your account in the group `incus-admin`, which is as good as root on that computer. The commands are the same, with `--backend vm` said each time, since a pool there is of containers otherwise:
+
+```bash
+probaci runners image build
+probaci runners pool add big --on widgets --backend vm --cpus 4 --memory 8g --labels linux,x64
+```
+
+- **Images** are of Ubuntu and CentOS Stream, for the processor of the computer. `image build` needs `/dev/kvm`: most rented virtual servers have none.
+- **Without `/dev/kvm`** a container of Incus can take the place of the VM. Make one, shut it down, and let `vm prepare` ready it. It is a whole system, with Docker in it if you allow nesting, but it shares the kernel of the computer, so it keeps a job less far away than a VM does. A privileged container is refused.
+
+  ```bash
+  incus launch images:ubuntu/26.04 probaci-base -c security.nesting=true && incus stop probaci-base
+  probaci runners vm prepare probaci-base
+  ```
+
+- **A clone keeps the disk of the VM and nothing else it has**: no folder of the computer and none of its devices. Its network is one that probaci makes, called `probaci`, from which a job reaches the internet, but no private address, no other clone, and not what a cloud answers about its server. A server of your own at a private address, such as a Gitea at home, cannot be used by such a pool.
+- **Give Incus storage that can share blocks**: btrfs, ZFS or LVM. A clone is then made at once. On the driver `dir`, which `incus admin init --minimal` takes when the computer has no other, each job waits for a full copy of the disk. `incus storage list` says which you have, and `incus admin init` without `--minimal` lets you choose.
+- **`image remove` deletes for good**, as Incus has no Trash.
 
 ### What a job can reach
 
@@ -391,7 +427,9 @@ For each job that can reach a runner of your own, it reports:
 - **no `timeout-minutes`**, which is a warning;
 - **a call to a workflow in another repository**, which is a warning, because probaci cannot read that file here.
 
-It reads `.github/workflows`, `.gitea/workflows` and `.forgejo/workflows`.
+It reads `.github/workflows`, `.gitea/workflows`, `.forgejo/workflows` and `.gitlab-ci.yml`.
+
+At GitLab it follows `include` and child pipelines inside the project, `extends`, `default`, `!reference` and `parallel: matrix`. It counts the jobs whose tags are not GitLab's own machines (`saas-...`), and jobs without tags when you have a pool without labels. Tags that no pool has are a problem and give exit 1. A job that a fork's merge request can reach is a warning there: GitLab runs a fork's pipeline in the fork, and only a member of your project can start one in it.
 
 A job counts as one of these unless the file names only runners of GitHub's: labels that begin with `ubuntu-`, `windows-` or `macos-`. In the folders of Gitea and Forgejo every job counts. So a runner chosen by a variable counts, and so does a larger GitHub runner with a name of its own. A workflow that others call is taken for one that a pull request starts.
 

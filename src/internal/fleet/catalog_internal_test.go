@@ -90,7 +90,7 @@ func TestTheLinuxScriptKnowsBothPackageManagers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"\nwith_apt() {", "\nwith_dnf() {", "\n\"with_$manager\"\n", "dpkg-query -W", "rpm -q --qf", "https://download.docker.com/linux/$system/docker-ce.repo"} {
+	for _, part := range []string{"\nwith_apt() {", "\nwith_dnf() {", "\nwith_pacman() {", "pacman -Q", "iptables-nft docker-ce-cli", "\n\"with_$manager\"\n", "dpkg-query -W", "rpm -q --qf", "https://download.docker.com/linux/$system/docker-ce.repo"} {
 		if !strings.Contains(script, part) {
 			t.Errorf("the script has no %q", part)
 		}

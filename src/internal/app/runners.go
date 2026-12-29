@@ -25,7 +25,7 @@ func Supervisor(say func(fleet.Event)) (*fleet.Supervisor, error) {
 	if err != nil {
 		return nil, err
 	}
-	vmpal, _ := exec.LookPath("vmpal")
+	vmpal, _ := fleet.VMProgram()
 	bin, err := runner.DetectRuntime(cmp.Or(os.Getenv("PROBACI_RUNTIME"), mine.Runtime)) // as for a run
 	if err != nil && !setup.OnlyVMs() {
 		return nil, exitcode.New(exitcode.Environment, "%v", err)
