@@ -19,6 +19,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 
 FROM ${BASE_IMAGE} AS fetch
 ARG TARGETARCH
+# For this build only, so apt does not look for a terminal to ask questions at.
+ARG DEBIAN_FRONTEND=noninteractive
 # Versions and checksums resolved from each project's GitHub release on 2026-11-04.
 ARG GITLEAKS=8.30.1 SYFT=1.54.1 TRIVY=0.76.1 HADOLINT=2.15.1 SHFMT=3.14.1
 # actionlint: resolved from its GitHub release on 2026-12-22.
@@ -26,7 +28,6 @@ ARG ACTIONLINT=1.7.12
 # grype: resolved from its GitHub release on 2026-12-23.
 ARG GRYPE=0.124.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN set -eu; \
     case "$TARGETARCH" in \
       amd64) gl=x64; gls=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb; \
@@ -46,7 +47,7 @@ RUN set -eu; \
       *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; cd /tmp; \
-    get() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
+    get() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" > sum; sha256sum -c sum; }; \
     get gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS}/gitleaks_${GITLEAKS}_linux_${gl}.tar.gz" "$gls"; tar -xzf gl.tgz -C /out gitleaks; \
     get sy.tgz "https://github.com/anchore/syft/releases/download/v${SYFT}/syft_${SYFT}_linux_${TARGETARCH}.tar.gz" "$sys"; tar -xzf sy.tgz -C /out syft; \
     get gy.tgz "https://github.com/anchore/grype/releases/download/v${GRYPE}/grype_${GRYPE}_linux_${TARGETARCH}.tar.gz" "$gys"; tar -xzf gy.tgz -C /out grype; \
@@ -57,6 +58,7 @@ RUN set -eu; \
     chmod 0755 /out/*
 
 FROM ${BASE_IMAGE} AS tools
+ARG DEBIAN_FRONTEND=noninteractive
 # git for guardrails and snapshots, shellcheck, yamllint and jq from Debian's archive
 # (versions fixed by the pinned base's suite), openssh-client for VM jobs.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -95,6 +97,7 @@ WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
 FROM node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS node
+ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -106,6 +109,7 @@ WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
 FROM python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS python
+ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -116,6 +120,7 @@ WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
 FROM php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9 AS php
+ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 COPY --from=composer:2@sha256:5190d9b445add2fa26090108273cb1ef1e1af98175201c737b85b3c4f90fbf7c /usr/bin/composer /usr/local/bin/composer

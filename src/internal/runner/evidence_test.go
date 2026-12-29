@@ -118,7 +118,7 @@ func TestARunOutOfTimeIsNoViolation(t *testing.T) {
 		"a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
 	})
 	if res := run(t, dir, "pre-commit", nil); res.Code != exitcode.Pass || res.Record.TestCount != 1 {
-		t.Fatalf("base run: %s, %d tests", res.Code.Name(), res.Record.TestCount)
+		t.Fatalf("base run: %s, %d tests, %+v", res.Code.Name(), res.Record.TestCount, res.Record.Jobs)
 	}
 	// syft that does nothing but fail when it is stopped, as the real one does.
 	bin := t.TempDir()
