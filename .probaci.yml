@@ -90,7 +90,7 @@ jobs:
     #
     # The version appears twice -- here and in go.mod -- so
     # src/govulncheck_pin_test.go fails if the two ever disagree.
-    run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+    run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
   - name: gosec
     kind: lint
     tiers: [pre-push, full]
