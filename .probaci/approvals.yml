@@ -70,3 +70,8 @@ approvals:
     sha256: cc6a3e42e326a51da1346e361d8f66484fafbdd13f575e4abb2c21773bf81de7
     reason: "mosquitto is the name of a message broker, not a misspelling"
     by: Imani Manyara
+  - path: .probaci.yml
+    rule: config-weakened
+    sha256: f91c3cec29556366be0afc008bf36af4558ed50f3a14e179d3b5a2fca94ca930
+    reason: "govulncheck v1.9.0 to v1.11.0, to match go.mod"
+    by: Imani Manyara
