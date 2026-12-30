@@ -315,8 +315,12 @@ func Run(ctx context.Context, opt Options) (*Result, error) {
 		if prev := e.lastPassing(base.Rules.BaseBranch); prev != nil {
 			dropped := guard.CompareTests(prev, e.rec, base.Rules.MaxTestDrop)
 			// These come after the diff rules, so a person's approvals are applied again.
-			// An unusable approvals file is reported by the guardrails job.
-			_, _ = guard.ApplyApprovals(opt.Root, base.Rules, base.Commit, dropped)
+			_, err := guard.ApplyApprovals(opt.Root, base.Rules, base.Commit, dropped)
+			// The guardrails job reports an unusable approvals file only when its own
+			// findings or the change involve it, so say so here when these do.
+			if err != nil && len(dropped) > 0 && !slices.ContainsFunc(e.rec.Guardrails, func(v report.Violation) bool { return v.Rule == guard.RuleApprovalInvalid }) {
+				dropped = append(dropped, report.Violation{Rule: guard.RuleApprovalInvalid, File: base.Rules.ApprovalsFile, Message: err.Error()})
+			}
 			e.rec.Guardrails = append(e.rec.Guardrails, dropped...)
 		}
 	}

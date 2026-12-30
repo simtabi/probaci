@@ -17,6 +17,7 @@ other CI services there too.
 
 ### Weakened checks and failed tests
 
+- **A squash merge of a bot's pull request no longer fails the base branch with `approval-invalid`.** An approvals file that does not count fails a run only when there is a finding it could lift, or when it is not what the base branch holds. It still approves nothing.
 - **A rule switched off in a tool's own configuration fails the guardrails** (`check-switched-off`): ESLint's `off`, mypy's `strict = false`, a cop that is not enabled, a linter taken out of a list, and the same in Biome, stylelint, TypeScript, Ruff, Flake8, PHPStan, golangci-lint, Dart and Cargo.
 - **A weakened script that a job calls does too** (`job-script-weakened`): shell scripts, targets of a Makefile, and scripts of `package.json` and `composer.json`, with what they call. Limits written as a list, such as `max-lines: [error, 300]`, and RuboCop's `Max` are compared.
 - **`probaci run --only-failed` runs only the tests that failed** in jobs that are a plain call of `go test`, pytest, Vitest, Jest, Pest or PHPUnit. When one of them does not run by its name, the whole job runs.

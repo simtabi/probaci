@@ -321,7 +321,10 @@ func Check(in Input) (*Result, error) {
 		}
 	}
 	res.Approvals = n
-	if err != nil {
+	// A refused approvals file lifts nothing. It fails a run that has something to
+	// lift, or that changes the file: a squash merge leaves a bot's name on a file
+	// the base branch already holds, and nothing there needs it.
+	if err != nil && (len(res.Violations) > 0 || !asAtBase(in.Root, base, rules.ApprovalsFile)) {
 		res.Violations = append(res.Violations, report.Violation{Rule: RuleApprovalInvalid, File: rules.ApprovalsFile, Message: err.Error()})
 	}
 	return res, nil
@@ -1129,6 +1132,14 @@ func FileHash(root, f string) string {
 // commits under a person's name cannot be told apart here; signed approvals can.
 var knownAgents = []string{"[bot]", "noreply@anthropic.com", "cursoragent@cursor.com", "openhands@all-hands.dev"}
 
+// asAtBase reports whether f is committed, unchanged since base and clean.
+func asAtBase(root, base, f string) bool {
+	was, atBase := gitx.Show(root, base, f)
+	is, atHead := gitx.Show(root, "HEAD", f)
+	status, err := gitx.Run(root, "--literal-pathspecs", "status", "--porcelain", "--", f)
+	return atBase && atHead && was == is && err == nil && status == ""
+}
+
 // ApplyApprovals marks approved violations. The approvals file counts only when
 // it is committed unchanged, its last commit was neither written nor made by an
 // agent identity, and (if required) that commit is signed. rules are the settings
@@ -1151,7 +1162,7 @@ func ApplyApprovals(root string, rules config.Guardrails, base string, vs []repo
 	for _, id := range append(slices.Clone(knownAgents), rules.AgentIdentities...) {
 		for _, who := range []string{author, committer} {
 			if id != "" && strings.Contains(strings.ToLower(who), strings.ToLower(id)) {
-				return 0, fmt.Errorf("%s was last committed by %s, an agent identity; a person must commit approvals", af, who)
+				return 0, fmt.Errorf("%s was last committed by %s, an agent identity; a person must commit approvals (a squash merge gives a whole pull request to its author, a bot's too)", af, who)
 			}
 		}
 	}

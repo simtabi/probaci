@@ -195,8 +195,36 @@ func TestSquashingABotsPullRequestLosesThePersonsApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing on main needs an approval, yet the run fails.
-	if v := res.Violations; len(v) != 1 || v[0].Rule != guard.RuleApprovalInvalid {
-		t.Fatalf("after the squash: %+v", v)
+	// The file is the bot's now, and nothing on main needs it.
+	if len(res.Violations) != 0 || res.Approvals != 0 {
+		t.Fatalf("after the squash: %d, %+v", res.Approvals, res.Violations)
+	}
+	// It still lifts nothing: a later weakening it names is refused, and says why.
+	testutil.Write(t, dir, map[string]string{config.FileName: pinned("v3")})
+	if n := check(t, dir); n[guard.RuleApprovalInvalid] != 1 || n[guard.RuleConfigWeakened] != 1 {
+		t.Errorf("a weakening beside a bot's approvals file: %v", n)
+	}
+}
+
+// With nothing to lift, a change to the approvals file is still judged.
+func TestABotCannotChangeTheApprovalsFile(t *testing.T) {
+	t.Parallel()
+	for name, commit := range map[string]func(dir string){
+		"committed": func(dir string) {
+			testutil.Git(t, dir, "add", "-A")
+			testutil.GitAs(t, dir, "dependabot[bot]", "1+dependabot[bot]@users.noreply.github.com", "commit", "-q", "-m", "x")
+		},
+		"not committed": func(string) {},
+	} {
+		for _, before := range []map[string]string{{}, {approvalsFile: "approvals: []\n"}} {
+			before[config.FileName] = layoutCfg
+			dir := testutil.Repo(t, before)
+			testutil.Git(t, dir, "switch", "-q", "-c", "feat")
+			testutil.Write(t, dir, map[string]string{approvalsFile: "approvals: [] # more\n"})
+			commit(dir)
+			if n := check(t, dir); n[guard.RuleApprovalInvalid] != 1 {
+				t.Errorf("%s, %d files before: %v", name, len(before), n)
+			}
+		}
 	}
 }
