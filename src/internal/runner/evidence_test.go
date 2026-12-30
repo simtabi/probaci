@@ -105,6 +105,33 @@ func TestAPersonCanApproveADroppedTest(t *testing.T) {
 	}
 }
 
+// Only the test count shows this weakening, so the run has to say for itself
+// why a bot's approvals file does not lift it.
+func TestFewerTestsNameARefusedApprovalsFile(t *testing.T) {
+	t.Parallel()
+	needGo(t)
+	dir := testutil.Repo(t, map[string]string{
+		config.FileName: "version: 1\nproject: demo\nrunner: {isolation: host}\njobs:\n  - {name: unit, kind: test, tiers: [pre-commit], parser: go-test, run: 'go test -json ./...'}\n  - {name: rules, kind: guardrail, tiers: [pre-commit], builtin: guardrails}\n",
+		".gitignore":    ".probaci/runs/\n.probaci/passing/\n.probaci/last\n",
+		"go.mod":        "module a\n\ngo 1.27.0\n",
+		"a.go":          "package a\n\nvar cases = []string{\"one\", \"two\"}\n",
+		"a_test.go":     "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tfor _, c := range cases {\n\t\tt.Run(c, func(*testing.T) {})\n\t}\n}\n",
+	})
+	testutil.Write(t, dir, map[string]string{".probaci/approvals.yml": "approvals: []\n"})
+	testutil.Git(t, dir, "add", "-A")
+	testutil.GitAs(t, dir, "dependabot[bot]", "1+dependabot[bot]@users.noreply.github.com", "commit", "-q", "-m", "squash")
+	if res := run(t, dir, "pre-commit", nil); res.Code != exitcode.Pass {
+		t.Fatalf("base run: %s %+v", res.Code.Name(), res.Record.Guardrails)
+	}
+	testutil.Git(t, dir, "switch", "-q", "-c", "feat")
+	testutil.Write(t, dir, map[string]string{"a.go": "package a\n\nvar cases = []string{\"one\"}\n"})
+	testutil.Git(t, dir, "commit", "-qam", "drop a case")
+	res := run(t, dir, "pre-commit", nil)
+	if res.Code != exitcode.Guardrail || !hasRule(res.Record, guard.RuleTestsMissing) || !hasRule(res.Record, guard.RuleApprovalInvalid) {
+		t.Errorf("%s %+v", res.Code.Name(), res.Record.Guardrails)
+	}
+}
+
 // A run that was cut off says so. That its tests did not all run is no news, and no sign
 // that somebody weakened them.
 func TestARunOutOfTimeIsNoViolation(t *testing.T) {

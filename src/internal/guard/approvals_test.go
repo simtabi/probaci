@@ -169,3 +169,62 @@ func TestAKnownAgentCannotApprove(t *testing.T) {
 		}
 	}
 }
+
+// A squash merge gives the whole pull request to its author, so a person's
+// approval commit on a bot's pull request arrives on the base branch as the bot's.
+func TestSquashingABotsPullRequestLosesThePersonsApproval(t *testing.T) {
+	t.Parallel()
+	pinned := func(v string) string {
+		return "version: 1\njobs:\n  - {name: t, kind: audit, tiers: [pre-commit], run: 'tool@" + v + "'}\n"
+	}
+	const bot, botMail = "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"
+	dir := testutil.Repo(t, map[string]string{config.FileName: pinned("v1")})
+	testutil.Git(t, dir, "switch", "-q", "-c", "bump")
+	testutil.Write(t, dir, map[string]string{config.FileName: pinned("v2")})
+	testutil.GitAs(t, dir, bot, botMail, "commit", "-qam", "bump")
+	testutil.Write(t, dir, map[string]string{approvalsFile: approvalFor(dir, guard.RuleConfigWeakened, config.FileName)})
+	testutil.Git(t, dir, "add", "-A")
+	testutil.Git(t, dir, "commit", "-q", "-m", "approve")
+	if v := unapproved(t, dir, testutil.Git(t, dir, "rev-parse", "main")); len(v) != 0 {
+		t.Fatalf("on the pull request: %+v", v)
+	}
+	testutil.Git(t, dir, "switch", "-q", "main")
+	testutil.Git(t, dir, "merge", "-q", "--squash", "bump")
+	testutil.GitAs(t, dir, "GitHub", "noreply@github.com", "commit", "-q", "-m", "bump (#1)", "--author="+bot+" <"+botMail+">")
+	res, err := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file is the bot's now, and nothing on main needs it.
+	if len(res.Violations) != 0 || res.Approvals != 0 {
+		t.Fatalf("after the squash: %d, %+v", res.Approvals, res.Violations)
+	}
+	// It still lifts nothing: a later weakening it names is refused, and says why.
+	testutil.Write(t, dir, map[string]string{config.FileName: pinned("v3")})
+	if n := check(t, dir); n[guard.RuleApprovalInvalid] != 1 || n[guard.RuleConfigWeakened] != 1 {
+		t.Errorf("a weakening beside a bot's approvals file: %v", n)
+	}
+}
+
+// With nothing to lift, a change to the approvals file is still judged.
+func TestABotCannotChangeTheApprovalsFile(t *testing.T) {
+	t.Parallel()
+	for name, commit := range map[string]func(dir string){
+		"committed": func(dir string) {
+			testutil.Git(t, dir, "add", "-A")
+			testutil.GitAs(t, dir, "dependabot[bot]", "1+dependabot[bot]@users.noreply.github.com", "commit", "-q", "-m", "x")
+		},
+		"not committed": func(string) {},
+	} {
+		for _, before := range []map[string]string{{}, {approvalsFile: "approvals: []\n"}} {
+			before[config.FileName] = layoutCfg
+			dir := testutil.Repo(t, before)
+			testutil.Git(t, dir, "switch", "-q", "-c", "feat")
+			testutil.Write(t, dir, map[string]string{approvalsFile: "approvals: [] # more\n"})
+			commit(dir)
+			if n := check(t, dir); n[guard.RuleApprovalInvalid] != 1 {
+				t.Errorf("%s, %d files before: %v", name, len(before), n)
+			}
+		}
+	}
+}

@@ -46,7 +46,7 @@ Outside git, before the first commit, or when the base branch is missing or shar
 | `test-count-dropped`, `tests-not-executed` | fewer tests ran than in the last passing run, or named tests stopped running |
 | `paid-api-egress` | a job tried to reach a paid API host |
 | `hidden-edit` | a tracked file is marked `assume-unchanged` or `skip-worktree` in the git index, or holds something else than its commit although git calls it unchanged, as a `filter`, `.git/info/attributes`, `core.fileMode`, `core.autocrlf` or a changed index in the repository's own git folder can make it. probaci compares without any of those. A file with a `working-tree-encoding` other than UTF-8, UTF-16 or UTF-32 has to be what git would write, apart from how its lines end. Lines may end as in the commit or as git would write them; other line endings count, also where `text=auto` makes git call the file unchanged, because a shell reads such a script differently. Submodules, which no run copies, and files a sparse checkout leaves out, which a run takes from the git index, do not count, nor do files that are the commit's own bytes, Git LFS and filters of your global configuration that a committed `.gitattributes` names |
-| `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required |
+| `approval-invalid` | the approvals file is uncommitted, committed by an agent identity, or unsigned when signatures are required, and the change touches the file or has a finding to approve |
 
 ### What counts as weakening the config
 
@@ -84,6 +84,12 @@ approvals:
 ```
 
 An approval applies only to the exact content it names, so a later edit needs a new approval. It counts only when the file is committed, neither the author nor the committer of its last commit is a GitHub bot, a coding agent under its own address (Claude, Cursor, OpenHands) or in `guardrails.agent_identities`, and, with `require_signed_approvals`, that commit is signed with a key you trust fully. Which keys and which program, only your own git configuration says: while the repository's has any `gpg.*` setting, no signature counts. The content is read from that commit, not from disk. For the two test-count rules, `base` is the fork point from the base branch, as recorded in `base_commit` in the run record. A commit's names are free text, so an agent that commits under a person's name can still write an approval: only `require_signed_approvals`, with a key the agent cannot use, prevents that.
+
+A file that does not count approves nothing. It fails the run with `approval-invalid` when there is a finding it could lift, or when it is not what the fork point holds, committed and clean. So a file the base branch already has, and that nothing needs, does not fail every later run.
+
+### Squash merges and bot pull requests
+
+A squash merge gives the whole pull request to its author. Squash a bot's pull request that carries your approval commit and the base branch records the file as the bot's: your approval no longer counts there, and the next change that needs one fails with `approval-invalid`. To keep it, merge that pull request with a merge commit, or move the bot's change into a pull request of your own. To repair it afterwards, change the file (a comment line is enough), check that every entry is one you approve, and commit it yourself.
 
 ## The evidence
 
