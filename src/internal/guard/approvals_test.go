@@ -169,3 +169,34 @@ func TestAKnownAgentCannotApprove(t *testing.T) {
 		}
 	}
 }
+
+// A squash merge gives the whole pull request to its author, so a person's
+// approval commit on a bot's pull request arrives on the base branch as the bot's.
+func TestSquashingABotsPullRequestLosesThePersonsApproval(t *testing.T) {
+	t.Parallel()
+	pinned := func(v string) string {
+		return "version: 1\njobs:\n  - {name: t, kind: audit, tiers: [pre-commit], run: 'tool@" + v + "'}\n"
+	}
+	const bot, botMail = "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"
+	dir := testutil.Repo(t, map[string]string{config.FileName: pinned("v1")})
+	testutil.Git(t, dir, "switch", "-q", "-c", "bump")
+	testutil.Write(t, dir, map[string]string{config.FileName: pinned("v2")})
+	testutil.GitAs(t, dir, bot, botMail, "commit", "-qam", "bump")
+	testutil.Write(t, dir, map[string]string{approvalsFile: approvalFor(dir, guard.RuleConfigWeakened, config.FileName)})
+	testutil.Git(t, dir, "add", "-A")
+	testutil.Git(t, dir, "commit", "-q", "-m", "approve")
+	if v := unapproved(t, dir, testutil.Git(t, dir, "rev-parse", "main")); len(v) != 0 {
+		t.Fatalf("on the pull request: %+v", v)
+	}
+	testutil.Git(t, dir, "switch", "-q", "main")
+	testutil.Git(t, dir, "merge", "-q", "--squash", "bump")
+	testutil.GitAs(t, dir, "GitHub", "noreply@github.com", "commit", "-q", "-m", "bump (#1)", "--author="+bot+" <"+botMail+">")
+	res, err := guard.Check(guard.Input{Root: dir, Config: load(t, dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing on main needs an approval, yet the run fails.
+	if v := res.Violations; len(v) != 1 || v[0].Rule != guard.RuleApprovalInvalid {
+		t.Fatalf("after the squash: %+v", v)
+	}
+}
