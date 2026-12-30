@@ -196,7 +196,7 @@ func TestASetupActionsVersionChoosesTheImage(t *testing.T) {
 env: {NODE: '22'}
 jobs:
   php:
-    strategy: {matrix: {php: ['8.4', '8.5']}}
+    strategy: {matrix: {php: ['8.4', '8.6']}}
     steps: [{uses: shivammathur/setup-php@v2, with: {php-version: '${{ matrix.php }}'}}, {run: php -v}]
   node: {steps: [{uses: actions/setup-node@v6, with: {node-version: '${{ env.NODE }}'}}, {run: node -v}]}
   lts: {steps: [{uses: actions/setup-node@v6, with: {node-version: lts/*}}, {run: node -v}]}
@@ -205,7 +205,7 @@ jobs:
     steps: [{uses: actions/setup-python@v6, with: {python-version: '${{ matrix.python }}'}}, {run: python -V}]
   net: {steps: [{uses: actions/setup-dotnet@v5, with: {dotnet-version: 8.0.x}}, {run: dotnet --info}]}
 `)
-	for name, want := range map[string]string{"php:8.4": "php:8.4-cli", "php:8.5": "php", "node": "node:22-slim", "lts": "node", "py": "python:3.10-slim", "net": "mcr.microsoft.com/dotnet/sdk:8.0"} {
+	for name, want := range map[string]string{"php:8.4": "php:8.4-cli", "php:8.6": "php", "node": "node:22-slim", "lts": "node", "py": "python:3.10-slim", "net": "mcr.microsoft.com/dotnet/sdk:8.0"} {
 		if got := jobNamed(t, res, "gha:ci:"+name).Image; got != want {
 			t.Errorf("%s: image %q, want %q", name, got, want)
 		}

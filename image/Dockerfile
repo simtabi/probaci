@@ -4,7 +4,7 @@
 # base is pinned by the digest of its multi-arch index and every downloaded tool
 # by its SHA-256, per architecture. Build: docker buildx bake -f image/docker-bake.hcl
 
-ARG GO_IMAGE=golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385
+ARG GO_IMAGE=golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
 ARG BASE_IMAGE=debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
@@ -87,7 +87,7 @@ ENV PROBACI_ISOLATION=container
 
 # Ecosystem variants layer a digest-pinned toolchain under the same tools, so a
 # Go project does not carry Node and vice versa. Selected with --target.
-FROM golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385 AS go
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS go
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
 RUN groupadd --gid 10001 ci && useradd --uid 10001 --gid ci --create-home ci && mkdir -p /work && chown ci:ci /work
@@ -96,7 +96,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM node:26-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS node
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
 ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
@@ -108,7 +108,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM python:3.15-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS python
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS python
 ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
@@ -119,7 +119,7 @@ USER ci
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--"]
 
-FROM php:8.5-cli-trixie@sha256:50956f094e90a716d43bea28087d447555ad80510e386ab8c9c10d8c70d781a9 AS php
+FROM php:8.6-cli-trixie@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50 AS php
 ARG DEBIAN_FRONTEND=noninteractive
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 COPY --from=tools /usr/bin/tini /usr/bin/tini
