@@ -12,7 +12,7 @@ Every default image (`src/internal/config/images.go`) is pinned by the digest of
 | bun | `oven/bun:1-slim` |
 | python | `python:3.15-slim-trixie` |
 | composer | `composer:2`, for PHP projects; it holds PHP |
-| php | `php:8.5-cli-trixie` |
+| php | `php:8.6-cli-trixie` |
 | rust | `rust:1-slim-trixie` |
 | temurin | `eclipse-temurin:21-jdk` |
 | dotnet | `mcr.microsoft.com/dotnet/sdk:10.0` |

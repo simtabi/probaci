@@ -4,7 +4,7 @@
 # base is pinned by the digest of its multi-arch index and every downloaded tool
 # by its SHA-256, per architecture. Build: docker buildx bake -f image/docker-bake.hcl
 
-ARG GO_IMAGE=golang:1.27-trixie@sha256:c65ecfe613b539ac74c62a4c3b2c27e8f8a6076384c8f27e8a3c0f3be17cc385
+ARG GO_IMAGE=golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
 ARG BASE_IMAGE=debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
