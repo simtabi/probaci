@@ -75,3 +75,4 @@ approvals:
     sha256: f91c3cec29556366be0afc008bf36af4558ed50f3a14e179d3b5a2fca94ca930
     reason: "govulncheck v1.9.0 to v1.11.0, to match go.mod"
     by: Imani Manyara
+# Re-committed by a person on 2026-12-30: the squash of #37 recorded Dependabot as the author.
