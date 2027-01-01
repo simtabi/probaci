@@ -531,6 +531,41 @@ func TestImagesFromTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestDryRunsOfImagesAskAboutTheVMAndNoMore(t *testing.T) {
+	testutil.Isolate(t)
+	dir, bin := t.TempDir(), t.TempDir()
+	called, images := filepath.Join(bin, "called"), filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images")
+	if err := os.WriteFile(filepath.Join(bin, "vmpal"), []byte("#!/bin/sh\necho \"$1\" >>"+called+"\necho '{\"id\":\"ID-1\",\"guest\":\"linux\",\"state\":\"stopped\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	note := `{"name":"lab","vm":"ID-1","system":"ubuntu","processor":"arm64","made":true,"only":["gitlab"],"parts":[{"kind":"runner","id":"gitlab","version":"1.0.0"}]}`
+	testutil.Write(t, images, map[string]string{"lab.json": note})
+	for _, args := range [][]string{{"vm", "prepare", "lab", "--only", "gitlab"}, {"image", "refresh", "lab"}, {"image", "remove", "lab"}} {
+		out, code := pbc(t, dir, append(append([]string{"--json", "runners"}, args...), "--dry-run")...)
+		if code != 0 || oneJSON(t, out)["dry_run"] != true {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(images, "lab.json")); err != nil || string(raw) != note {
+		t.Errorf("the note changed: %s %v", raw, err)
+	}
+	asked, err := os.ReadFile(called)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range strings.Fields(string(asked)) {
+		if verb != "info" {
+			t.Errorf("a dry run ran vmpal %s", verb)
+		}
+	}
+	// A VM that probaci did not make is refused by a dry run as by the real thing.
+	testutil.Write(t, images, map[string]string{"lab.json": strings.Replace(note, `"made":true`, `"made":false`, 1)})
+	if out, code := pbc(t, dir, "--json", "runners", "image", "remove", "lab", "--dry-run"); code != 2 || !strings.Contains(out, "did not make") {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
 func TestDoctorSaysWhatIsInAnImage(t *testing.T) {
 	testutil.Isolate(t)
 	dir, bin := t.TempDir(), t.TempDir()

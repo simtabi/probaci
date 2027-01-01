@@ -254,8 +254,18 @@ func imageWhy(i fleet.ImageState) string {
 	return "ready"
 }
 
+// itemList writes what would be put into a VM.
+func itemList(w io.Writer, items []fleet.Item) {
+	columns(w, func(w io.Writer) {
+		for _, it := range items {
+			fmt.Fprintf(w, "  %s\t%s\t%s\n", it.Name, it.Version, it.Kind)
+		}
+	})
+}
+
 func imageRefresh(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var dry bool
+	c := &cobra.Command{
 		Use: "refresh <name>", Short: "Make an image anew, and put it in the place of the old one",
 		Long: `refresh makes a second image beside the old one, with the same choice of runners in the
 versions of this probaci, and takes the old one's place with it. Jobs go on meanwhile,
@@ -267,17 +277,37 @@ It works on images that probaci made. For a VM of yours, use probaci runners vm 
 		RunE: func(cc *cobra.Command, args []string) error {
 			ctx, stop, shop := workshop(cc)
 			defer stop()
+			if dry {
+				was, err := shop.Refreshable(ctx, args[0])
+				if err != nil {
+					return err
+				}
+				problem := ""
+				if err := fleet.Room(was.System, was.Processor); err != nil {
+					problem = err.Error()
+				}
+				items := was.Choice.Items(fleet.GuestOf(was.System), was.Processor)
+				return printer(g).Emit(map[string]any{"image": args[0], "items": items, "problem": problem, "dry_run": true}, func(w io.Writer) {
+					fmt.Fprintf(w, "would make %s anew beside the old one, put it in its place and delete the old one, with:\n", args[0])
+					itemList(w, items)
+					if problem != "" {
+						fmt.Fprintln(w, "it would fail now: "+problem)
+					}
+				})
+			}
 			made, err := shop.Refresh(ctx, args[0])
 			if err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]any{"image": made}, func(w io.Writer) { imageReady(w, made) })
+			return printer(g).Emit(map[string]any{"image": made, "dry_run": false}, func(w io.Writer) { imageReady(w, made) })
 		},
 	}
+	dryRun(c, &dry)
+	return c
 }
 
 func imageRemove(g *globals) *cobra.Command {
-	var yes bool
+	var yes, dry bool
 	c := &cobra.Command{
 		Use: "remove <name>", Short: "Remove an image that probaci made",
 		Long: `remove moves an image to the Trash, from which VMPal can bring it back; Incus has no
@@ -286,6 +316,14 @@ not make.`,
 		Example: "  probaci runners image remove probaci-base-x64",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cc *cobra.Command, args []string) error {
+			if dry {
+				ctx, stop, shop := workshop(cc)
+				defer stop()
+				if err := shop.Removable(ctx, args[0]); err != nil {
+					return err
+				}
+				return printer(g).Emit(map[string]any{"image": args[0], "removed": false, "dry_run": true}, func(w io.Writer) { fmt.Fprintf(w, "would: %s\n", removal(args[0])) })
+			}
 			if !yes {
 				if g.json || !output.IsTerminal(os.Stdin) {
 					return exitcode.New(exitcode.Usage, "removing an image needs an answer from a person at a terminal, or --yes")
@@ -302,10 +340,11 @@ not make.`,
 			if err := shop.Remove(ctx, args[0]); err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]any{"image": args[0], "removed": true}, func(w io.Writer) { fmt.Fprintf(w, "%s is removed\n", args[0]) })
+			return printer(g).Emit(map[string]any{"image": args[0], "removed": true, "dry_run": false}, func(w io.Writer) { fmt.Fprintf(w, "%s is removed\n", args[0]) })
 		},
 	}
 	c.Flags().BoolVar(&yes, "yes", false, "do not ask")
+	dryRun(c, &dry)
 	return c
 }
 

@@ -12,7 +12,7 @@ import (
 
 func runnersVM(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "vm", Short: "Get a VM of your own ready to be cloned for jobs", Example: "  probaci runners vm prepare my-ubuntu"}
-	var show bool
+	var show, dry bool
 	var system string
 	var choice *fleet.Choice
 	prepare := &cobra.Command{
@@ -44,16 +44,29 @@ holds nothing of yours, since a job can read all that is in it.`,
 			}
 			ctx, stop, shop := workshop(cc)
 			defer stop()
+			if dry {
+				guest, err := shop.Preparable(ctx, name, *choice)
+				if err != nil {
+					return err
+				}
+				// Its processor is not known until it runs, and both get the same versions.
+				items := choice.Items(guest, fleet.HostProcessor())
+				return printer(g).Emit(map[string]any{"vm": name, "items": items, "dry_run": true}, func(w io.Writer) {
+					fmt.Fprintf(w, "would start %s, put this into it, and shut it down:\n", name)
+					itemList(w, items)
+				})
+			}
 			made, err := shop.Prepare(ctx, name, *choice)
 			if err != nil {
 				return err
 			}
-			return printer(g).Emit(map[string]any{"vm": name, "ready": true, "image": made}, func(w io.Writer) { imageReady(w, made) })
+			return printer(g).Emit(map[string]any{"vm": name, "ready": true, "image": made, "dry_run": false}, func(w io.Writer) { imageReady(w, made) })
 		},
 	}
 	prepare.Flags().BoolVar(&show, "show", false, "print what would run in the VM, and change nothing")
 	prepare.Flags().StringVar(&system, "system", "ubuntu", "with --show: the system it is for: ubuntu, centos, windows or macos")
 	choice = choiceFlags(prepare)
+	dryRun(prepare, &dry)
 	c.AddCommand(prepare)
 	return c
 }
