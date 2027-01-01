@@ -273,7 +273,7 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 | one runner: its stage, job, result and times | `probaci runners show <runner>` |
 | what `up` did, and why | `probaci runners events`, and `--follow` to go on |
 | what one runner printed | `probaci runners logs <runner>`, and `--follow` to go on until it ends |
-| which versions runners are made from | `probaci runners pins`; `--check` compares them with GitHub's releases |
+| which versions runners are made from | `probaci runners pins`; `--check` compares those served from GitHub's releases, and names the others |
 | what a killed `up` left | `probaci runners clean --dry-run`, then without it |
 
 ### How often GitHub is asked

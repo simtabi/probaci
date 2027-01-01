@@ -250,3 +250,34 @@ func TestPinsAreComparedWithTheReleases(t *testing.T) {
 		t.Error("an empty list says all is well")
 	}
 }
+
+// Every pin served from a release at GitHub is compared with the digest GitHub has for it.
+// What cannot be compared is named, so that silence never reads as a match.
+func TestTheOtherPinsAreComparedWithTheirReleases(t *testing.T) {
+	defer func(c []Item, u string) { catalog, releaseURL = c, u }(catalog, releaseURL)
+	file := func(url, sum string) map[string]Download { return map[string]Download{"linux-arm64": {url, sum}} }
+	catalog = []Item{
+		{ID: "github"}, // Newest compares the runner
+		{ID: "good", Files: file("https://github.com/o/good/releases/download/v1/good.tgz", "aa")},
+		{ID: "bad", Files: file("https://github.com/o/bad/releases/download/v1/bad.tgz", "aa")},
+		{ID: "old", Files: file("https://github.com/o/old/releases/download/v1/old.tgz", "aa")},
+		{ID: "gone", Files: file("https://github.com/o/gone/releases/download/v1/gone.tgz", "aa")},
+		{ID: "else", Files: file("https://go.dev/dl/else.tgz", "aa")},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		repo := strings.Split(r.URL.Path, "/")[2]
+		digest := map[string]string{"good": "sha256:aa", "bad": "sha256:bb", "old": ""}
+		sum, ok := digest[repo]
+		if !ok {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"assets":[{"name":"` + repo + `.tgz","digest":"` + sum + `"}]}`))
+	}))
+	defer srv.Close()
+	releaseURL = srv.URL + "/%s/releases/tags/%s"
+	got := Released(context.Background())
+	if got.Compared != 2 || !slices.Equal(got.Differ, []string{"bad.tgz"}) || !slices.Equal(got.Uncompared, []string{"else.tgz", "gone.tgz", "old.tgz"}) {
+		t.Errorf("%+v", got)
+	}
+}

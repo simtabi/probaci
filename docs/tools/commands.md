@@ -58,7 +58,7 @@ Twenty-nine commands, each with `--help`, examples and `--json`.
 | `runners scale <pool>` | `--min` and `--max` runners; `--max` is also the limit of the web pages |
 | `runners events`, `runners logs <runner>` | what `up` did (`--last`), and what a runner printed; `--follow` goes on |
 | `runners usage` | the jobs that were done, how long they took and waited, by pool and day, and what GitHub's runners would have cost; `--days` |
-| `runners pins` | versions and checksums that runners are made from; `--check` asks GitHub |
+| `runners pins` | versions and checksums that runners are made from; `--check` compares every download served from a GitHub release and names the rest |
 | `runners clean` | remove what a killed `up` left; `--dry-run` |
 | `runners list [connection]` | every runner registered there, probaci's and others |
 | `runners check [path]` | jobs in GitHub, Gitea and Forgejo workflows and in `.gitlab-ci.yml` that a fork could send to a runner of your own |
