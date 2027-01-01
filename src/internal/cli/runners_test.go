@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/simtabi/probaci/src/internal/fleet"
 	"maps"
 	"os"
 	"path/filepath"
@@ -245,6 +247,31 @@ func TestPoolsArePausedAndResizedFromTheCommandLine(t *testing.T) {
 	}
 	if out, code := pbc(t, dir, "runners", "status", "--json"); code != 0 || oneJSON(t, out)["running"] != false {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// status names each runner the supervisor last saw, and what it could not do.
+func TestStatusNamesTheRunnersAndTheProblems(t *testing.T) {
+	testutil.Isolate(t)
+	dir, err := fleet.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	// This test's own process stands in for a running supervisor.
+	raw, err := json.Marshal(fleet.Status{
+		PID: os.Getpid(), Started: now, Time: now,
+		Runners: []fleet.Seen{{Name: "probaci-fast-1", Stage: "busy", Pool: "fast"}}, Problems: map[string]string{"fast": "no space left"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Write(t, dir, map[string]string{"status.json": string(raw)})
+	out, code := pbc(t, t.TempDir(), "runners", "status")
+	for _, want := range []string{"running since", "probaci-fast-1", "busy", "problem  fast: no space left"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%q is missing: %d %s", want, code, out)
+		}
 	}
 }
 
