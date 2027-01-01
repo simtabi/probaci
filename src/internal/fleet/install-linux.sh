@@ -190,6 +190,15 @@ for there in /opt/probaci/runners/*; do
   grep -q "^runner $id " "$contents.new" || rm -rf "/opt/probaci/runners/${id:?}"
 done
 [ ! -f "$home/actions-runner/.probaci" ] || rm -rf "/home/${account:?}/actions-runner"
+# ci-vm's job leftovers
+if [ -f /etc/ci-vm.json ]; then
+  rm -rf "/home/${account:?}/actions-runner/_work" "/home/${account:?}/actions-runner/_diag" \
+    "/home/${account:?}/actions-runner/.runner" "/home/${account:?}/actions-runner/.credentials" \
+    "/home/${account:?}/actions-runner/.credentials_rsaparams"
+  # As ci-vm did: its VM keeps nothing of a job, in Docker neither.
+  docker system prune -af >/dev/null || true
+  docker volume prune -af >/dev/null || true
+fi
 
 # The VM holds no registration and nothing of a job.
 rm -rf /opt/probaci/downloads /opt/probaci/runners/*/.runner /opt/probaci/runners/*/.credentials \
