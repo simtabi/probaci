@@ -397,3 +397,16 @@ func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 		t.Errorf("a running VM was touched: %v", err)
 	}
 }
+
+// Until it is in the clone, the registration is in a file that only this user can read.
+func TestTheRegistrationFileIsPrivate(t *testing.T) {
+	w := vmWorld(t, "min: 0, max: 1")
+	name := w.begun(w.openedVM())
+	file, err := vmPath(name, "jit")
+	w.ok(err)
+	fi, err := os.Stat(file)
+	w.ok(err)
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Errorf("%o", mode)
+	}
+}
