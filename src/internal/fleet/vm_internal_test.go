@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 // fakeVMPal keeps one file for each VM. A runner in it works until its file in done says
@@ -31,7 +33,7 @@ list)
 delete) rm "$d/v/$1"; echo "$1" >> "$d/deleted" ;;
 run)
   while [ $# -gt 0 ]; do
-    case "$1" in --name) name=$2 ;; --copy-in) jit=${2%%:probaci-jit} ;; --) break ;; esac
+    case "$1" in --name) name=$2 ;; --copy-in) case "$2" in *:probaci-jit) jit=${2%:probaci-jit} ;; esac ;; --) break ;; esac
     shift
   done
   if [ -f "$d/refuse" ]; then echo "no space left on device" >&2; exit 125; fi
@@ -58,6 +60,7 @@ func vmWorld(t *testing.T, pool string) *world {
 	}
 	w.ok(os.WriteFile(filepath.Join(w.dir, "vmpal"), []byte(fakeVMPal), 0o700))
 	w.base("linux", "stopped")
+	w.noted(BaseVM)
 	file, err := File()
 	w.ok(err)
 	raw, err := os.ReadFile(file)
@@ -73,6 +76,13 @@ func vmWorld(t *testing.T, pool string) *world {
 
 func (w *world) base(guest, state string) {
 	w.ok(os.WriteFile(filepath.Join(w.dir, "base"), []byte(`{"guest":"`+guest+`","state":"`+state+`"}`), 0o600))
+}
+
+// noted writes down what probaci would after readying a VM for GitHub.
+func (w *world) noted(vm string) {
+	file, err := File()
+	w.ok(err)
+	testutil.Write(w.t, filepath.Join(filepath.Dir(file), "images"), map[string]string{vm + ".json": `{"name":"` + vm + `","processor":"arm64","parts":[{"kind":"runner","id":"github","version":"1.0.0"}]}`})
 }
 
 func (w *world) openedVM() *Supervisor {
@@ -281,13 +291,16 @@ func TestOnlyALinuxVMThatIsShutDownIsCloned(t *testing.T) {
 			t.Errorf("%v, not %q", err, want)
 		}
 	}
-	check("")
+	check("vm prepare") // probaci never readied it
 	w.base("plan9", "stopped")
 	check("plan9")
 	for _, guest := range []string{"macOS", "windows"} { // of these nothing is known
 		w.base(guest, "stopped")
 		check("vm prepare")
 	}
+	w.base("linux", "stopped")
+	w.noted("base")
+	check("")
 	w.base("linux", "running")
 	check("vmpal stop")
 	w.waiting = [][]string{{"self-hosted", "linux"}}
@@ -382,5 +395,18 @@ func TestPreparingLeavesTheVMShutDown(t *testing.T) {
 	before := w.read("vmpal-argv")
 	if err := prepare(); err == nil || strings.TrimSpace(strings.TrimPrefix(w.read("vmpal-argv"), before)) != "info base --json" {
 		t.Errorf("a running VM was touched: %v", err)
+	}
+}
+
+// Until it is in the clone, the registration is in a file that only this user can read.
+func TestTheRegistrationFileIsPrivate(t *testing.T) {
+	w := vmWorld(t, "min: 0, max: 1")
+	name := w.begun(w.openedVM())
+	file, err := vmPath(name, "jit")
+	w.ok(err)
+	fi, err := os.Stat(file)
+	w.ok(err)
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Errorf("%o", mode)
 	}
 }

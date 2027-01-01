@@ -175,6 +175,7 @@ type vmFile struct {
 	Limit   string `json:"limit,omitempty"`
 	Runner  int64  `json:"runner"`
 	Started int64  `json:"started"`
+	OnEnd   string `json:"on_end,omitempty"` // kept here, so a pool that is gone still has it run
 }
 
 // cloneLimit is how long a clone lives, less some time to end in. vmpal counts the time a
@@ -188,13 +189,22 @@ func (p Pool) Base() string { return cmp.Or(p.VM, BaseVM) }
 // security boundary. --isolated keeps this computer's folders, ports and clipboard, and
 // the network of its VMs, out of the clone.
 func VMArgs(p Pool, platform, guest, name, jit string) []string {
-	return append([]string{
+	args := []string{
 		"run", p.Base(), "--name", name, "--isolated", "--in-background",
 		"--cpus", strconv.Itoa(p.CPUs), "--memory", strings.ToUpper(p.Memory),
 		"--timeout", "24h", // the most it takes, counted from the start; see cloneLimit
 		"--copy-in", jit + ":probaci-jit",
-		"--",
-	}, inGuest(platform, guest)...)
+	}
+	h := p.hooks()
+	if h.BeforeJob != "" {
+		args = append(args, "--copy-in", h.BeforeJob+":probaci-before")
+	}
+	if h.AfterJob != "" {
+		args = append(args, "--copy-in", h.AfterJob+":probaci-after")
+	}
+	start := inGuest(platform, guest)
+	start[len(start)-1] = hooked(p, start[len(start)-1])
+	return append(append(args, "--"), start...)
 }
 
 // inGuest is the command that starts a platform's runner in a clone.
@@ -222,6 +232,9 @@ func inGuest(platform, guest string) []string {
 	return []string{"/bin/sh", "-c", unix}
 }
 
+// ErrNoNote says that probaci never readied a VM, or forgot what it put in it.
+var ErrNoNote = errors.New("probaci has no note of what is in")
+
 // CheckBase reports why jobs of a platform cannot run in clones of a VM.
 func CheckBase(ctx context.Context, bin, name, platform string) error {
 	vm, err := checkBase(ctx, bin, name)
@@ -242,8 +255,8 @@ func CheckBase(ctx context.Context, bin, name, platform string) error {
 	if vm.Guest == "windows" && slices.Contains([]string{"woodpecker", "buildkite", "circleci"}, platform) {
 		return exitcode.New(exitcode.Environment, "%s has Windows, where probaci cannot run %s's jobs yet; use a VM with Linux or macOS", name, Connection{Platform: platform}.Site())
 	}
-	if !known && (vm.Guest != "linux" || platform != "github") { // ci-vm made only Linux ones for GitHub
-		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)
+	if !known {
+		return exitcode.New(exitcode.Environment, "%w %s; probaci runners vm prepare %q readies it", ErrNoNote, name, name)
 	}
 	return nil
 }
@@ -273,7 +286,10 @@ func (s *Supervisor) launchVM(c Connection, p Pool, m machine, registration stri
 		return err
 	}
 	// First, so that whatever follows is found if this is cut off.
-	if err := store.WriteJSON(file+"vm", vmFile{Pool: m.pool, On: m.on, Place: m.place, Limit: p.Timeout, Runner: m.runner, Started: m.started.Unix()}); err != nil {
+	if err := store.WriteJSON(file+"vm", vmFile{Pool: m.pool, On: m.on, Place: m.place, Limit: p.Timeout, Runner: m.runner, Started: m.started.Unix(), OnEnd: p.hooks().OnEnd}); err != nil {
+		return err
+	}
+	if err := hook(context.Background(), "on-start", p.hooks().OnStart, "PROBACI_POOL="+p.Name, "PROBACI_RUNNER="+m.name); err != nil {
 		return err
 	}
 	if err := os.WriteFile(file+"jit", []byte(registration), 0o600); err != nil {
@@ -365,12 +381,29 @@ func (s *Supervisor) removeVM(ctx context.Context, m machine) error {
 	if err != nil {
 		return err
 	}
+	s.ended(ctx, m, file)
 	for _, kind := range []string{"jit", "raw", "exit", "exit.new", "lock", "vm"} { // the one that finds it last
 		if e := os.Remove(file + kind); e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, e)
 		}
 	}
 	return err
+}
+
+// ended runs the on-end script, while the log is still there. One that fails is said, and
+// the clone's files go all the same.
+func (s *Supervisor) ended(ctx context.Context, m machine, file string) {
+	var v vmFile
+	if err := store.ReadJSON(file+"vm", &v); err != nil || v.OnEnd == "" {
+		return
+	}
+	env := []string{"PROBACI_POOL=" + m.pool, "PROBACI_RUNNER=" + m.name, "PROBACI_LOG=" + file + "raw", "PROBACI_EXIT="}
+	if raw, err := os.ReadFile(file + "exit"); err == nil {
+		env = append(env, "PROBACI_EXIT="+strings.TrimSpace(string(raw)))
+	}
+	if err := hook(context.WithoutCancel(ctx), "on-end", v.OnEnd, env...); err != nil {
+		s.problem(m.name, err)
+	}
 }
 
 // vmLog is the end of what a runner in a VM has printed so far.

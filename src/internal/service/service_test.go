@@ -45,6 +45,9 @@ func TestTheDescriptionNamesTheProgramExactly(t *testing.T) {
 			}
 			continue
 		}
+		if goos == "darwin" && !strings.Contains(text, "<key>RunAtLoad</key><true/>") {
+			t.Errorf("darwin does not start it at login:\n%s", text)
+		}
 		var words []string
 		d := xml.NewDecoder(strings.NewReader(text))
 		d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // the text is not encoded yet

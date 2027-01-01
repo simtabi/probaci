@@ -380,6 +380,19 @@ func (w Workshop) discard(ctx context.Context, name string) error {
 	return err
 }
 
+// Preparable says which system a VM has that Prepare would work on, or why it would not.
+func (w Workshop) Preparable(ctx context.Context, name string, c Choice) (string, error) {
+	vm, err := checkBase(ctx, w.VMPal, name)
+	if err != nil {
+		return "", err
+	}
+	// Its processor is not known yet.
+	if err := c.check(vm.Guest, "arm64"); err != nil && c.check(vm.Guest, "x64") != nil {
+		return "", exitcode.New(exitcode.Usage, "%v", err)
+	}
+	return vm.Guest, nil
+}
+
 // Prepare puts the choice into a VM that is there already and shut down.
 func (w Workshop) Prepare(ctx context.Context, name string, c Choice) (i VMImage, err error) {
 	err = w.work(ctx, "prepare", name, func(say func(string)) error {
@@ -387,13 +400,8 @@ func (w Workshop) Prepare(ctx context.Context, name string, c Choice) (i VMImage
 		if err != nil {
 			return err
 		}
-		vm, err := checkBase(ctx, w.VMPal, name)
-		if err != nil {
+		if _, err := w.Preparable(ctx, name, c); err != nil {
 			return err
-		}
-		// Its processor is not known yet.
-		if err := c.check(vm.Guest, "arm64"); err != nil && c.check(vm.Guest, "x64") != nil {
-			return exitcode.New(exitcode.Usage, "%v", err)
 		}
 		if err := forget(name); err != nil { // until it is done, nothing is known of it
 			return err
@@ -516,6 +524,26 @@ func (w Workshop) own(ctx context.Context, name string) (VMImage, error) {
 	return i, nil
 }
 
+// Refreshable is the image that Refresh would make anew.
+func (w Workshop) Refreshable(ctx context.Context, name string) (VMImage, error) {
+	return w.own(ctx, name)
+}
+
+// Removable says why Remove would leave an image where it is.
+func (w Workshop) Removable(ctx context.Context, name string) error {
+	if _, err := w.own(ctx, name); err != nil {
+		return err
+	}
+	s, err := Load()
+	if err != nil {
+		return err
+	}
+	if pools := s.Using(name); len(pools) > 0 {
+		return exitcode.New(exitcode.Usage, "the pool %s uses %s; change or remove that first", strings.Join(pools, ", "), name)
+	}
+	return nil
+}
+
 // Refresh makes the image anew beside the old one and then puts it in its place, so jobs
 // go on meanwhile and a failure changes nothing.
 func (w Workshop) Refresh(ctx context.Context, name string) (fresh VMImage, err error) {
@@ -554,15 +582,8 @@ func beside(name, what string) string { return name[:min(len(name), 63-len(what)
 // has none.
 func (w Workshop) Remove(ctx context.Context, name string) error {
 	return w.work(ctx, "remove", name, func(say func(string)) error {
-		if _, err := w.own(ctx, name); err != nil {
+		if err := w.Removable(ctx, name); err != nil {
 			return err
-		}
-		s, err := Load()
-		if err != nil {
-			return err
-		}
-		if pools := s.Using(name); len(pools) > 0 {
-			return exitcode.New(exitcode.Usage, "the pool %s uses %s; change or remove that first", strings.Join(pools, ", "), name)
 		}
 		if KeepsRemoved() {
 			say("moving " + name + " to the Trash")

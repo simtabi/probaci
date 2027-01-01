@@ -83,6 +83,7 @@ type Pool struct {
 	Image   string   `yaml:"image,omitempty" json:"image,omitempty"`
 	VM      string   `yaml:"vm,omitempty" json:"vm,omitempty"` // the one cloned for each job; "" is BaseVM
 	Server  *Server  `yaml:"server,omitempty" json:"server,omitempty"`
+	Hooks   *Hooks   `yaml:"hooks,omitempty" json:"hooks,omitempty"`
 	Limit   int      `yaml:"limit,omitempty" json:"limit,omitempty"` // the most the browser may set; 0 is Max
 	Paused  bool     `yaml:"paused,omitempty" json:"paused"`
 	Changed string   `yaml:"changed,omitempty" json:"changed,omitempty"` // when it was edited; runners from before are replaced
@@ -465,6 +466,9 @@ func (p Pool) check() error {
 	}
 	if p.VM != "" && (p.Backend != "vm" || !vmRe.MatchString(p.VM)) {
 		return fmt.Errorf("%s: the VM to clone is for --backend vm, and its name has letters, digits, spaces, dots and dashes", p.Name)
+	}
+	if err := p.checkHooks(); err != nil {
+		return err
 	}
 	if _, err := time.Parse(time.RFC3339, p.Changed); p.Changed != "" && err != nil {
 		return fmt.Errorf("%s: changed %q is not a time", p.Name, p.Changed)

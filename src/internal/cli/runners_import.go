@@ -17,7 +17,7 @@ func runnersImport(g *globals) *cobra.Command {
 	civm := &cobra.Command{
 		Use: "ci-vm", Short: "Make the connection and pool that ci-vm served",
 		Long: `ci-vm reads ci-vm's settings file and makes a pool called ci-vm with the same VM, labels,
-size and time limit. ci-vm does not keep which place it serves, so name it with --repo or
+size and time limit; ready that VM once with probaci runners vm prepare. ci-vm does not keep which place it serves, so name it with --repo or
 --org, or name a connection you have with --on.
 
 It changes nothing of ci-vm's. Stop ci-vm before probaci runners up, or both take the jobs.`,

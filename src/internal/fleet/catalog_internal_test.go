@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"github.com/simtabi/probaci/src/internal/testutil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -91,6 +92,16 @@ func TestTheLinuxScriptKnowsBothPackageManagers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, part := range []string{"\nwith_apt() {", "\nwith_dnf() {", "\nwith_pacman() {", "pacman -Q", "iptables-nft docker-ce-cli", "\n\"with_$manager\"\n", "dpkg-query -W", "rpm -q --qf", "https://download.docker.com/linux/$system/docker-ce.repo"} {
+		if !strings.Contains(script, part) {
+			t.Errorf("the script has no %q", part)
+		}
+	}
+	// What suites ask for: a database in a file, what builds a PHP extension, and PHP's own.
+	for _, part := range []string{
+		"python3-venv sqlite3 autoconf automake file sudo", "unzip xz zip tar findutils gcc gcc-c++ make autoconf automake file sqlite sudo",
+		"findutils base-devel sqlite sudo", "php-curl php-mbstring php-xml php-zip php-sqlite3 php-bcmath php-intl",
+		"php-mbstring php-xml php-pecl-zip php-pdo php-bcmath php-intl", "php composer php-sqlite",
+	} {
 		if !strings.Contains(script, part) {
 			t.Errorf("the script has no %q", part)
 		}
@@ -282,6 +293,53 @@ softwareupdate() { echo "Automatic checking for updates is turned on"; }
 		}
 		if stubborn != "" && (err == nil || !strings.Contains(string(out), stubborn)) {
 			t.Errorf("macOS keeps %s on, and the script goes on: %v\n%s", stubborn, err, out)
+		}
+	}
+}
+
+// A VM that ci-vm set up keeps what its last jobs left beside the runner. Preparing it
+// takes that away, and nothing else; without ci-vm's marker nothing there is touched.
+func TestPreparingACIVMMachineTakesAwayWhatItsJobsLeft(t *testing.T) {
+	script, err := (Choice{}).Script("linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, found := strings.Cut(script, "# ci-vm's job leftovers\n")
+	block, _, ended := strings.Cut(block, "\nfi\n")
+	if !found || !ended {
+		t.Fatal("the script has no such block")
+	}
+	for _, marked := range []bool{false, true} {
+		root := t.TempDir()
+		testutil.Write(t, root, map[string]string{
+			"home/run.sh": "", "home/actions-runner/run.sh": "", "home/actions-runner/_work/repo/file": "",
+			"home/actions-runner/_diag/log": "", "home/actions-runner/.runner": "", "home/actions-runner/.credentials": "",
+		})
+		if marked {
+			testutil.Write(t, root, map[string]string{"ci-vm.json": "{}"})
+		}
+		testutil.Write(t, root, map[string]string{"bin/docker": "#!/bin/sh\necho \"$*\" >>" + root + "/pruned\n"})
+		if err := os.Chmod(root+"/bin/docker", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		run := strings.NewReplacer("/etc/ci-vm.json", root+"/ci-vm.json", "/home/${account:?}", root+"/home").Replace(block + "\nfi\n")
+		cmd := exec.Command("bash", "-euc", run)
+		cmd.Env = append(os.Environ(), "PATH="+root+"/bin:/usr/bin:/bin") // never the real docker
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		want := ""
+		if marked {
+			want = "system prune -af\nvolume prune -af\n"
+		}
+		if pruned, _ := os.ReadFile(root + "/pruned"); string(pruned) != want {
+			t.Errorf("marked %v: docker %q", marked, pruned)
+		}
+		for name, job := range map[string]bool{"run.sh": false, "actions-runner/run.sh": false, "actions-runner/_work/repo/file": true, "actions-runner/_diag/log": true, "actions-runner/.runner": true, "actions-runner/.credentials": true} {
+			_, err := os.Stat(root + "/home/" + name)
+			if gone := err != nil; gone != (marked && job) {
+				t.Errorf("marked %v: %s gone %v", marked, name, gone)
+			}
 		}
 	}
 }

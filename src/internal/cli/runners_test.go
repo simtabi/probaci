@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/simtabi/probaci/src/internal/fleet"
 	"maps"
 	"os"
 	"path/filepath"
@@ -248,6 +250,31 @@ func TestPoolsArePausedAndResizedFromTheCommandLine(t *testing.T) {
 	}
 }
 
+// status names each runner the supervisor last saw, and what it could not do.
+func TestStatusNamesTheRunnersAndTheProblems(t *testing.T) {
+	testutil.Isolate(t)
+	dir, err := fleet.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	// This test's own process stands in for a running supervisor.
+	raw, err := json.Marshal(fleet.Status{
+		PID: os.Getpid(), Started: now, Time: now,
+		Runners: []fleet.Seen{{Name: "probaci-fast-1", Stage: "busy", Pool: "fast"}}, Problems: map[string]string{"fast": "no space left"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.Write(t, dir, map[string]string{"status.json": string(raw)})
+	out, code := pbc(t, t.TempDir(), "runners", "status")
+	for _, want := range []string{"running since", "probaci-fast-1", "busy", "problem  fast: no space left"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("%q is missing: %d %s", want, code, out)
+		}
+	}
+}
+
 func TestRunnersDoctorNamesEveryFault(t *testing.T) {
 	testutil.Isolate(t)
 	t.Setenv("HOME", t.TempDir()) // where a service would be
@@ -340,7 +367,7 @@ func TestTheSettingsOfCIVMAreImported(t *testing.T) {
 	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets", "--dry-run"); code != 0 || !strings.Contains(out, "would add pool ci-vm") || len(pools()) != 0 {
 		t.Errorf("--dry-run: %d %s", code, out)
 	}
-	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 0 || !strings.Contains(out, "ci-vm service uninstall") {
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 0 || !strings.Contains(out, "ci-vm service uninstall") || !strings.Contains(out, "runners vm prepare") {
 		t.Fatalf("%d %s", code, out)
 	}
 	got := pools()
@@ -356,6 +383,27 @@ func TestTheSettingsOfCIVMAreImported(t *testing.T) {
 }
 
 const onePlace = "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: fast, on: widgets, backend: container, labels: [self-hosted, linux], min: 0, max: 1, limit: 2, cpus: 1, memory: 2g, timeout: 30m}\n"
+
+func TestAPoolsScriptsAreSetAndTakenAwayFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir, where := t.TempDir(), os.Getenv("PROBACI_CONFIG_DIR")
+	testutil.Write(t, where, map[string]string{"runners.yml": strings.Replace(onePlace, "backend: container", "backend: vm", 1)})
+	testutil.Write(t, dir, map[string]string{"end.sh": "true\n"})
+	edit := func(args ...string) (string, int) {
+		return pbc(t, dir, append([]string{"runners", "pool", "edit", "fast", "--json"}, args...)...)
+	}
+	out, code := edit("--on-end", "end.sh") // from where the command runs
+	hooks, _ := oneJSON(t, out)["pool"].(map[string]any)["hooks"].(map[string]any)
+	if file, _ := hooks["on_end"].(string); code != 0 || !filepath.IsAbs(file) || filepath.Base(file) != "end.sh" {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := edit("--before-job", "nowhere.sh"); code != 2 || !strings.Contains(out, "nowhere.sh") {
+		t.Errorf("a script that is not there: %d %s", code, out)
+	}
+	if out, code := edit("--on-end", ""); code != 0 || strings.Contains(out, "hooks") {
+		t.Errorf("not taken away: %d %s", code, out)
+	}
+}
 
 func TestAPoolIsEditedFromTheCommandLine(t *testing.T) {
 	testutil.Isolate(t)
@@ -528,6 +576,41 @@ func TestImagesFromTheCommandLine(t *testing.T) {
 	}
 	if out, code = pbc(t, dir, "runners", "vm", "prepare", "--show", "--only", "gitlab"); code != 0 || strings.Contains(out, "add runner github") || !strings.Contains(out, "add runner gitlab") {
 		t.Errorf("%d", code)
+	}
+}
+
+func TestDryRunsOfImagesAskAboutTheVMAndNoMore(t *testing.T) {
+	testutil.Isolate(t)
+	dir, bin := t.TempDir(), t.TempDir()
+	called, images := filepath.Join(bin, "called"), filepath.Join(os.Getenv("PROBACI_CONFIG_DIR"), "images")
+	if err := os.WriteFile(filepath.Join(bin, "vmpal"), []byte("#!/bin/sh\necho \"$1\" >>"+called+"\necho '{\"id\":\"ID-1\",\"guest\":\"linux\",\"state\":\"stopped\"}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	note := `{"name":"lab","vm":"ID-1","system":"ubuntu","processor":"arm64","made":true,"only":["gitlab"],"parts":[{"kind":"runner","id":"gitlab","version":"1.0.0"}]}`
+	testutil.Write(t, images, map[string]string{"lab.json": note})
+	for _, args := range [][]string{{"vm", "prepare", "lab", "--only", "gitlab"}, {"image", "refresh", "lab"}, {"image", "remove", "lab"}} {
+		out, code := pbc(t, dir, append(append([]string{"--json", "runners"}, args...), "--dry-run")...)
+		if code != 0 || oneJSON(t, out)["dry_run"] != true {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(images, "lab.json")); err != nil || string(raw) != note {
+		t.Errorf("the note changed: %s %v", raw, err)
+	}
+	asked, err := os.ReadFile(called)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range strings.Fields(string(asked)) {
+		if verb != "info" {
+			t.Errorf("a dry run ran vmpal %s", verb)
+		}
+	}
+	// A VM that probaci did not make is refused by a dry run as by the real thing.
+	testutil.Write(t, images, map[string]string{"lab.json": strings.Replace(note, `"made":true`, `"made":false`, 1)})
+	if out, code := pbc(t, dir, "--json", "runners", "image", "remove", "lab", "--dry-run"); code != 2 || !strings.Contains(out, "did not make") {
+		t.Errorf("%d %s", code, out)
 	}
 }
 

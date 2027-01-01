@@ -3,8 +3,10 @@ package fleet
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +41,86 @@ func Pins() []Pin {
 		}
 	}
 	return pins
+}
+
+// Comparison is how the pins served from releases at GitHub match what GitHub has now.
+type Comparison struct {
+	Compared   int      `json:"compared"`
+	Differ     []string `json:"differ"`     // files whose checksum is not the released one
+	Uncompared []string `json:"uncompared"` // files GitHub has no digest for, or that are elsewhere
+}
+
+var releaseFile = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)$`)
+
+// releaseURL is another address in tests.
+var releaseURL = "https://api.github.com/repos/%s/releases/tags/%s"
+
+// Released compares every download but GitHub's runner, which Newest compares. It asks
+// once for each release and needs no token. What cannot be asked is not compared.
+func Released(ctx context.Context) Comparison {
+	c := Comparison{Differ: []string{}, Uncompared: []string{}}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	releases := map[[2]string]map[string]string{}
+	seen := map[string]bool{}
+	for _, it := range catalog {
+		if it.ID == "github" {
+			continue
+		}
+		for _, f := range it.Files {
+			if seen[f.URL] {
+				continue
+			}
+			seen[f.URL] = true
+			name, want := path.Base(f.URL), ""
+			if m := releaseFile.FindStringSubmatch(f.URL); m != nil {
+				of := [2]string{m[1], m[2]}
+				if _, asked := releases[of]; !asked {
+					releases[of] = digests(ctx, fmt.Sprintf(releaseURL, m[1], m[2]))
+				}
+				want = releases[of][m[3]]
+			}
+			switch {
+			case want == "":
+				c.Uncompared = append(c.Uncompared, name)
+			case want != "sha256:"+f.SHA256:
+				c.Differ, c.Compared = append(c.Differ, name), c.Compared+1
+			default:
+				c.Compared++
+			}
+		}
+	}
+	slices.Sort(c.Differ)
+	slices.Sort(c.Uncompared)
+	return c
+}
+
+// digests are the digests of a release's files by name, or nothing when it cannot be read.
+func digests(ctx context.Context, url string) map[string]string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var release struct {
+		Assets []struct {
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
+		} `json:"assets"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(http.MaxBytesReader(nil, resp.Body, answerLimit)).Decode(&release) != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, a := range release.Assets {
+		out[a.Name] = a.Digest
+	}
+	return out
 }
 
 // Upstream is what GitHub says of its runner now.

@@ -199,6 +199,15 @@ func TestAnImageIsRefusedBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
+// A name that a VM already has is not built over.
+func TestAnImageIsNotBuiltOverAVMThatIsThere(t *testing.T) {
+	w := newShop(t)
+	w.build("base", Choice{Only: []string{"github"}})
+	if _, err := w.shop.Build(context.Background(), "Base", "ubuntu", "arm64", Choice{}); err == nil || !strings.Contains(err.Error(), "there is a VM called") {
+		t.Error(err)
+	}
+}
+
 func TestARefreshedImageTakesThePlaceOfTheOldOne(t *testing.T) {
 	w := newShop(t)
 	w.build("base", Choice{Only: []string{"github"}})

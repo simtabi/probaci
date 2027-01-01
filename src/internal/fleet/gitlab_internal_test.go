@@ -405,8 +405,11 @@ func TestAnImageNeedsTheRunnerOfItsPlatform(t *testing.T) {
 	if err := CheckBase(context.Background(), bin, BaseVM, "github"); err == nil || !strings.Contains(err.Error(), "GitHub's runner is not in") {
 		t.Errorf("%v", err)
 	}
-	if err := CheckBase(context.Background(), bin, "bare", "gitlab"); err == nil || !strings.Contains(err.Error(), "no note") {
-		t.Errorf("%v", err)
+	// A VM that probaci never readied is not cloned for any service, GitHub included.
+	for _, platform := range []string{"gitlab", "github"} {
+		if err := CheckBase(context.Background(), bin, "bare", platform); err == nil || !strings.Contains(err.Error(), `vm prepare "bare"`) {
+			t.Errorf("%s: %v", platform, err)
+		}
 	}
 }
 

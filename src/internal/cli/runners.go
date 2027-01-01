@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -348,6 +351,7 @@ func change(c *cobra.Command, dry bool, f func(*fleet.Setup) error) (*fleet.Setu
 type poolFlags struct {
 	p          fleet.Pool
 	server     fleet.Server
+	hooks      fleet.Hooks
 	understood bool
 	flags      *pflag.FlagSet
 }
@@ -369,6 +373,10 @@ func newPoolFlags(c *cobra.Command) *poolFlags {
 	f.StringVar(&v.server.Token, "server-token-from", "", "with --backend server: where Hetzner's token is kept: env:NAME, keychain:NAME or op://…")
 	f.StringVar(&v.server.Image, "server-image", "", "with --backend server: Hetzner's image (default: "+fleet.ServerImage+")")
 	f.StringVar(&p.Timeout, "timeout", "3h", "the longest a job may take")
+	f.StringVar(&v.hooks.BeforeJob, "before-job", "", "with --backend vm: a script run in each clone before its runner starts; if it fails, the runner does not")
+	f.StringVar(&v.hooks.AfterJob, "after-job", "", "with --backend vm: a script run in each clone after its job, unless the clone was stopped")
+	f.StringVar(&v.hooks.OnStart, "on-start", "", "with --backend vm: a script run on this computer before each clone is made; if it fails, none is")
+	f.StringVar(&v.hooks.OnEnd, "on-end", "", "with --backend vm: a script run on this computer after each clone, however it ended")
 	f.BoolVar(&v.understood, "i-understand", false, "jobs may run directly on this computer (--backend host)")
 	return v
 }
@@ -377,7 +385,46 @@ func (v *poolFlags) check() error {
 	if v.p.Backend == "host" && !v.understood {
 		return exitcode.New(exitcode.Usage, "with --backend host a job runs as you, with your files and keys; add --i-understand if that is what you want")
 	}
+	// A script is kept by its whole path, and has to be there when it is named.
+	for name, to := range v.scripts(&v.hooks) {
+		if !v.flags.Changed(name) || *to[1] == "" {
+			continue
+		}
+		file, err := filepath.Abs(*to[1])
+		if err == nil {
+			var fi os.FileInfo
+			if fi, err = os.Stat(file); err == nil && !fi.Mode().IsRegular() {
+				err = errors.New("it is not a file")
+			}
+		}
+		if err != nil {
+			return exitcode.New(exitcode.Usage, "--%s: %v", name, err)
+		}
+		*to[1] = file
+	}
 	return nil
+}
+
+// scripts pairs each flag of a script with where it goes in h and where it was read.
+func (v *poolFlags) scripts(h *fleet.Hooks) map[string][2]*string {
+	return map[string][2]*string{"before-job": {&h.BeforeJob, &v.hooks.BeforeJob}, "after-job": {&h.AfterJob, &v.hooks.AfterJob}, "on-start": {&h.OnStart, &v.hooks.OnStart}, "on-end": {&h.OnEnd, &v.hooks.OnEnd}}
+}
+
+// hooksOnto is the scripts of p after what was given; nil when it has none.
+func (v *poolFlags) hooksOnto(p *fleet.Pool) {
+	h := fleet.Hooks{}
+	if p.Hooks != nil {
+		h = *p.Hooks
+	}
+	for name, to := range v.scripts(&h) {
+		if v.flags.Changed(name) {
+			*to[0] = *to[1]
+		}
+	}
+	p.Hooks = nil
+	if h != (fleet.Hooks{}) {
+		p.Hooks = &h
+	}
 }
 
 // onto changes in p what was given.
@@ -398,6 +445,7 @@ func (v *poolFlags) onto(p *fleet.Pool) {
 	if given("backend") && v.p.Backend != "server" {
 		p.Server = nil
 	}
+	v.hooksOnto(p)
 	for name, set := range map[string]func(){
 		"on": func() { p.On = v.p.On }, "backend": func() { p.Backend = v.p.Backend }, "labels": func() { p.Labels = v.p.Labels },
 		"min": func() { p.Min = v.p.Min }, "max": func() { p.Max, p.Limit = v.p.Max, 0 },
@@ -415,7 +463,15 @@ func describePool(w io.Writer, done string, p fleet.Pool) {
 		fmt.Fprintf(w, "%s %s: %d to %d rented servers of type %s for %s, labels %s; each costs money until its job ends\n", done, p.Name, p.Min, p.Max, p.Server.Type, p.On, strings.Join(p.Labels, ", "))
 		return
 	}
-	fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s\n", done, p.Name, p.Min, p.Max, p.Backend, p.On, strings.Join(p.Labels, ", "))
+	scripts := ""
+	if p.Hooks != nil {
+		for _, h := range [][2]string{{"before-job", p.Hooks.BeforeJob}, {"after-job", p.Hooks.AfterJob}, {"on-start", p.Hooks.OnStart}, {"on-end", p.Hooks.OnEnd}} {
+			if h[1] != "" {
+				scripts += fmt.Sprintf("; %s %s", h[0], h[1])
+			}
+		}
+	}
+	fmt.Fprintf(w, "%s %s: %d to %d runners in a %s for %s, labels %s%s\n", done, p.Name, p.Min, p.Max, p.Backend, p.On, strings.Join(p.Labels, ", "), scripts)
 }
 
 func runnersPool(g *globals) *cobra.Command {
@@ -450,6 +506,7 @@ and Forgejo a pool needs a label.`,
 			if v.p.Backend == "server" || v.server != (fleet.Server{}) {
 				v.p.Server = &v.server
 			}
+			v.hooksOnto(&v.p)
 			s, err := change(cc, dry, func(s *fleet.Setup) error { return s.AddPool(v.p) })
 			if err != nil {
 				return err

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -220,8 +221,9 @@ func runnersPins(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use: "pins", Short: "List the versions and checksums that runners are made from",
 		Long: `pins lists what probaci downloads for runners. With --check it asks GitHub whether the
-checksums of the runner are the released ones, whether a newer version is out, and until
-when GitHub still gives this one jobs. It exits 1 when a checksum differs or that day is
+checksums of the runner and of every other file served from a release there are the
+released ones, whether a newer runner is out, and until when GitHub still gives this one
+jobs. Files from elsewhere are named as not compared. It exits 1 when a checksum differs or that day is
 past. The checksum of the image is not compared: the container runtime does that when it
 downloads it.`,
 		Example: "  probaci runners pins\n  probaci runners pins --check --json",
@@ -229,12 +231,15 @@ downloads it.`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			doc := map[string]any{"pins": fleet.Pins()}
 			var u fleet.Upstream
+			var released fleet.Comparison
 			if check {
 				var err error
 				if u, err = fleet.Newest(c.Context()); err != nil {
 					return err
 				}
 				doc["upstream"] = u
+				released = fleet.Released(c.Context())
+				doc["released"] = released
 			}
 			err := printer(g).Emit(doc, func(w io.Writer) {
 				for _, p := range fleet.Pins() {
@@ -246,13 +251,17 @@ downloads it.`,
 				for _, name := range u.Wrong {
 					fmt.Fprintf(w, "PROBLEM  %s does not have the checksum GitHub released it with\n", name)
 				}
+				for _, name := range released.Differ {
+					fmt.Fprintf(w, "PROBLEM  %s does not have the checksum GitHub has for it\n", name)
+				}
+				fmt.Fprintf(w, "%d other downloads compared; %d not compared: %s\n", released.Compared, len(released.Uncompared), cmp.Or(strings.Join(released.Uncompared, ", "), "none"))
 				if u.Deadline.IsZero() {
 					fmt.Fprintln(w, "this is the newest version")
 				} else {
 					fmt.Fprintf(w, "newest is %s; GitHub gives this one no jobs after %s\n", u.Latest, u.Deadline.Format(time.DateOnly))
 				}
 			})
-			if err == nil && check && (len(u.Wrong) > 0 || !u.Deadline.IsZero() && time.Now().After(u.Deadline)) {
+			if err == nil && check && (len(u.Wrong) > 0 || len(released.Differ) > 0 || !u.Deadline.IsZero() && time.Now().After(u.Deadline)) {
 				return codeErr{code: exitcode.CheckFailed}
 			}
 			return err
