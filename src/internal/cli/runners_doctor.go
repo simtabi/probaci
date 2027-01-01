@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -160,7 +161,11 @@ func checkRunners(ctx context.Context, setup *fleet.Setup, ask bool) []doctor.Ch
 		again := slices.ContainsFunc([]string{"github", "gitlab", "gitea", "forgejo", "woodpecker", "buildkite", "azure", "circleci"}, func(at string) bool { return checked[at+" "+p.Base()] })
 		checked[conn.Platform+" "+p.Base()] = true
 		if err := fleet.CheckBase(ctx, vmpal, p.Base(), conn.Platform); err != nil {
-			add("VM "+p.Base(), "fail", err.Error(), "probaci runners image --help")
+			detail, fix := err.Error(), "probaci runners image --help"
+			if errors.Is(err, fleet.ErrNoNote) {
+				detail, fix = "probaci has no note of what is in it, so no job is cloned from it", fmt.Sprintf("probaci runners vm prepare %q", p.Base())
+			}
+			add("VM "+p.Base(), "fail", detail, fix)
 			continue
 		}
 		if !again {

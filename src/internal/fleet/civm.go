@@ -75,6 +75,7 @@ func FromCIVM(file string) (Pool, []string, error) {
 	if set["poll"] != "30" {
 		notes = append(notes, "probaci chooses how often to look for jobs, so poll was left out")
 	}
+	notes = append(notes, fmt.Sprintf("ready the VM once before up: probaci runners vm prepare %q", set["vm"]))
 	return Pool{
 		Name: "ci-vm", Backend: "vm", Max: 1, Labels: strings.Split(set["labels"], ","),
 		CPUs: cpus, Memory: set["memory"] + "g", Timeout: longest, VM: set["vm"],

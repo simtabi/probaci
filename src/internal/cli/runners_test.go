@@ -340,7 +340,7 @@ func TestTheSettingsOfCIVMAreImported(t *testing.T) {
 	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets", "--dry-run"); code != 0 || !strings.Contains(out, "would add pool ci-vm") || len(pools()) != 0 {
 		t.Errorf("--dry-run: %d %s", code, out)
 	}
-	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 0 || !strings.Contains(out, "ci-vm service uninstall") {
+	if out, code := pbc(t, dir, "runners", "import", "ci-vm", "--on", "widgets"); code != 0 || !strings.Contains(out, "ci-vm service uninstall") || !strings.Contains(out, "runners vm prepare") {
 		t.Fatalf("%d %s", code, out)
 	}
 	got := pools()

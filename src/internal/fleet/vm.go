@@ -222,6 +222,9 @@ func inGuest(platform, guest string) []string {
 	return []string{"/bin/sh", "-c", unix}
 }
 
+// ErrNoNote says that probaci never readied a VM, or forgot what it put in it.
+var ErrNoNote = errors.New("probaci has no note of what is in")
+
 // CheckBase reports why jobs of a platform cannot run in clones of a VM.
 func CheckBase(ctx context.Context, bin, name, platform string) error {
 	vm, err := checkBase(ctx, bin, name)
@@ -242,8 +245,8 @@ func CheckBase(ctx context.Context, bin, name, platform string) error {
 	if vm.Guest == "windows" && slices.Contains([]string{"woodpecker", "buildkite", "circleci"}, platform) {
 		return exitcode.New(exitcode.Environment, "%s has Windows, where probaci cannot run %s's jobs yet; use a VM with Linux or macOS", name, Connection{Platform: platform}.Site())
 	}
-	if !known && (vm.Guest != "linux" || platform != "github") { // ci-vm made only Linux ones for GitHub
-		return exitcode.New(exitcode.Environment, "probaci has no note of what is in %s; probaci runners vm prepare %q readies it", name, name)
+	if !known {
+		return exitcode.New(exitcode.Environment, "%w %s; probaci runners vm prepare %q readies it", ErrNoNote, name, name)
 	}
 	return nil
 }
