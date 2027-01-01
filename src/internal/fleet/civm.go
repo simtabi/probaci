@@ -61,6 +61,14 @@ func FromCIVM(file string) (Pool, []string, error) {
 	if set["group"] != "1" {
 		return Pool{}, nil, exitcode.New(exitcode.Usage, "ci-vm uses runner group %s, and probaci can use only the default one, 1", set["group"])
 	}
+	if set["mode"] != "single" && set["mode"] != "clone" {
+		return Pool{}, nil, exitcode.New(exitcode.ConfigError, "%s: mode is %q, not single or clone", file, set["mode"])
+	}
+	for _, key := range []string{"disk", "poll"} { // not carried over, but a wrong one is a wrong file
+		if n, err := strconv.Atoi(set[key]); err != nil || n < 1 {
+			return Pool{}, nil, exitcode.New(exitcode.ConfigError, "%s: %s is %q, not a number", file, key, set[key])
+		}
+	}
 	cpus, err := strconv.Atoi(set["cpus"])
 	if err != nil {
 		return Pool{}, nil, exitcode.New(exitcode.ConfigError, "%s: cpus is %q, not a number", file, set["cpus"])
@@ -68,6 +76,10 @@ func FromCIVM(file string) (Pool, []string, error) {
 	longest, err := ciVMTime(set["timeout"])
 	if err != nil {
 		return Pool{}, nil, exitcode.New(exitcode.ConfigError, "%s: %v", file, err)
+	}
+	if d, err := time.ParseDuration(longest); err == nil && d > longestVM {
+		notes = append(notes, fmt.Sprintf("timeout %s became 22h, the longest a job in a clone of a VM can take", set["timeout"]))
+		longest = longestVM.String()
 	}
 	if set["mode"] == "single" {
 		notes = append(notes, "ci-vm ran every job in the one VM; probaci runs each in a clone of it, so nothing is kept between jobs")

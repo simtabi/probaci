@@ -292,7 +292,7 @@ A look takes one request for each project, and more where over 100 jobs wait, pl
 probaci runners import ci-vm --repo acme/widgets --dry-run
 ```
 
-This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. Ready the VM once with `probaci runners vm prepare NAME` before `up`: probaci clones no VM that it has no note of. Nothing of ci-vm's changes until then: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
+This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit; a limit over 22 hours becomes 22 hours, and a value ci-vm cannot have is refused. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. Ready the VM once with `probaci runners vm prepare NAME` before `up`: probaci clones no VM that it has no note of. Nothing of ci-vm's changes until then: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
 
 ### Jobs in a VM
 
