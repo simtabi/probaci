@@ -891,7 +891,14 @@ func Args(p Pool, name, on, place, id string, number int64, started time.Time, e
 // fetch makes sure that there is something to start a runner from.
 func (s *Supervisor) fetch(ctx context.Context, c Connection, p Pool) error {
 	if p.Backend == "vm" {
-		return CheckBase(ctx, s.VMPal, p.Base(), c.Platform)
+		if err := CheckBase(ctx, s.VMPal, p.Base(), c.Platform); err != nil {
+			return err
+		}
+		image, _, err := FindImage(p.Base())
+		if err != nil {
+			return err
+		}
+		return p.hooksReady(image.Runs())
 	}
 	if p.Server != nil {
 		return nil

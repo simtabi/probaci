@@ -219,3 +219,21 @@ func TestAnInstanceOfIncusIsFilled(t *testing.T) {
 		t.Error("vmpal is not known by its name")
 	}
 }
+
+func TestACloneOfIncusIsGivenThePoolsScripts(t *testing.T) {
+	w := newIncus(t)
+	p := Pool{Name: "fast", VM: "base", CPUs: 2, Memory: "4g", Hooks: &Hooks{BeforeJob: "/x/b.sh", AfterJob: "/x/a.sh"}}
+	args, err := w.v.job(context.Background(), p, "github", "linux", "clone", filepath.Join(w.dir, "jit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sh -c SCRIPT sh, then what the script reads: the two paths are its 9th and 10th.
+	if len(args) < 14 || args[12] != "/x/b.sh" || args[13] != "/x/a.sh" || !strings.Contains(args[11], "probaci-before") {
+		t.Errorf("%q", args[4:])
+	}
+	for _, want := range []string{`"$before" "$name$home/probaci-before"`, `"$after" "$name$home/probaci-after"`} {
+		if !strings.Contains(args[2], want) {
+			t.Errorf("no %s in the script", want)
+		}
+	}
+}

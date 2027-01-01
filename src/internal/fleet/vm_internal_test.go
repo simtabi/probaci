@@ -33,7 +33,7 @@ list)
 delete) rm "$d/v/$1"; echo "$1" >> "$d/deleted" ;;
 run)
   while [ $# -gt 0 ]; do
-    case "$1" in --name) name=$2 ;; --copy-in) jit=${2%%:probaci-jit} ;; --) break ;; esac
+    case "$1" in --name) name=$2 ;; --copy-in) case "$2" in *:probaci-jit) jit=${2%:probaci-jit} ;; esac ;; --) break ;; esac
     shift
   done
   if [ -f "$d/refuse" ]; then echo "no space left on device" >&2; exit 125; fi

@@ -378,7 +378,7 @@ func (v incusVMs) network(ctx context.Context) error {
 // inIncus clones, waits for the clone, does the job in it and deletes it, also when it is
 // asked to end. Of the devices the VM has, the clone keeps its disk: no folder of this
 // computer, and a network of its own. It is ephemeral, so it does not outlive a restart.
-const inIncus = `i=$1 base=$2 name=$3 cpus=$4 memory=$5 jit=$6 net=$7 job=$8; shift 8
+const inIncus = `i=$1 base=$2 name=$3 cpus=$4 memory=$5 jit=$6 net=$7 job=$8 before=$9 after=${10}; shift 10
 away() { trap '' TERM INT; "$i" delete --force "$name" >/dev/null 2>&1; }
 trap 'away; exit 143' TERM INT
 fail() { away; exit 125; }
@@ -392,6 +392,8 @@ done
 /bin/sh -c '@UP@' sh "$i" "$name" || fail
 user="$("$i" exec -T "$name" -- id -un 1000 </dev/null)" && home="$("$i" exec -T "$name" -- sh -c 'eval echo "~$1"' sh "$user" </dev/null)" || fail
 "$i" file push --uid 1000 --gid 1000 --mode 0600 "$jit" "$name$home/probaci-jit" || fail
+[ -z "$before" ] || "$i" file push --uid 1000 --gid 1000 --mode 0600 "$before" "$name$home/probaci-before" || fail
+[ -z "$after" ] || "$i" file push --uid 1000 --gid 1000 --mode 0600 "$after" "$name$home/probaci-after" || fail
 timeout --foreground 24h "$i" exec -T "$name" -- runuser -u "$user" -- env --chdir="$home" HOME="$home" USER="$user" LOGNAME="$user" /bin/sh -c "$job" </dev/null &
 wait $!; code=$?
 away
@@ -412,7 +414,7 @@ func (v incusVMs) job(ctx context.Context, p Pool, platform, guest, name, regist
 // incusArgs are the limits of a clone, what it does, and the devices it must not have.
 func incusArgs(p Pool, platform, guest, registration string, base incusOne) []string {
 	start := inGuest(platform, guest)
-	args := []string{strconv.Itoa(p.CPUs), strings.TrimSuffix(p.Memory, "g") + "GiB", registration, incusNet, start[len(start)-1]}
+	args := []string{strconv.Itoa(p.CPUs), strings.TrimSuffix(p.Memory, "g") + "GiB", registration, incusNet, hooked(p, start[len(start)-1]), p.hooks().BeforeJob, p.hooks().AfterJob}
 	var devices []string
 	for d, is := range base.Devices {
 		if is["type"] != "disk" || is["path"] != "/" {
