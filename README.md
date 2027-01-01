@@ -87,6 +87,7 @@ The pages below are the documentation. `probaci docs` prints them too, without a
 - [Detector authoring](docs/detectors.md) — add an ecosystem
 - [Images](docs/images.md) — base images, digests, musl vs glibc, multi-arch
 - [Your own runners](docs/runners.md) — run the jobs of GitHub, GitLab, Gitea, Forgejo, Woodpecker, Buildkite, Azure Pipelines and CircleCI on this computer, in VMs or containers, and keep strangers out
+- [Coming from ci-vm](docs/coming-from-ci-vm.md) — move over, what works differently, and the tools its VM had
 - [Servers that save CI minutes](docs/servers.md) — where jobs can run, what it costs, with and without AI, and how the result gets back
 - [Virtual machines](docs/vms.md) — Parallels, VMware, Vagrant, their settings, and the Packer templates
 - [Incus engine VMs](docs/tools/incus.md) — find a VMPal Linux VM, set it up as an Incus and Docker engine, and check it

@@ -312,11 +312,7 @@ A look takes one request for each project, and more where over 100 jobs wait, pl
 
 ### Coming from ci-vm
 
-```bash
-probaci runners import ci-vm --repo acme/widgets --dry-run
-```
-
-This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit; a limit over 22 hours becomes 22 hours, and a value ci-vm cannot have is refused. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. Ready the VM once with `probaci runners vm prepare NAME` before `up`: probaci clones no VM that it has no note of. Nothing of ci-vm's changes until then: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
+`probaci runners import ci-vm` takes over the settings of `ci-vm`, which these runners replace. [Coming from ci-vm](coming-from-ci-vm.md) has the steps, what works differently and the tools its VM had.
 
 ### Jobs in a VM
 
@@ -357,7 +353,7 @@ Each download is checked against the checksum its makers published, and each run
 - **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may also have [another Linux](#other-systems-in-a-vm-of-your-own), for which there is no `image build`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) needs `vm prepare` once too, which also removes what its jobs left there: the work folder beside ci-vm's runner, and Docker's unused images and volumes, as ci-vm did.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may also have [another Linux](#other-systems-in-a-vm-of-your-own), for which there is no `image build`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](coming-from-ci-vm.md) needs `vm prepare` once too, which also removes what its jobs left there: the work folder beside ci-vm's runner, and Docker's unused images and volumes, as ci-vm did.
 - **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.

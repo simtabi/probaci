@@ -22,6 +22,7 @@ other CI services there too.
 
 ### Taking over from ci-vm
 
+- **The page Coming from ci-vm** has the steps, the differences and the set-up of the tools ci-vm's VM had.
 - **A VM that probaci never readied is not cloned**, for GitHub either. A VM from ci-vm needs `probaci runners vm prepare`
   once, which also takes away what ci-vm's jobs left in it.
 - **Linux images have SQLite, autoconf, automake and file**, and with `--languages` PHP's SQLite, bcmath and intl
