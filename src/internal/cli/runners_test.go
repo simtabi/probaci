@@ -384,6 +384,27 @@ func TestTheSettingsOfCIVMAreImported(t *testing.T) {
 
 const onePlace = "connections:\n  - {name: widgets, platform: github, repo: acme/widgets, token: 'env:PBC_TEST_RUNNERS'}\npools:\n  - {name: fast, on: widgets, backend: container, labels: [self-hosted, linux], min: 0, max: 1, limit: 2, cpus: 1, memory: 2g, timeout: 30m}\n"
 
+func TestAPoolsScriptsAreSetAndTakenAwayFromTheCommandLine(t *testing.T) {
+	testutil.Isolate(t)
+	dir, where := t.TempDir(), os.Getenv("PROBACI_CONFIG_DIR")
+	testutil.Write(t, where, map[string]string{"runners.yml": strings.Replace(onePlace, "backend: container", "backend: vm", 1)})
+	testutil.Write(t, dir, map[string]string{"end.sh": "true\n"})
+	edit := func(args ...string) (string, int) {
+		return pbc(t, dir, append([]string{"runners", "pool", "edit", "fast", "--json"}, args...)...)
+	}
+	out, code := edit("--on-end", "end.sh") // from where the command runs
+	hooks, _ := oneJSON(t, out)["pool"].(map[string]any)["hooks"].(map[string]any)
+	if file, _ := hooks["on_end"].(string); code != 0 || !filepath.IsAbs(file) || filepath.Base(file) != "end.sh" {
+		t.Errorf("%d %s", code, out)
+	}
+	if out, code := edit("--before-job", "nowhere.sh"); code != 2 || !strings.Contains(out, "nowhere.sh") {
+		t.Errorf("a script that is not there: %d %s", code, out)
+	}
+	if out, code := edit("--on-end", ""); code != 0 || strings.Contains(out, "hooks") {
+		t.Errorf("not taken away: %d %s", code, out)
+	}
+}
+
 func TestAPoolIsEditedFromTheCommandLine(t *testing.T) {
 	testutil.Isolate(t)
 	dir, where := t.TempDir(), os.Getenv("PROBACI_CONFIG_DIR")

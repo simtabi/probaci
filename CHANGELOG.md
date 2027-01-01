@@ -15,6 +15,11 @@ other CI services there too.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### Scripts around a job
+
+- **A pool of VMs takes `--before-job`, `--after-job`, `--on-start` and `--on-end`**, scripts run in each clone or on this
+  computer when a clone starts and ends.
+
 ### Taking over from ci-vm
 
 - **A VM that probaci never readied is not cloned**, for GitHub either. A VM from ci-vm needs `probaci runners vm prepare`

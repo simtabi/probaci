@@ -183,6 +183,30 @@ probaci runners pools
 
 All runners of a pool together cannot have more processors or memory than the computer. A job in a VM can take 22 hours at most, because a clone lives for one day. Each place can be connected once.
 
+### Scripts around a job
+
+A pool of VMs can have scripts of yours, for what its throwaway clones need:
+
+```bash
+probaci runners pool edit fast --before-job ~/ci/setup.sh --on-end ~/ci/keep-log.sh
+```
+
+| Flag | Where it runs | When | If it fails |
+|---|---|---|---|
+| `--before-job` | in the clone | before the runner starts | no runner starts, and probaci tries again later |
+| `--after-job` | in the clone, with `PROBACI_EXIT` | after the runner ends | the runner's log says so |
+| `--on-start` | on your computer | before a clone is made | no clone is made |
+| `--on-end` | on your computer, with `PROBACI_EXIT` and `PROBACI_LOG` | after a clone is gone | `runners events` says so |
+
+Each is run with `/bin/sh`. Give `--on-end ''` to take one away. Only the terminal sets them, never the web page.
+
+- A clone that is stopped or killed does not run `--after-job`. Put what has to happen in `--on-end`.
+- `--on-end` runs after every clone that `--on-start` ran for. When `probaci runners up` was not running as a clone ended, it
+  runs at the next start, and it can run twice if that cleaning up was cut off.
+- Your computer's scripts get `PROBACI_POOL` and `PROBACI_RUNNER`, and may take a minute; nothing else is looked after meanwhile.
+- A script in the clone is readable by the job, so put no secret in it. `--before-job` and `--after-job` are for Linux and
+  macOS clones.
+
 ## Start runners
 
 ```bash
