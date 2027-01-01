@@ -15,6 +15,16 @@ other CI services there too.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### Taking over from ci-vm
+
+- **A VM that probaci never readied is not cloned**, for GitHub either. A VM from ci-vm needs `probaci runners vm prepare`
+  once, which also takes away what ci-vm's jobs left in it.
+- **Linux images have SQLite, autoconf, automake and file**, and with `--languages` PHP's SQLite, bcmath and intl
+  extensions.
+- **`runners import ci-vm` refuses a value ci-vm cannot have**, and shortens a limit over 22 hours to 22 hours.
+- **`vm prepare`, `image refresh` and `image remove` take `--dry-run`.**
+- **`runners pins --check` compares every download that a GitHub release serves**, and names those it cannot compare.
+
 ### Weakened checks and failed tests
 
 - **A squash merge of a bot's pull request no longer fails the base branch with `approval-invalid`.** An approvals file that does not count fails a run only when there is a finding it could lift, or when it is not what the base branch holds. It still approves nothing.

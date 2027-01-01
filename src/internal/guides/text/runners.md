@@ -273,7 +273,7 @@ These work from any terminal. `up` does what was asked at its next look; `drain`
 | one runner: its stage, job, result and times | `probaci runners show <runner>` |
 | what `up` did, and why | `probaci runners events`, and `--follow` to go on |
 | what one runner printed | `probaci runners logs <runner>`, and `--follow` to go on until it ends |
-| which versions runners are made from | `probaci runners pins`; `--check` compares them with GitHub's releases |
+| which versions runners are made from | `probaci runners pins`; `--check` compares those served from GitHub's releases, and names the others |
 | what a killed `up` left | `probaci runners clean --dry-run`, then without it |
 
 ### How often GitHub is asked
@@ -292,7 +292,7 @@ A look takes one request for each project, and more where over 100 jobs wait, pl
 probaci runners import ci-vm --repo acme/widgets --dry-run
 ```
 
-This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. The VM is used as it is. Nothing of ci-vm's changes: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
+This reads the settings file of [ci-vm](https://github.com/simtabi/ci-vm) and makes the connection and a pool called `ci-vm`, with the same VM, labels, size and time limit; a limit over 22 hours becomes 22 hours, and a value ci-vm cannot have is refused. ci-vm does not keep which place it serves, so name it with `--repo` or `--org`, or name a connection you have with `--on`. Ready the VM once with `probaci runners vm prepare NAME` before `up`: probaci clones no VM that it has no note of. Nothing of ci-vm's changes until then: stop its service first, or both take the jobs. `CI_VM_*` variables are not read.
 
 ### Jobs in a VM
 
@@ -309,9 +309,9 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 |---|---|---|---|
 | for | arm64, x64 | arm64, x64 | arm64 |
 | runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker, CircleCI | the same without Forgejo and CircleCI, and without Woodpecker on arm64 | the same without Forgejo |
-| for every job | Docker with buildx and compose, git, build tools, Python, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
+| for every job | Docker with buildx and compose, git, build tools with autoconf and automake, Python, SQLite, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
 | checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint | the same without yamllint | the same without yamllint |
-| with `--languages` | Go, Node.js, PHP with Composer, pip | Go, Node.js | Go, Node.js |
+| with `--languages` | Go, Node.js, PHP with Composer and its curl, mbstring, XML, zip, SQLite, bcmath and intl extensions, pip | Go, Node.js | Go, Node.js |
 
 `--only github,gitlab` takes fewer runners.
 
@@ -333,7 +333,7 @@ Each download is checked against the checksum its makers published, and each run
 - **It needs space** while it is made: 15 GB for Ubuntu and CentOS Stream on arm64 and 21 GB on x64, 35 GB for Windows and 78 GB for macOS. `image build` checks that first, and stops and tidies up when less than 3 GB are left meanwhile.
 - **Each job gets a clone**, made at once and deleted for good after the job. The VM itself never runs a job, and has to stay shut down.
 - **Keep the VM on a disk formatted with APFS**, such as this Mac's own. On an exFAT disk every clone is a full copy: with macOS that is 30 GB and more than ten minutes for each job, and VMPal stops waiting for it.
-- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may also have [another Linux](#other-systems-in-a-vm-of-your-own), for which there is no `image build`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) works as it is.
+- **A VM of your own** works too. Shut it down, let `probaci runners vm prepare NAME` put the same things into it, and name it with `--vm NAME`. `vm prepare --show` prints what it would run there, for another system with `--system`. It may also have [another Linux](#other-systems-in-a-vm-of-your-own), for which there is no `image build`. In macOS `sudo` has to work without a password first; `prepare` says how when it does not. A VM from [ci-vm](https://github.com/simtabi/ci-vm) needs `vm prepare` once too, which also removes what its jobs left there: the work folder beside ci-vm's runner, and Docker's unused images and volumes, as ci-vm did.
 - **Automatic updates of the system are turned off in it**, because they would start again in every clone. `refresh` brings a new system. macOS may still look for updates, but does not fetch or install them.
 - **Keep nothing of yours in it.** A job can read all that is in its clone, and use `sudo`.
 - **A runner in a clone goes on without `up`**, so a job survives when `up` is killed, and the next `up` finds it.

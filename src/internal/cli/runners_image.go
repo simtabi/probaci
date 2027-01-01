@@ -286,7 +286,7 @@ It works on images that probaci made. For a VM of yours, use probaci runners vm 
 				if err := fleet.Room(was.System, was.Processor); err != nil {
 					problem = err.Error()
 				}
-				items := was.Choice.Items(fleet.GuestOf(was.System), was.Processor)
+				items := was.Items(fleet.GuestOf(was.System), was.Processor)
 				return printer(g).Emit(map[string]any{"image": args[0], "items": items, "problem": problem, "dry_run": true}, func(w io.Writer) {
 					fmt.Fprintf(w, "would make %s anew beside the old one, put it in its place and delete the old one, with:\n", args[0])
 					itemList(w, items)
