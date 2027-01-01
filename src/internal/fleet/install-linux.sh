@@ -59,8 +59,8 @@ with_apt() {
   packages=(git docker.io shellcheck yamllint python3)
   [ -z "$languages" ] || packages+=(python3-pip php-cli composer)
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl jq unzip xz-utils zip \
-    build-essential python3-venv sudo docker-buildx "${compose[@]}" openssl zlib1g libkrb5-3 ${icu:+"$icu"} "${packages[@]}"
-  [ -z "$languages" ] || apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends php-curl php-mbstring php-xml php-zip
+    build-essential python3-venv sqlite3 autoconf automake file sudo docker-buildx "${compose[@]}" openssl zlib1g libkrb5-3 ${icu:+"$icu"} "${packages[@]}"
+  [ -z "$languages" ] || apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends php-curl php-mbstring php-xml php-zip php-sqlite3 php-bcmath php-intl
   apt-get clean
 }
 
@@ -87,21 +87,21 @@ with_dnf() {
   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /etc/yum.repos.d/docker-ce.repo "https://download.docker.com/linux/$system/docker-ce.repo"
   packages=(git docker-ce ShellCheck yamllint python3)
   [ -z "$languages" ] || packages+=(python3-pip php-cli composer)
-  dnf_install ca-certificates curl jq unzip xz zip tar findutils gcc gcc-c++ make sudo \
+  dnf_install ca-certificates curl jq unzip xz zip tar findutils gcc gcc-c++ make autoconf automake file sqlite sudo \
     iptables-nft docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin openssl zlib krb5-libs libicu "${packages[@]}"
-  [ -z "$languages" ] || dnf_install php-mbstring php-xml php-pecl-zip
+  [ -z "$languages" ] || dnf_install php-mbstring php-xml php-pecl-zip php-pdo php-bcmath php-intl
   dnf clean packages
 }
 
 with_pacman() {
   local tries=0
   packages=(git docker yamllint python)
-  [ -z "$languages" ] || packages+=(python-pip php composer)
+  [ -z "$languages" ] || packages+=(python-pip php composer php-sqlite php-intl)
   pacman -Sy --noconfirm || true # the loop below says so when this keeps failing
   # Arch for arm64 has no shellcheck.
   ! pacman -Si shellcheck >/dev/null 2>&1 || packages+=(shellcheck)
   # Arch has no updates for a part of its packages, so all of them are renewed.
-  until pacman -Syu --noconfirm --needed ca-certificates curl jq unzip xz zip tar findutils base-devel sudo \
+  until pacman -Syu --noconfirm --needed ca-certificates curl jq unzip xz zip tar findutils base-devel sqlite sudo \
     docker-buildx docker-compose openssl zlib krb5 icu "${packages[@]}"; do
     tries=$((tries + 1))
     [ "$tries" -lt 6 ] || { echo "pacman cannot install what the runners need" >&2; exit 1; }

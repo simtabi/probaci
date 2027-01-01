@@ -309,9 +309,9 @@ An image is a VM that is only ever cloned. `image build` makes one with Ubuntu, 
 |---|---|---|---|
 | for | arm64, x64 | arm64, x64 | arm64 |
 | runners | GitHub Actions, GitLab, Gitea, Forgejo, Buildkite, Azure Pipelines, Woodpecker, CircleCI | the same without Forgejo and CircleCI, and without Woodpecker on arm64 | the same without Forgejo |
-| for every job | Docker with buildx and compose, git, build tools, Python, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
+| for every job | Docker with buildx and compose, git, build tools with autoconf and automake, Python, SQLite, `sudo` | Git with its `bash`, PowerShell 7, jq | git and Apple's command line tools, Python, `sudo` |
 | checks | actionlint, Gitleaks, Grype, Hadolint, ShellCheck, shfmt, Syft, Trivy, yamllint | the same without yamllint | the same without yamllint |
-| with `--languages` | Go, Node.js, PHP with Composer, pip | Go, Node.js | Go, Node.js |
+| with `--languages` | Go, Node.js, PHP with Composer and its curl, mbstring, XML, zip, SQLite, bcmath and intl extensions, pip | Go, Node.js | Go, Node.js |
 
 `--only github,gitlab` takes fewer runners.
 

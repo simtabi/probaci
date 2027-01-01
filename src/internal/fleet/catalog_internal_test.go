@@ -95,6 +95,16 @@ func TestTheLinuxScriptKnowsBothPackageManagers(t *testing.T) {
 			t.Errorf("the script has no %q", part)
 		}
 	}
+	// What suites ask for: a database in a file, what builds a PHP extension, and PHP's own.
+	for _, part := range []string{
+		"python3-venv sqlite3 autoconf automake file sudo", "unzip xz zip tar findutils gcc gcc-c++ make autoconf automake file sqlite sudo",
+		"findutils base-devel sqlite sudo", "php-curl php-mbstring php-xml php-zip php-sqlite3 php-bcmath php-intl",
+		"php-mbstring php-xml php-pecl-zip php-pdo php-bcmath php-intl", "php composer php-sqlite",
+	} {
+		if !strings.Contains(script, part) {
+			t.Errorf("the script has no %q", part)
+		}
+	}
 	from := map[string]string{}
 	for _, name := range []string{"ubuntu", "centos"} {
 		for processor, id := range system(name).From {
