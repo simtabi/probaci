@@ -3,10 +3,12 @@ package doctor_test
 import (
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/simtabi/probaci/src/internal/config"
 	"github.com/simtabi/probaci/src/internal/doctor"
+	"github.com/simtabi/probaci/src/internal/testutil"
 )
 
 func TestDoctor(t *testing.T) {
@@ -48,5 +50,25 @@ func TestDoctor(t *testing.T) {
 		if c.Name == "container-runtime" && c.Status != "fail" {
 			t.Fatal("unreachable daemon must fail")
 		}
+	}
+}
+
+func TestAJobThatCanReplayResultsIsWarnedOf(t *testing.T) {
+	root := t.TempDir()
+	testutil.Write(t, root, map[string]string{"composer.json": `{"name": "acme/shop"}`, "tests/Pest.php": "<?php pest()->tia()->always();"})
+	cfg := &config.Config{Jobs: []config.Job{
+		{Name: "old", Run: "vendor/bin/pest --log-junit x"},
+		{Name: "new", Run: "vendor/bin/pest --no-tia --log-junit x"},
+		{Name: "types", Run: "vendor/bin/pest --type-coverage"},
+		{Name: "elsewhere", Dir: "api", Run: "vendor/bin/pest"},
+	}}
+	var got []string
+	for _, c := range doctor.Run(root, cfg, nil).Checks {
+		if strings.HasPrefix(c.Name, "pest-tia:") {
+			got = append(got, c.Name)
+		}
+	}
+	if len(got) != 1 || got[0] != "pest-tia:old" {
+		t.Errorf("%q", got)
 	}
 }

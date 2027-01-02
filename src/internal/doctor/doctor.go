@@ -8,7 +8,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -323,9 +325,38 @@ func project(root string, cfg *config.Config, add func(Check)) {
 			add(Check{Name: "workflows", Status: "warn", Detail: "the workflows are not what " + config.FileName + " was made from: " + strings.Join(changed, ", "), Fix: "copy those jobs from `probaci detect --json`, or run `probaci init --force`, which keeps a copy of the file"})
 		}
 	}
+	replaying(root, cfg, det.Packages, add)
 	for _, p := range det.Packages {
 		if tool := p.MissingLinter(); tool != "" && !lints(cfg, p.Dir, tool) {
 			add(Check{Name: "linter:" + p.Dir, Status: "warn", Detail: tool + ", the usual linter for " + p.Ecosystem + ", is not used here", Fix: "add " + tool + " to the project and a lint job to " + config.FileName + ", if you want one"})
+		}
+	}
+}
+
+var pestCall = regexp.MustCompile(`vendor/bin/pest(\s|$)`)
+
+// replaying warns of a saved job that lets Pest answer from earlier results: the project
+// turns TIA on for every run and the job does not turn it off. init writes --no-tia, but
+// it never rewrites a configuration, and an imported workflow has its own command.
+func replaying(root string, cfg *config.Config, packages []detect.Package, add func(Check)) {
+	if cfg == nil {
+		return
+	}
+	for _, p := range packages {
+		pest, err := os.ReadFile(filepath.Join(root, p.Dir, "tests", "Pest.php"))
+		if err != nil || !strings.Contains(string(pest), "tia()") || !strings.Contains(string(pest), "->always()") {
+			continue
+		}
+		for _, j := range cfg.Jobs {
+			if path.Clean(j.Dir) != path.Clean(p.Dir) {
+				continue
+			}
+			for _, line := range strings.Split(j.Run, "\n") {
+				if pestCall.MatchString(line) && !strings.Contains(line, "-tia") && !strings.Contains(line, "--type-coverage") && !strings.Contains(line, "--mutate") {
+					add(Check{Name: "pest-tia:" + j.Name, Status: "warn", Detail: "tests/Pest.php turns TIA on for every run, so this job can pass on results of an earlier one", Fix: "add --no-tia to vendor/bin/pest in job " + j.Name + " of " + config.FileName})
+					break
+				}
+			}
 		}
 	}
 }

@@ -19,6 +19,12 @@ other CI services there too.
 
 - **A run without `--tia` gives Pest 5 `--no-tia`**, so a project that turns TIA on for every run replays no results before a push.
 
+### More checks
+
+- **composer-dependency-analyser and Pest's type coverage** where a PHP project requires them.
+- **typos, markdownlint-cli2 and lychee** where a project has their configuration.
+- **`probaci doctor` warns of a saved Pest job that can replay results.**
+
 ### Scripts around a job
 
 - **A pool of VMs takes `--before-job`, `--after-job`, `--on-start` and `--on-end`**, scripts run in each clone or on this

@@ -473,6 +473,18 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 		p.TestFrameworks = append(p.TestFrameworks, "phpunit")
 		p.Checks = append(p.Checks, Check{Name: "test", Kind: KindTest, Run: "vendor/bin/phpunit --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths})
 	}
+	if _, ok := all["shipmonk/composer-dependency-analyser"]; ok {
+		p.Linters = append(p.Linters, "composer-dependency-analyser")
+		p.Checks = append(p.Checks, Check{Name: "dependencies", Kind: KindLint, Run: "vendor/bin/composer-dependency-analyser", Tiers: pp, Paths: paths})
+	}
+	if _, ok := all["pestphp/pest-plugin-type-coverage"]; ok {
+		c := Check{Name: "type-coverage", Kind: KindTypecheck, Run: "vendor/bin/pest --type-coverage", Tiers: pp, Paths: paths}
+		// Without a minimum it only reports. The one the project's own script asks for is kept.
+		if m := typeCoverageMin.FindStringSubmatch(raw); m != nil {
+			c.Run += " --min=" + m[1]
+		}
+		p.Checks = append(p.Checks, c)
+	}
 	if _, ok := all["infection/infection"]; ok && len(p.TestFrameworks) > 0 && slices.ContainsFunc(infectionFiles, func(f string) bool { return t.Exists(join(dir, f)) }) {
 		// It needs to know which test runs which line, so the image with PCOV.
 		p.Image = "pest"
@@ -500,7 +512,9 @@ var (
 	pestLocked = regexp.MustCompile(`"name": "pestphp/pest",\s*"version": "v?(\d+)\.`)
 	pestAsked  = regexp.MustCompile(`(?:^|[^\d.])([5-9])(?:\.|\D|$)`)
 	pestOlder  = regexp.MustCompile(`(?:^|[^\d.])[1-4](?:\.|\D|$)`)
-	notSlug    = regexp.MustCompile(`[^a-z0-9]+`)
+	// typeCoverageMin is the minimum a script of composer.json gives Pest's type coverage.
+	typeCoverageMin = regexp.MustCompile(`--type-coverage(?:\s+--?[\w-]+(?:=[\w.]+)?)*?\s+--min=(\d+(?:\.\d+)?)`)
+	notSlug         = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 func slug(s string) string {

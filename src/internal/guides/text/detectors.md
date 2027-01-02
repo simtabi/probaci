@@ -7,7 +7,7 @@ A detector recognises one ecosystem in one directory and suggests checks for it.
 | Language or kind of file | What `init` adds |
 |---|---|
 | JavaScript, TypeScript | Biome, ESLint, Prettier, oxlint, xo, standard, stylelint, knip, `tsc`; tests of Vitest, Jest, Bun, Node.js and Playwright; the build |
-| PHP | Pint, PHP CS Fixer, PHPStan, Psalm, PHP_CodeSniffer, Deptrac, Rector; tests of Pest and PHPUnit; Infection |
+| PHP | Pint, PHP CS Fixer, PHPStan, Psalm, PHP_CodeSniffer, Deptrac, Rector, composer-dependency-analyser; tests of Pest and PHPUnit; Pest type coverage; Infection |
 | Python | Ruff, Black, mypy, Pyright, ty, pyrefly, Bandit; pytest, tox, nox |
 | Rust | the format, lint, build and test commands; cargo-nextest, cargo-deny |
 | Go, .NET, Swift, Dart and Flutter | the format, lint, build and test commands of each |
@@ -28,12 +28,15 @@ A detector recognises one ecosystem in one directory and suggests checks for it.
 | CloudFormation, SAM, Bicep | cfn-lint; `bicep lint` and `bicep format` |
 | Nix, Bazel | the grammar of every `.nix` file and `nix flake check` without building; `bazel test //...` |
 | Groovy scripts, Jenkinsfiles | the grammar of each file |
+| Any project with a `typos.toml`, a markdownlint configuration or a `lychee.toml` | [typos](https://github.com/crate-ci/typos), [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2), and [lychee](https://github.com/lycheeverse/lychee) on links between the project's own files |
 | Any project with `.pre-commit-config.yaml` | the hooks of [pre-commit](https://pre-commit.com), on every file |
 
 A check is added only where the project uses the tool. Security scans of secrets, dependencies and licences come on top, and more are [off until you ask](configuration.md#checks-that-are-off-until-you-ask). Every row ran with real tools on a small project, once as it should be and once with a mistake in it, the last ones on 2026-12-28. Flutter, Helm, Brakeman, Dialyzer, Playwright, Bazel, `nix flake check`, and .NET with several projects in one folder or on Microsoft.Testing.Platform follow the documentation of the tools. A real project can still need a change to its jobs.
 
 What some of them do that you would not expect:
 
+- **Pest type coverage** fails only under a minimum. probaci takes the `--min` of the script in `composer.json` that runs it; without one the job only reports.
+- **lychee** runs offline, so it finds broken links to files and not to websites. It is fetched for Linux only, so its job needs a container or a Linux host.
 - **pre-commit** checks every file as one new commit in a repository of its own, as a run has no git history. Hooks that compare with earlier commits see none. A hook that needs a language which the image lacks, such as Go or Ruby, may have to be left out with `SKIP`, or the job given another image.
 - **OCaml** builds its own compiler the first time, which took about six minutes, and keeps it in the cache.
 - **Zig, Lua and Meson** come from PyPI and LuaRocks into a folder of the project's copy (`.zig-venv`, `.lua`, `.meson-venv`), because none has an official image. Your checkout is not touched.

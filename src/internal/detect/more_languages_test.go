@@ -96,6 +96,26 @@ func TestAWholeRunOfPestReplaysNothing(t *testing.T) {
 	}
 }
 
+func TestChecksForToolsTheProjectUses(t *testing.T) {
+	composer := `{"name": "acme/shop", "require-dev": {"shipmonk/composer-dependency-analyser": "^1.8", "pestphp/pest": "^5.0", "pestphp/pest-plugin-type-coverage": "^5.0"}, "scripts": {"types": "pest --type-coverage --compact --min=98.5"}}`
+	p := only(t, map[string]string{"composer.json": composer})
+	if c := check(t, *p, "dependencies"); c.Run != "vendor/bin/composer-dependency-analyser" {
+		t.Error(c.Run)
+	}
+	if c := check(t, *p, "type-coverage"); c.Run != "vendor/bin/pest --type-coverage --min=98.5" {
+		t.Error(c.Run)
+	}
+	for _, c := range []struct{ file, name, run string }{
+		{"_typos.toml", "typos", "typos --format brief"},
+		{".markdownlint.json", "markdownlint", "markdownlint-cli2@0"},
+		{"lychee.toml", "links", "lychee --offline"},
+	} {
+		if got := check(t, *only(t, map[string]string{c.file: ""}), c.name); !strings.Contains(got.Run, c.run) || got.Image == "" || got.Network != "registry" {
+			t.Errorf("%s: %+v", c.file, got)
+		}
+	}
+}
+
 func TestAChangeThatNoTestUsesIsNoFailureOfPest(t *testing.T) {
 	p := only(t, map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "^5.0"}}`})
 	script := ""

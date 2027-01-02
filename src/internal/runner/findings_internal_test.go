@@ -47,7 +47,8 @@ func jobNamed(t *testing.T, r *Result, name string) report.JobResult {
 	return report.JobResult{}
 }
 
-const head = "version: 1\nproject: demo\nrunner: {isolation: host}\nimages: {base: 'alpine:3'}\n"
+// A wide budget: on a loaded computer the 30 s of pre-commit cancel the jobs of a test.
+const head = "version: 1\nproject: demo\nrunner: {isolation: host}\nimages: {base: 'alpine:3'}\ntiers: {pre-commit: {budget: 10m}}\n"
 
 // hostSpec is a job for the host runner.
 func hostSpec(t *testing.T, script string, out io.Writer) Spec {
