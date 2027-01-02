@@ -14,6 +14,7 @@ import (
 )
 
 func TestGenerateValidatesForEveryFixture(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(testutil.Fixtures(t))
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 
 // Output without a line break is masked in pieces. No secret may be divided by one.
 func TestALongLineIsMaskedWhereverASecretSits(t *testing.T) {
+	t.Parallel()
 	declared, shaped := testutil.Hex(t, 24), "ghp_"+strings.Repeat("aB3", 12)
 	long := strings.Repeat("k", 9<<10) + testutil.Hex(t, 8)
 	m := &secrets.Masker{}

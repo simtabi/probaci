@@ -187,6 +187,10 @@ services:
 
 PHP projects with Pest 5 get an image with PCOV, which Pest needs to make its map. The first run with `--tia` runs every test to make it. After that a change to one class runs the tests of that class, and a change that no test uses runs none. A comment alone counts as no change. Pest compares with a git history of its own that probaci keeps beside the map; your repository is not touched. With Pest 4 or older, or PHPUnit, every test runs.
 
+A run without `--tia` gives Pest 5 `--no-tia`, so a project whose `tests/Pest.php` says `pest()->tia()->always()` still runs every test before a push. Without a `composer.lock`, that needs a constraint that allows no older Pest.
+
+`init` writes that command once and never rewrites it. Where `tests/Pest.php` says `always()` and a saved job runs Pest without `--no-tia`, `probaci doctor` warns.
+
 With testmon and mix, too, the first run is a whole one, a change that no test uses runs none, and a test that failed is chosen again until it passes. What probaci keeps for them is thrown away when a file other than their source code changed, such as a template or a data file, as neither sees which test reads it. testmon leaves out coverage from `pytest-cov`, since some of the tests cannot reach a project's minimum. On the host every pytest test runs, because the project is at a new path each time.
 
 Tried on 2026-12-28 with one large open-source project each, on Linux arm64. A mistake was put into one file, and what `--tia` found was compared with a whole run. networkx got `pytest-testmon` for it, and clap a `.config/nextest.toml`:

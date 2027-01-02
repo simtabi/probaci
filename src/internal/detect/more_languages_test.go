@@ -76,7 +76,48 @@ func TestOnlyANewPestChoosesItsTests(t *testing.T) {
 	}
 }
 
+func TestAWholeRunOfPestReplaysNothing(t *testing.T) {
+	lock := func(v string) string { return `{"packages-dev": [{"name": "pestphp/pest", "version": "` + v + `"}]}` }
+	for _, c := range []struct {
+		asked, lock string
+		off         bool
+	}{
+		{"^5.0", "", true}, {"~5", "", true}, {"^5.0.1", "", true}, {"*", lock("v5.5.0"), true}, {"^4.0 || ^5.0", lock("v5.1.0"), true},
+		// A Pest older than 5 does not know --no-tia and would fail on it.
+		{"^4.0 || ^5.0", "", false}, {"^4.5", "", false}, {"^4.0 || ^5.0", lock("v4.1.0"), false},
+	} {
+		files := map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "` + c.asked + `"}}`}
+		if c.lock != "" {
+			files["composer.lock"] = c.lock
+		}
+		if run := check(t, *only(t, files), "test").Run; strings.Contains(run, " --no-tia ") != c.off {
+			t.Errorf("%s %s: %s", c.asked, c.lock, run)
+		}
+	}
+}
+
+func TestChecksForToolsTheProjectUses(t *testing.T) {
+	composer := `{"name": "acme/shop", "require-dev": {"shipmonk/composer-dependency-analyser": "^1.8", "pestphp/pest": "^5.0", "pestphp/pest-plugin-type-coverage": "^5.0"}, "scripts": {"types": "pest --type-coverage --compact --min=98.5"}}`
+	p := only(t, map[string]string{"composer.json": composer})
+	if c := check(t, *p, "dependencies"); c.Run != "vendor/bin/composer-dependency-analyser" {
+		t.Error(c.Run)
+	}
+	if c := check(t, *p, "type-coverage"); c.Run != "vendor/bin/pest --type-coverage --min=98.5" {
+		t.Error(c.Run)
+	}
+	for _, c := range []struct{ file, name, run string }{
+		{"_typos.toml", "typos", "typos --format brief"},
+		{".markdownlint.json", "markdownlint", "markdownlint-cli2@0"},
+		{"lychee.toml", "links", "lychee --offline"},
+	} {
+		if got := check(t, *only(t, map[string]string{c.file: ""}), c.name); !strings.Contains(got.Run, c.run) || got.Image == "" || got.Network != "registry" {
+			t.Errorf("%s: %+v", c.file, got)
+		}
+	}
+}
+
 func TestAChangeThatNoTestUsesIsNoFailureOfPest(t *testing.T) {
+	t.Parallel()
 	p := only(t, map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "^5.0"}}`})
 	script := ""
 	for _, c := range p.Checks {

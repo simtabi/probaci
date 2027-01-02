@@ -28,6 +28,7 @@ var downloads = map[string][]string{
 }
 
 func TestEveryDetectorHasAnImageAndARegistry(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(testutil.Fixtures(t))
 	if err != nil {
 		t.Fatal(err)

@@ -680,6 +680,7 @@ func TestListenTakesTheNextPortUnlessOneWasChosen(t *testing.T) {
 }
 
 func TestVendoredFilesMatchTheManifest(t *testing.T) {
+	t.Parallel()
 	manifest, err := assetFS.ReadFile("assets/vendor/MANIFEST.sha256")
 	if err != nil {
 		t.Fatal(err)

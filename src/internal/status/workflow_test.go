@@ -109,6 +109,7 @@ func TestWorkflowSecretScan(t *testing.T) {
 }
 
 func TestWorkflowAcceptsApprovedWeakenings(t *testing.T) {
+	t.Parallel()
 	const name = "Guardrail re-check"
 	skip := "it.sk" + "ip('a')\n"
 	approve := func(content string) string {

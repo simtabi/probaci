@@ -46,6 +46,7 @@ func pkg(name, more string) string {
 }
 
 func TestAChangeReachesEveryPackageThatUsesIt(t *testing.T) {
+	t.Parallel()
 	const app, ui = "packages/app:test", "packages/ui:test"
 	const core = "packages/core:test"
 	uiUsesCore := pkg("ui", `"dependencies":{"@x/core":"workspace:*"}`)

@@ -43,6 +43,7 @@ func importOne(t *testing.T, steps string) (*Result, string, error) {
 }
 
 func TestStepsBehaveAsOnGitHub(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, steps, want, not string }{
 		{"a directory change stays in its step", "      - run: cd sub\n      - run: basename \"$PWD\"\n", "work", "sub"},
 		{"a variable stays in its step", "      - run: X=leaked\n      - run: echo \"[$X]\"\n", "[]", "leaked"},

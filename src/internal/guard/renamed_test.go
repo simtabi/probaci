@@ -11,6 +11,7 @@ import (
 // A project changes to the new configuration name in one commit. That commit is judged
 // by the configuration under the old name, or it could loosen anything unseen.
 func TestRenamingTheConfigurationDoesNotHideAWeakening(t *testing.T) {
+	t.Parallel()
 	const before = `version: 1
 project: x
 guardrails: {base_branch: trunk, max_test_drop: 0}

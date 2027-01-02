@@ -9,6 +9,7 @@ import (
 // A shape is looked for only where the text it needs stands, so what is masked must be
 // the same as when every shape is tried on everything.
 func TestSkippingAShapeHidesNoLess(t *testing.T) {
+	t.Parallel()
 	if len(needed) != len(patterns)+len(keptAround) {
 		t.Fatalf("%d entries for %d shapes", len(needed), len(patterns)+len(keptAround))
 	}

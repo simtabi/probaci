@@ -1,6 +1,13 @@
 package detect
 
-import "github.com/simtabi/probaci/src/internal/commitlint"
+import (
+	"slices"
+
+	"github.com/simtabi/probaci/src/internal/commitlint"
+)
+
+var lycheeCLI = release{"lychee", "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.25.0/lychee-%s-unknown-linux-gnu.tar.gz",
+	"x86_64", "740b9737c542a8fb3f78e1c56542b72963b510c7183c2af15730d6f050d6481f", "aarch64", "1efac07014185d7e4b14e7f06348648694ecad6b52dcd0fe2478201773d70d8b"}
 
 // CIPlatform is a hosted CI system the project has files for.
 type CIPlatform struct {
@@ -84,6 +91,22 @@ func (repoDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if t.Exists(".pre-commit-config.yaml") {
 		p.Checks = append(p.Checks, Check{Name: "pre-commit", Kind: KindLint, Run: preCommit, Tool: "pre-commit", Image: "python-full", Tiers: pp, Network: "registry"})
+	}
+	has := func(files ...string) bool { return slices.ContainsFunc(files, t.Exists) }
+	// Spelling, Markdown and links are checked where the project has settled how, as
+	// without a configuration each of them finds much that nobody meant to be checked.
+	if has("typos.toml", "_typos.toml", ".typos.toml") {
+		p.Checks = append(p.Checks, Check{Name: "typos", Kind: KindLint, Tool: "python3", Image: "python", Tiers: pp, Network: "registry",
+			Run: "python3 -m venv .typos-venv && .typos-venv/bin/pip install --quiet --disable-pip-version-check 'typos>=1,<2' && .typos-venv/bin/typos --format brief"})
+	}
+	if has(".markdownlint-cli2.jsonc", ".markdownlint-cli2.yaml", ".markdownlint-cli2.cjs", ".markdownlint-cli2.mjs", ".markdownlint.jsonc", ".markdownlint.json", ".markdownlint.yaml", ".markdownlint.yml") {
+		p.Checks = append(p.Checks, Check{Name: "markdownlint", Kind: KindLint, Tool: "npx", Image: "node", Tiers: pp, Network: "registry",
+			Run: "npx --yes markdownlint-cli2@0 '**/*.md' '#**/node_modules' '#**/vendor' '#**/.*-venv'", Paths: []string{"**/*.md", ".markdownlint*"}})
+	}
+	if t.Exists("lychee.toml") {
+		// Offline, so it checks links to files of the project: a run does not call other sites.
+		p.Checks = append(p.Checks, Check{Name: "links", Kind: KindLint, Tool: "python3", Image: "python", Tiers: pp, Network: "registry",
+			Run: lycheeCLI.fetch() + "\n.probaci-tools/lychee --offline --no-progress --exclude-path vendor --exclude-path node_modules .", Paths: []string{"**/*.md", "**/*.html", "lychee.toml"}})
 	}
 	if commitlint.Find(t.Root) != "" {
 		p.Checks = append(p.Checks, Check{Name: "commitlint", Kind: KindLint, Builtin: "commitlint", Tiers: pp})

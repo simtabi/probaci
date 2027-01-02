@@ -62,6 +62,7 @@ func TestAPrivateKeyIsMaskedLineByLine(t *testing.T) {
 }
 
 func TestScanReadsLockFilesAndLongFilesAndNamesWhatItDidNot(t *testing.T) {
+	t.Parallel()
 	key := "AKIA" + strings.ToUpper(gen("", 8))
 	dir := t.TempDir()
 	testutil.Write(t, dir, map[string]string{

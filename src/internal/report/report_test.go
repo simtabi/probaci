@@ -132,6 +132,7 @@ func bigRecord(n int) *report.Record {
 }
 
 func TestCompactHonoursCap(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{1500, 4000, 20000} {
 		a := report.Compact(bigRecord(200), limit)
 		b, _ := json.Marshal(a)

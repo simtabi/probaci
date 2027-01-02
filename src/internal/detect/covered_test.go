@@ -24,6 +24,7 @@ func jobsIn(t *testing.T, files map[string]string, dir string) []string {
 }
 
 func TestTheRootOfABuildCoversItsModules(t *testing.T) {
+	t.Parallel()
 	parent := "<project><packaging>pom</packaging><modules><module>core</module><module>web/app</module><!-- <module>tool</module> --></modules><profiles><profile><modules><module>it</module></modules></profile></profiles></project>"
 	for name, c := range map[string]struct {
 		files        map[string]string

@@ -24,11 +24,23 @@ func topmost(dir string, has func(dir string) bool) bool {
 	return true
 }
 
-// release is a program that its project publishes as one file for each kind of processor.
+// release is a program that its project publishes as one file for each kind of processor,
+// or as a .tar.gz that holds a file of its name.
 type release struct {
 	name, url  string // %s in url is the processor, as amd64 and arm64 name it there
 	amd64, sha string
 	arm64, arm string // and its SHA-256
+}
+
+// unpack is the Python that takes the program out of a .tar.gz, and nothing for a single file.
+func (r release) unpack() string {
+	if !strings.HasSuffix(r.url, ".tar.gz") {
+		return ""
+	}
+	return `import io, tarfile
+with tarfile.open(fileobj=io.BytesIO(data)) as t:
+    data = t.extractfile([m for m in t.getmembers() if m.isfile() and os.path.basename(m.name) == "` + r.name + `"][0]).read()
+`
 }
 
 // fetch is shell that puts the program in .probaci-tools, a folder only the job sees. Python
@@ -43,7 +55,7 @@ kind, want = pinned[platform.machine()]
 data = urllib.request.urlopen("` + r.url + `" % kind).read()
 if hashlib.sha256(data).hexdigest() != want:
     sys.exit("` + r.name + `: not the file that was published")
-os.makedirs(".probaci-tools", exist_ok=True)
+` + r.unpack() + `os.makedirs(".probaci-tools", exist_ok=True)
 with open(".probaci-tools/` + r.name + `", "wb") as f:
     f.write(data)
 os.chmod(f.name, 0o755)

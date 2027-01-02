@@ -13,6 +13,7 @@ import (
 // A commit takes the index, so that is what a staged run judges: an edit undone
 // only on disk still counts, and one made only on disk does not.
 func TestAStagedRunJudgesTheIndex(t *testing.T) {
+	t.Parallel()
 	const strict = "version: 1\ncoverage: {min: 80}\njobs: []\n"
 	dir := testutil.Repo(t, map[string]string{"a_test.go": "package a\n", config.FileName: strict})
 	testutil.Git(t, dir, "checkout", "-q", "-b", "work")

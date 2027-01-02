@@ -116,6 +116,7 @@ func refresh(t *testing.T, fake string, args ...string) (images, dockerfile, out
 }
 
 func TestRefreshDigests(t *testing.T) {
+	t.Parallel()
 	wasImages, wasDockerfile, _, _ := refresh(t, "exit 1")
 	digest := regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 	fresh := "sha256:" + strings.Repeat("ab", 32)

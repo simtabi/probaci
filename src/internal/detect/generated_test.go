@@ -147,6 +147,7 @@ func TestPipInstallsOnlyFilesThatExist(t *testing.T) {
 }
 
 func TestDetectOutputIsTheSameEveryTime(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	testutil.Write(t, dir, map[string]string{
 		"package.json": `{"name":"root","dependencies":{"next":"1","react":"1","vue":"1","express":"1","svelte":"1",

@@ -120,6 +120,7 @@ esac`})
 }
 
 func TestPreCommitGetsAHistoryOfItsOwn(t *testing.T) {
+	t.Parallel()
 	dir, p := project(t, "repo", map[string]string{".pre-commit-config.yaml": "repos: []\n", "a.txt": "1"})
 	c := check(t, p, "pre-commit")
 	bin := tools(t, map[string]string{"pre-commit": `echo "$@"; git branch --show-current; git ls-files; exit 1`})

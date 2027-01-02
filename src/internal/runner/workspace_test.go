@@ -13,7 +13,8 @@ import (
 )
 
 // wsHead runs jobs one at a time, in the order they are written.
-const wsHead = "version: 1\nproject: demo\nrunner: {isolation: host, parallel: 1WORKSPACE}\n"
+// A wide budget: on a loaded computer the 30 s of pre-commit cancel the jobs of a test.
+const wsHead = "version: 1\nproject: demo\nrunner: {isolation: host, parallel: 1WORKSPACE}\ntiers: {pre-commit: {budget: 10m}}\n"
 
 // A job that rewrites a script, adds a file or deletes one must not change what a
 // later job of the same run tests.
