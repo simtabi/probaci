@@ -458,8 +458,14 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 	}
 	if _, ok := all["pestphp/pest"]; ok {
 		p.TestFrameworks = append(p.TestFrameworks, "pest")
-		c := Check{Name: "test", Kind: KindTest, Run: "vendor/bin/pest --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths}
-		if pestTIA(all["pestphp/pest"], t.Read(join(dir, "composer.lock"))) {
+		lock := t.Read(join(dir, "composer.lock"))
+		// A project can tell Pest to choose tests on every run, CI too, and a whole run must not.
+		pest := "vendor/bin/pest"
+		if onlyPestTIA(all["pestphp/pest"], lock) {
+			pest += " --no-tia"
+		}
+		c := Check{Name: "test", Kind: KindTest, Run: pest + " --log-junit \"$PROBACI_OUT/junit.xml\"", JUnit: "$PROBACI_OUT/junit.xml", Tiers: pp, Paths: paths}
+		if pestTIA(all["pestphp/pest"], lock) {
 			p.Image, c.TIA = "pest", fmt.Sprintf(pestAffected, slug(cmp.Or(cj.Name, "project")+"/"+dir))
 		}
 		p.Checks = append(p.Checks, c)
@@ -493,6 +499,7 @@ func (phpDetector) Detect(t Tree, dir string) (*Package, bool) {
 var (
 	pestLocked = regexp.MustCompile(`"name": "pestphp/pest",\s*"version": "v?(\d+)\.`)
 	pestAsked  = regexp.MustCompile(`(?:^|[^\d.])([5-9])(?:\.|\D|$)`)
+	pestOlder  = regexp.MustCompile(`(?:^|[^\d.])[1-4](?:\.|\D|$)`)
 	notSlug    = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
@@ -507,6 +514,12 @@ func pestTIA(asked, lock string) bool {
 		return n >= 5
 	}
 	return pestAsked.MatchString(asked)
+}
+
+// onlyPestTIA says whether the Pest that will run is sure to have it: an older one does not
+// know --no-tia, so a constraint that still allows one is not enough without a lock.
+func onlyPestTIA(asked, lock string) bool {
+	return pestTIA(asked, lock) && (pestLocked.MatchString(lock) || !pestOlder.MatchString(asked))
 }
 
 var infectionFiles = []string{"infection.json5", "infection.json", "infection.json5.dist", "infection.json.dist"}

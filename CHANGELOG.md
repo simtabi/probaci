@@ -15,6 +15,10 @@ other CI services there too.
 - **A web UI, an MCP server and hooks** that send the results on.
 - [Limitations](https://github.com/simtabi/probaci/blob/main/docs/limitations.md) says what it cannot do yet. Everything below is the full record.
 
+### Whole runs of Pest
+
+- **A run without `--tia` gives Pest 5 `--no-tia`**, so a project that turns TIA on for every run replays no results before a push.
+
 ### Scripts around a job
 
 - **A pool of VMs takes `--before-job`, `--after-job`, `--on-start` and `--on-end`**, scripts run in each clone or on this

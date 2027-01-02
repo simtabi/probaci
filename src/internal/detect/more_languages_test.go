@@ -76,6 +76,26 @@ func TestOnlyANewPestChoosesItsTests(t *testing.T) {
 	}
 }
 
+func TestAWholeRunOfPestReplaysNothing(t *testing.T) {
+	lock := func(v string) string { return `{"packages-dev": [{"name": "pestphp/pest", "version": "` + v + `"}]}` }
+	for _, c := range []struct {
+		asked, lock string
+		off         bool
+	}{
+		{"^5.0", "", true}, {"~5", "", true}, {"^5.0.1", "", true}, {"*", lock("v5.5.0"), true}, {"^4.0 || ^5.0", lock("v5.1.0"), true},
+		// A Pest older than 5 does not know --no-tia and would fail on it.
+		{"^4.0 || ^5.0", "", false}, {"^4.5", "", false}, {"^4.0 || ^5.0", lock("v4.1.0"), false},
+	} {
+		files := map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "` + c.asked + `"}}`}
+		if c.lock != "" {
+			files["composer.lock"] = c.lock
+		}
+		if run := check(t, *only(t, files), "test").Run; strings.Contains(run, " --no-tia ") != c.off {
+			t.Errorf("%s %s: %s", c.asked, c.lock, run)
+		}
+	}
+}
+
 func TestAChangeThatNoTestUsesIsNoFailureOfPest(t *testing.T) {
 	p := only(t, map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "^5.0"}}`})
 	script := ""
