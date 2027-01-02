@@ -429,7 +429,8 @@ func diffLines(in Input, base, file, status string) (added, removed []line, err 
 func find(s string, lists ...[]matcher) string {
 	for _, l := range lists {
 		for _, m := range l {
-			if m.re.MatchString(s) {
+			// The pattern is the marker's own text, so a line without it cannot match.
+			if strings.Contains(s, m.text) && m.re.MatchString(s) {
 				return m.text
 			}
 		}
