@@ -56,6 +56,7 @@ func hasCheck(p detect.Package, name string) bool {
 
 // Every ecosystem the brief names has a fixture and a row here.
 func TestDetectors(t *testing.T) {
+	t.Parallel()
 	cases := map[string]want{
 		"node-pnpm":      {dir: ".", eco: "node", pm: "pnpm", lock: "pnpm-lock.yaml", framework: "react", test: "vitest", service: "postgres", ai: "openai", check: "typecheck"},
 		"node-npm":       {dir: ".", eco: "node", pm: "npm", lock: "package-lock.json", framework: "express", test: "jest", check: "audit"},

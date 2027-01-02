@@ -267,6 +267,7 @@ func (w *world) up(ctx context.Context, s *Supervisor) chan error {
 }
 
 func TestDrainingWaitsUntilGitHubCanBeAsked(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "min: 1, max: 1")
 	s := w.supervisor()
 	ctx, stop := context.WithCancel(context.Background())

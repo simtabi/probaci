@@ -10,6 +10,7 @@ import (
 
 // The binary and the archives ship this file, so it must cover what is linked now.
 func TestNoticesCoverWhatIsLinked(t *testing.T) {
+	t.Parallel()
 	text, names, err := collect("../../..")
 	if err != nil {
 		t.Fatal(err)

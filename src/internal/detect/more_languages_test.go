@@ -117,6 +117,7 @@ func TestChecksForToolsTheProjectUses(t *testing.T) {
 }
 
 func TestAChangeThatNoTestUsesIsNoFailureOfPest(t *testing.T) {
+	t.Parallel()
 	p := only(t, map[string]string{"composer.json": `{"name": "acme/shop", "require-dev": {"pestphp/pest": "^5.0"}}`})
 	script := ""
 	for _, c := range p.Checks {

@@ -39,6 +39,7 @@ func TestAnOwnTestCommandLeavesNoCoverageJobBehind(t *testing.T) {
 }
 
 func TestMemoryInEveryFormDockerTakes(t *testing.T) {
+	t.Parallel()
 	for old, want := range map[string]string{
 		"3g": "3g", "512M": "512m", "2gb": "2g", "1.5g": "1536m", "536870912": "512m", "2G": "2g", "2GiB": "2g", "1000": "1k", "700k": "700k", "1t": "1024g",
 	} {
@@ -95,6 +96,7 @@ func TestAStageThatIsOnButHasNoJobIsListed(t *testing.T) {
 }
 
 func TestNoSettingGoesWithoutAWord(t *testing.T) {
+	t.Parallel()
 	for body, key := range map[string]string{
 		`{"docker": {"backend": "lxc"}}`:                                                 "docker.backend",
 		`{"docker": {"resources": {"pids_limit": 5}}}`:                                   "docker.resources.pids_limit",

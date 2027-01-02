@@ -78,6 +78,7 @@ func TestOneRunnerIsEndedWithoutASupervisor(t *testing.T) {
 }
 
 func TestDownEndsASupervisorElsewhere(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "min: 1, max: 1")
 	w.ok(AskDown()) // of an earlier supervisor
 	done := w.up(context.Background(), w.supervisor())

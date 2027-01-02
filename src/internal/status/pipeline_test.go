@@ -99,6 +99,7 @@ func TestTheGitLabFileWantsAPostedStatusForThisCommit(t *testing.T) {
 }
 
 func TestTheGitLabFileRepeatsTheCheapChecks(t *testing.T) {
+	t.Parallel()
 	const secret, markers = 1, 2
 	key := "AKIA" + strings.ToUpper(randomHex(t)[:16])
 	skip := "it.sk" + "ip('a')\n"

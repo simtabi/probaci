@@ -23,6 +23,7 @@ var oldNameAllowed = map[string]struct {
 }
 
 func TestTheOldNameIsGone(t *testing.T) {
+	t.Parallel()
 	old := regexp.MustCompile(`(?i)local[-_]?ci`)
 	// Not part of the source, or left out of the copy a run tests.
 	skip := map[string]bool{".git": true, "build": true, "vendor": true, ".cache": true, ".claude": true, ".agent": true, ".probaci": true, ".idea": true, ".vscode": true, ".playwright-mcp": true, "__pycache__": true}
